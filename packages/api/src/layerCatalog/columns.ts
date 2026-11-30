@@ -25,6 +25,7 @@ export type CatalogLayer = {
   accessGroupNames: string[];
   sourceType: string | null;
   sublayerType: string | null;
+  spatialType: string | null;
   sublayer: string | null;
   sourceUrl: string | null;
   sourceLayer: string | null;
@@ -252,7 +253,9 @@ export function serviceUrl(
 }
 
 export function spatialType(
-  layer: Pick<CatalogLayer, "geostats" | "sourceLayer" | "sourceType" | "sublayerType">
+  layer: Pick<CatalogLayer, "geostats" | "sourceLayer" | "sourceType" | "sublayerType"> & {
+    spatialType?: string | null;
+  }
 ): string {
   if (rasterInfo(layer.geostats)) {
     return "Raster";
@@ -267,6 +270,10 @@ export function spatialType(
   if (geometry === "Polygon" || geometry === "MultiPolygon") {
     return "Polygon";
   }
+  const stored = storedSpatialTypeLabel(layer.spatialType);
+  if (stored) {
+    return stored;
+  }
   if (
     layer.sublayerType === "raster" ||
     (layer.sourceType != null && RASTER_SOURCE_TYPES.has(layer.sourceType))
@@ -276,8 +283,28 @@ export function spatialType(
   return "";
 }
 
+function storedSpatialTypeLabel(value: string | null | undefined): string {
+  if (typeof value !== "string") {
+    return "";
+  }
+  switch (value.trim().toLowerCase()) {
+    case "point":
+      return "Point";
+    case "line":
+      return "Line";
+    case "polygon":
+      return "Polygon";
+    case "raster":
+      return "Raster";
+    default:
+      return "";
+  }
+}
+
 export function featureCount(
-  layer: Pick<CatalogLayer, "geostats" | "sourceLayer" | "sourceType" | "sublayerType">
+  layer: Pick<CatalogLayer, "geostats" | "sourceLayer" | "sourceType" | "sublayerType"> & {
+    spatialType?: string | null;
+  }
 ): string {
   if (spatialType(layer) === "Raster") {
     return "";
@@ -290,7 +317,9 @@ export function featureCount(
 }
 
 export function rasterType(
-  layer: Pick<CatalogLayer, "geostats" | "sourceLayer" | "sourceType" | "sublayerType">
+  layer: Pick<CatalogLayer, "geostats" | "sourceLayer" | "sourceType" | "sublayerType"> & {
+    spatialType?: string | null;
+  }
 ): string {
   if (spatialType(layer) !== "Raster") {
     return "";

@@ -30,6 +30,7 @@ export type RawTocItem = {
   accessGroupNames: string[];
   sourceType: string | null;
   sublayerType: string | null;
+  spatialType: string | null;
   sublayer: string | null;
   sourceUrl: string | null;
   sourceLayer: string | null;

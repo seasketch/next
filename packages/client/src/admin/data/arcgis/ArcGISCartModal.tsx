@@ -4,6 +4,7 @@ import ArcGISSearchPage from "./ArcGISSearchPage";
 import {
   CatalogItem,
   NormalizedArcGISServerLocation,
+  esriLayerToSpatialType,
   generateStableId,
   useCatalogItemDetails,
   useCatalogItems,
@@ -44,6 +45,7 @@ import {
   BasemapType,
   DraftTableOfContentsDocument,
   GetBasemapsDocument,
+  SpatialType,
   SublayerType,
   useCreateBasemapMutation,
   useImportArcGisServiceMutation,
@@ -450,6 +452,7 @@ export default function ArcGISCartModal({
       t(`Evaluating services (1/${customSources.length})...`)
     );
     const layers = catalogItemDetailsQuery.data?.metadata.layers || [];
+    const detailedLayers = catalogItemDetailsQuery.data?.layers?.layers || [];
     if (layers.length && customSources.length) {
       const items: ArcgisImportItemInput[] = [];
       const sources: ArcgisImportSourceInput[] = [];
@@ -561,6 +564,7 @@ export default function ArcGISCartModal({
             isFolder: false,
             id: 1,
             sourceId: 1,
+            spatialType: SpatialType.Raster,
             stableId: generateStableId(),
           });
           sources.push({
@@ -572,6 +576,10 @@ export default function ArcGISCartModal({
       } else {
         let importedCount = 0;
         for (const layer of layers) {
+          const detailedLayer = detailedLayers.find((l) => l.id === layer.id);
+          const spatialType =
+            esriLayerToSpatialType(detailedLayer) ??
+            esriLayerToSpatialType(layer);
           if (
             Array.isArray(layer.subLayerIds) &&
             layer.subLayerIds.length > 0
@@ -615,6 +623,7 @@ export default function ArcGISCartModal({
                   ? selection?.name || layer.name
                   : layer.name,
               sourceId: layer.id,
+              spatialType,
               ...("parentLayerId" in layer && layer.parentLayerId > -1
                 ? { parentId: layer.parentLayerId.toString() }
                 : {}),
@@ -638,6 +647,7 @@ export default function ArcGISCartModal({
             });
           } else {
             // Dynamic Map Service
+            const layerType = detailedLayer?.type || layer.type;
             items.push({
               id: layer.id,
               isFolder: false,
@@ -648,11 +658,12 @@ export default function ArcGISCartModal({
                 : {}),
               sublayerId: layer.id,
               sublayerType:
-                layer.type === "Feature Layer"
+                layerType === "Feature Layer"
                   ? SublayerType.Vector
-                  : layer.type === "Raster Layer"
+                  : layerType === "Raster Layer"
                   ? SublayerType.Raster
                   : null,
+              spatialType,
               stableId: generateStableId(),
             });
           }

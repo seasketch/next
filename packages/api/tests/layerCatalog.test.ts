@@ -81,6 +81,7 @@ function layer(overrides: Partial<CatalogLayer> = {}): CatalogLayer {
     accessGroupNames: [],
     sourceType: "seasketch-mvt",
     sublayerType: null,
+    spatialType: null,
     sublayer: null,
     sourceUrl: "https://tiles.seasketch.org/kelp",
     sourceLayer: "kelp",
@@ -319,6 +320,52 @@ describe("layer catalog columns", () => {
     expect(enterprise["Uploaded file type"]).toBe("");
     expect(enterprise["Quota Used"]).toBe("0 B");
     expect(enterprise["Bytes Used"]).toBe("0");
+    expect(enterprise["Spatial type"]).toBe("");
+  });
+
+  test("populates Spatial type from stored data_layers.spatial_type for ArcGIS layers", () => {
+    expect(
+      record({
+        sourceType: "arcgis-vector",
+        spatialType: "point",
+        geostats: null,
+      })["Spatial type"]
+    ).toBe("Point");
+    expect(
+      record({
+        sourceType: "arcgis-dynamic-mapserver",
+        sublayerType: "vector",
+        sublayer: "2",
+        spatialType: "line",
+        geostats: null,
+      })["Spatial type"]
+    ).toBe("Line");
+    expect(
+      record({
+        sourceType: "arcgis-dynamic-mapserver",
+        sublayerType: "vector",
+        sublayer: "4",
+        spatialType: "polygon",
+        geostats: null,
+      })["Spatial type"]
+    ).toBe("Polygon");
+    expect(
+      record({
+        sourceType: "arcgis-raster-tiles",
+        spatialType: "raster",
+        geostats: null,
+      })["Spatial type"]
+    ).toBe("Raster");
+    // geostats takes precedence when present
+    expect(
+      record({
+        sourceType: "seasketch-mvt",
+        spatialType: "point",
+        geostats: {
+          layers: [{ layer: "kelp", geometry: "MultiPolygon", count: 10 }],
+        },
+      })["Spatial type"]
+    ).toBe("Polygon");
   });
 
   test("lists group names only when access type is group", () => {
@@ -1623,6 +1670,7 @@ function item(overrides: Partial<RawTocItem>): RawTocItem {
     accessGroupNames: [],
     sourceType: null,
     sublayerType: null,
+    spatialType: null,
     sublayer: null,
     sourceUrl: null,
     sourceLayer: null,

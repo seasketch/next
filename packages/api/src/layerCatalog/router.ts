@@ -209,6 +209,7 @@ function catalogLayers(
     accessGroupNames: item.accessGroupNames,
     sourceType: item.sourceType,
     sublayerType: item.sublayerType,
+    spatialType: item.spatialType,
     sublayer: item.sublayer,
     sourceUrl: item.sourceUrl,
     sourceLayer: item.sourceLayer,
