@@ -1,7 +1,11 @@
 import { Router } from "express";
 import { verify } from "./apiKeys";
 import { DBClient } from "./dbClient";
-import { authenticateRequest } from "./layerCatalog/authenticate";
+import {
+  createCatalogAuthenticator,
+  extractBearerToken,
+  extractQueryApiKey,
+} from "./layerCatalog/authenticate";
 import { PgLayerCatalogStore } from "./layerCatalog/pgStore";
 import { registerLayerCatalog } from "./layerCatalog/router";
 
@@ -20,18 +24,20 @@ export default function layerApi(loadersPool: DBClient) {
 
   registerLayerCatalog(router, {
     store: new PgLayerCatalogStore(loadersPool),
-    authenticate: authenticateRequest,
+    authenticate: createCatalogAuthenticator({
+      verifyApiKey: (token) => verify(token, loadersPool),
+    }),
   });
 
-  // Project API-key bundle used by geoprocessing. Kept separate from the
-  // access-token routes above, which are one resource at a time.
+  // Project API-key bundle used by geoprocessing. Accepts either ?api_key= or
+  // Authorization: Bearer <api-key>.
   router.get("/:slug/:stableId", async (req, res) => {
-    const bearerToken = req.headers.authorization;
-    if (!bearerToken) {
+    const queryKey = extractQueryApiKey(req);
+    const apiKey = queryKey.present ? queryKey.value : extractBearerToken(req);
+    if (!apiKey) {
       res.status(401).send("Unauthorized");
       return;
     }
-    const apiKey = bearerToken.replace("Bearer ", "");
     const claims = await verify(apiKey, loadersPool);
     if (!claims) {
       res.status(401).send("Unauthorized");
@@ -99,6 +105,11 @@ export default function layerApi(loadersPool: DBClient) {
       return;
     }
     const { title, translated_props } = q4.rows[0];
+    res.set("Cache-Control", "private, no-store");
+    res.set("Vary", "Authorization");
+    if (queryKey.present) {
+      res.set("Referrer-Policy", "no-referrer");
+    }
     res.json({
       style: mapbox_gl_styles,
       outputs: data_upload_outputs.map((output) => ({

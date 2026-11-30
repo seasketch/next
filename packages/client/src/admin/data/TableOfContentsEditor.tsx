@@ -60,8 +60,7 @@ import useCurrentProjectMetadata from "../../useCurrentProjectMetadata";
 import DataDownloadDefaultSettingModal from "./DataDownloadDefaultSettingModal";
 import getSlug from "../../getSlug";
 import { useGlobalErrorHandler } from "../../components/GlobalErrorHandler";
-import { useAuth0 } from "@auth0/auth0-react";
-import { downloadLayerSpreadsheet } from "./downloadLayerSpreadsheet";
+import ExportLayerInventoryModal from "./ExportLayerInventoryModal";
 import useDialog from "../../components/useDialog";
 import Warning from "../../components/Warning";
 import AddMVTUrlModal from "../AddMVTUrlModal";
@@ -872,36 +871,8 @@ function Header({
   const [showINaturalistModal, setShowINaturalistModal] = useState(false);
 
   const { confirm } = useDialog();
-  const { getAccessTokenSilently } = useAuth0();
-  const [exportingSpreadsheet, setExportingSpreadsheet] = useState(false);
-  const onDownloadSpreadsheet = async () => {
-    if (exportingSpreadsheet) {
-      return;
-    }
-    setExportingSpreadsheet(true);
-    try {
-      const token = await getAccessTokenSilently({
-        authorizationParams: {
-          audience: process.env.REACT_APP_AUTH0_AUDIENCE,
-          scope: process.env.REACT_APP_AUTH0_SCOPE,
-        },
-      });
-      if (!token) {
-        throw new Error("missing-token");
-      }
-      await downloadLayerSpreadsheet(getSlug(), token);
-    } catch (error) {
-      onError(
-        new Error(
-          error instanceof Error && error.message
-            ? `${t("Could not export the layer inventory")} (${error.message})`
-            : t("Could not export the layer inventory")
-        )
-      );
-    } finally {
-      setExportingSpreadsheet(false);
-    }
-  };
+  const [exportLayerInventoryModalOpen, setExportLayerInventoryModalOpen] =
+    useState(false);
   return (
     <header className="w-128 z-20 flex-none border-b shadow-sm bg-gray-100 mt-2 text-sm border-t px-1">
       <Menubar.Root className="flex p-1 py-0.5 rounded-md z-50 items-center">
@@ -1070,12 +1041,11 @@ function Header({
               </MenuBarItem>
               <MenuBarSeparator />
               <MenuBarItem
-                disabled={exportingSpreadsheet}
                 onClick={() => {
-                  void onDownloadSpreadsheet();
+                  setExportLayerInventoryModalOpen(true);
                 }}
               >
-                <Trans ns="admin:data">Export layer inventory CSV</Trans>
+                <Trans ns="admin:data">Export layer inventory CSV...</Trans>
               </MenuBarItem>
             </MenuBarContent>
           </Menubar.Portal>
@@ -1140,6 +1110,11 @@ function Header({
       {aiDataAnalystSettingsOpen && (
         <AiDataAnalystProfileSettingsModal
           onRequestClose={() => setAiDataAnalystSettingsOpen(false)}
+        />
+      )}
+      {exportLayerInventoryModalOpen && (
+        <ExportLayerInventoryModal
+          onRequestClose={() => setExportLayerInventoryModalOpen(false)}
         />
       )}
       {mvtUrlModalOpen && (

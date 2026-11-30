@@ -167,6 +167,35 @@ export async function createApiKey(
   );
 }
 
+export type VerifiedApiKey = {
+  projectId: number;
+  createdBy: number;
+  label: string;
+};
+
+/**
+ * Structural check for a project API key JWT (UUID `kid` and `id`, issuer
+ * `seasketch.org`, numeric `projectId`). Does not verify the signature; call
+ * `verify()` to authenticate.
+ */
+export function isApiKeyToken(token: string): boolean {
+  const decoded = jwt.decode(token, { complete: true });
+  if (!decoded || typeof decoded !== "object") {
+    return false;
+  }
+  const payload = decoded.payload;
+  return (
+    typeof decoded.header?.kid === "string" &&
+    UUID_RE.test(decoded.header.kid) &&
+    typeof payload === "object" &&
+    payload !== null &&
+    payload.iss === API_KEY_ISSUER &&
+    typeof payload.id === "string" &&
+    UUID_RE.test(payload.id) &&
+    typeof payload.projectId === "number"
+  );
+}
+
 /**
  * Verify that the given token is a valid API key.
  * Keys without an explicit `exp` claim do not expire; they remain valid until
@@ -175,7 +204,7 @@ export async function createApiKey(
 export async function verify(
   apiKeyToken: string,
   client: DBClient
-): Promise<false | { projectId: number; createdBy: number; label: string }> {
+): Promise<false | VerifiedApiKey> {
   try {
     const decoded = jwt.decode(apiKeyToken, { complete: true });
     if (

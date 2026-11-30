@@ -1,10 +1,24 @@
 import { CatalogOutput } from "./columns";
 
 export type CatalogUser = {
+  kind: "user";
   id: number;
   superuser: boolean;
   emailVerified: boolean;
 };
+
+export type CatalogApiKey = {
+  kind: "apiKey";
+  projectId: number;
+  createdBy: number;
+  label: string;
+};
+
+export type CatalogInvalidAuth = {
+  kind: "invalid";
+};
+
+export type CatalogAuth = CatalogUser | CatalogApiKey | CatalogInvalidAuth;
 
 export type RawTocItem = {
   stableId: string;
