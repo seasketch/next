@@ -39,7 +39,11 @@ import {
   OverlayFragment,
   SpriteDetailsFragment,
 } from "../generated/graphql";
-import { missingBookmarkLayerIds } from "./bookmarkLayerIds";
+import {
+  bookmarkLayerCatalogFromToc,
+  missingBookmarkLayerIds,
+  overlayCatalogReadyForBookmarkErrors,
+} from "./bookmarkLayerIds";
 import {
   extractTilesUuidFromUrl,
   hostedStyleUrl,
@@ -355,6 +359,21 @@ class MapContextManager extends EventEmitter {
   private hideEditableSketchId?: number;
   private arcgisRequestManager: ArcGISRESTServiceRequestManager =
     new ArcGISRESTServiceRequestManager();
+  /**
+   * Bookmark currently announced in the map banner. Kept after the banner
+   * auto-hides when the data-layer catalog is still loading, so a real
+   * missing layer can be reported once those records arrive.
+   */
+  private displayedBookmarkBanner?: {
+    id: string;
+    kind?: MapBookmarkKind;
+    selectedBasemap: MapBookmarkDetailsFragment["selectedBasemap"];
+    visibleDataLayers: MapBookmarkDetailsFragment["visibleDataLayers"];
+    client?: ApolloClient<NormalizedCacheObject>;
+  };
+  /** Data-layer rows from the latest reset. Zero while that query is in flight. */
+  private overlayDataLayerRecordCount = 0;
+  private overlayCatalogWasReady = false;
   // Used to track previous map state before the application of a map bookmark
   // so that the map state change may be undone.
   private previousMapState:
@@ -3388,6 +3407,7 @@ class MapContextManager extends EventEmitter {
       | "acl"
     >[]
   ) {
+    this.overlayDataLayerRecordCount = layers.length;
     this.clientDataSources = {};
     for (const source of sources) {
       this.clientDataSources[source.id] = source;
@@ -3458,6 +3478,7 @@ class MapContextManager extends EventEmitter {
     this.scheduleDataTableFeatureStateSync();
     this.debouncedUpdateStyle();
     this.updateLegends();
+    this.refreshBookmarkBannerAfterCatalogLoad();
     return;
   }
 
@@ -4374,22 +4395,72 @@ class MapContextManager extends EventEmitter {
       animate: true,
     });
     if (savePreviousState && bookmark.id) {
-      this.emit("uiUpdate", {
-        displayedMapBookmark: {
-          id: bookmark.id!,
-          kind: bookmark.kind,
-          errors: this.getErrorsForBookmark(bookmark, client),
-          supportsUndo: true,
-        },
-      } as Partial<MapUIStateContextState>);
+      this.displayedBookmarkBanner = {
+        id: bookmark.id,
+        kind: bookmark.kind,
+        selectedBasemap: bookmark.selectedBasemap,
+        visibleDataLayers: bookmark.visibleDataLayers,
+        client,
+      };
+      this.emitDisplayedBookmarkBanner();
       this.hideBookmarkBanner(6000);
     }
+  }
+
+  private emitDisplayedBookmarkBanner() {
+    const shown = this.displayedBookmarkBanner;
+    if (!shown) {
+      return;
+    }
+    this.emit("uiUpdate", {
+      displayedMapBookmark: {
+        id: shown.id,
+        kind: shown.kind,
+        errors: this.getErrorsForBookmark(shown, shown.client),
+        supportsUndo: true,
+      },
+    } as Partial<MapUIStateContextState>);
+  }
+
+  /**
+   * Display can be clicked while the table of contents is in and the data-layer
+   * query is still running. That snapshot must not stick: once the records
+   * arrive, surface a layer that really is gone.
+   */
+  private refreshBookmarkBannerAfterCatalogLoad() {
+    const ready = this.isOverlayCatalogReady();
+    const becameReady = ready && !this.overlayCatalogWasReady;
+    this.overlayCatalogWasReady = ready;
+    const shown = this.displayedBookmarkBanner;
+    if (!becameReady || !shown) {
+      return;
+    }
+    const errors = this.getErrorsForBookmark(shown, shown.client);
+    if (
+      errors.missingBasemap ||
+      errors.missingLayers.length > 0 ||
+      errors.missingSketches.length > 0
+    ) {
+      this.emitDisplayedBookmarkBanner();
+      this.hideBookmarkBanner(6000);
+      return;
+    }
+    this.displayedBookmarkBanner = undefined;
+  }
+
+  private isOverlayCatalogReady() {
+    const tocItems = Object.values(this.tocItems);
+    return overlayCatalogReadyForBookmarkErrors({
+      tocItemCount: tocItems.length,
+      dataLayerRecordCount: this.overlayDataLayerRecordCount,
+      tocExpectsDataLayers: tocItems.some((item) => Boolean(item.dataLayerId)),
+    });
   }
 
   getErrorsForBookmark(
     bookmark: Pick<
       MapBookmarkDetailsFragment,
-      "selectedBasemap" | "visibleSketches" | "visibleDataLayers"
+      "selectedBasemap" | "visibleDataLayers"
     >,
     client?: ApolloClient<NormalizedCacheObject>
   ): {
@@ -4429,18 +4500,23 @@ class MapContextManager extends EventEmitter {
   hideBookmarkBanner(delay?: number) {
     if (this.bookmarkBannerHideTimeout) {
       clearTimeout(this.bookmarkBannerHideTimeout);
+      this.bookmarkBannerHideTimeout = undefined;
     }
-    if (delay) {
-      this.bookmarkBannerHideTimeout = setTimeout(() => {
-        this.emit("uiUpdate", {
-          displayedMapBookmark: undefined,
-        } as Partial<MapUIStateContextState>);
-        this.bookmarkBannerHideTimeout = undefined;
-      }, delay);
-    } else {
+    const clear = () => {
+      this.bookmarkBannerHideTimeout = undefined;
       this.emit("uiUpdate", {
         displayedMapBookmark: undefined,
       } as Partial<MapUIStateContextState>);
+      // An explicit dismiss forgets the bookmark. A timed hide keeps it when
+      // the data-layer catalog is still loading so the banner can be corrected.
+      if (!delay || this.isOverlayCatalogReady()) {
+        this.displayedBookmarkBanner = undefined;
+      }
+    };
+    if (delay) {
+      this.bookmarkBannerHideTimeout = setTimeout(clear, delay);
+    } else {
+      clear();
     }
   }
 
@@ -4458,9 +4534,8 @@ class MapContextManager extends EventEmitter {
   }
 
   getMissingLayers(layerIds: string[]) {
-    const stableIds = Object.keys(this.layers);
     const aliases: string[] = [];
-    for (const stableId of stableIds) {
+    for (const stableId of Object.keys(this.layers)) {
       const layer = this.layers[stableId];
       if (layer.staticId) {
         aliases.push(layer.staticId);
@@ -4468,20 +4543,19 @@ class MapContextManager extends EventEmitter {
       if (layer.id != null) {
         aliases.push(String(layer.id));
       }
-      const itemId = this.tocItems[stableId]?.id;
-      if (itemId != null) {
-        aliases.push(String(itemId));
-      }
     }
     for (const referenceId of Object.keys(this.geoprocessingReferenceIds)) {
       aliases.push(referenceId);
     }
-    const tocLoaded = Object.keys(this.tocItems).length > 0;
-    return missingBookmarkLayerIds(layerIds, {
-      loaded: tocLoaded || stableIds.length > 0,
-      stableIds,
-      aliases,
-    });
+    return missingBookmarkLayerIds(
+      layerIds,
+      bookmarkLayerCatalogFromToc({
+        tocItems: Object.values(this.tocItems),
+        joinedStableIds: Object.keys(this.layers),
+        dataLayerRecordCount: this.overlayDataLayerRecordCount,
+        aliases,
+      })
+    );
   }
 
   getMissingSketches() {}
