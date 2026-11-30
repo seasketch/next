@@ -1,3 +1,4 @@
+import bytes from "bytes";
 import { metadataHtml, metadataPlainText } from "./metadataDocument";
 
 /**
@@ -126,6 +127,7 @@ export const catalogColumns: CatalogColumn[] = [
     value: (layer) => normalizedFile(layer).url,
   },
   { header: "Quota Used", value: (layer) => quotaUsed(layer) },
+  { header: "Bytes Used", value: (layer) => bytesUsed(layer) },
   { header: "Metadata", value: (layer) => metadataValue(layer) },
   { header: "Metadata HTML", value: (layer) => metadataHtmlValue(layer) },
   { header: "Metadata file URL", value: (layer) => metadataFileUrl(layer) },
@@ -350,19 +352,29 @@ export function sublayerId(
   return "";
 }
 
+function quotaUsedByteCount(
+  layer: Pick<CatalogLayer, "sourceType" | "quotaUsedBytes">
+): number {
+  if (!layer.sourceType || !SEASKETCH_TYPES.has(layer.sourceType)) {
+    return 0;
+  }
+  return typeof layer.quotaUsedBytes === "number" &&
+    Number.isFinite(layer.quotaUsedBytes) &&
+    layer.quotaUsedBytes > 0
+    ? Math.trunc(layer.quotaUsedBytes)
+    : 0;
+}
+
 export function quotaUsed(
   layer: Pick<CatalogLayer, "sourceType" | "quotaUsedBytes">
 ): string {
-  if (!layer.sourceType || !SEASKETCH_TYPES.has(layer.sourceType)) {
-    return "0";
-  }
-  const total =
-    typeof layer.quotaUsedBytes === "number" &&
-    Number.isFinite(layer.quotaUsedBytes) &&
-    layer.quotaUsedBytes > 0
-      ? Math.trunc(layer.quotaUsedBytes)
-      : 0;
-  return String(total);
+  return bytes(quotaUsedByteCount(layer), { unitSeparator: " " }) || "0 B";
+}
+
+export function bytesUsed(
+  layer: Pick<CatalogLayer, "sourceType" | "quotaUsedBytes">
+): string {
+  return String(quotaUsedByteCount(layer));
 }
 
 function arcgisSublayerFromUrl(url: string): string | null {

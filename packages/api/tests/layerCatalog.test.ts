@@ -13,6 +13,7 @@ import { layerIsOpenToAnyone, passesLayerAccess } from "../src/layerCatalog/acce
 import {
   CatalogLayer,
   CatalogOutput,
+  bytesUsed,
   catalogColumns,
   catalogCsv,
   catalogRecords,
@@ -62,6 +63,7 @@ const HEADERS = [
   "Uploaded file URL",
   "Normalized file URL",
   "Quota Used",
+  "Bytes Used",
   "Metadata",
   "Metadata HTML",
   "Metadata file URL",
@@ -169,7 +171,8 @@ describe("layer catalog columns", () => {
       "<h1>Kelp</h1>\n<p>Nearshore canopy surveyed in 2024.</p>"
     );
     expect(row["Metadata file URL"]).toBe("https://uploads.example/kelp.xml");
-    expect(row["Quota Used"]).toBe("12345");
+    expect(row["Quota Used"]).toBe("12.06 KB");
+    expect(row["Bytes Used"]).toBe("12345");
     expect(row["Downloadable"]).toBe("Yes");
     expect(row["Attribution"]).toBe("DFO");
   });
@@ -230,30 +233,53 @@ describe("layer catalog columns", () => {
     ).toBe("");
   });
 
-  test("reports Quota Used as total bytes for hosted layers and 0 for services", () => {
+  test("reports humanized Quota Used and raw Bytes Used for hosted layers and 0 for services", () => {
     expect(
-      quotaUsed({ sourceType: "seasketch-mvt", quotaUsedBytes: 42000 })
-    ).toBe("42000");
+      quotaUsed({ sourceType: "seasketch-mvt", quotaUsedBytes: 1572864 })
+    ).toBe("1.5 MB");
+    expect(
+      bytesUsed({ sourceType: "seasketch-mvt", quotaUsedBytes: 1572864 })
+    ).toBe("1572864");
     expect(
       quotaUsed({ sourceType: "seasketch-raster", quotaUsedBytes: 0 })
+    ).toBe("0 B");
+    expect(
+      bytesUsed({ sourceType: "seasketch-raster", quotaUsedBytes: 0 })
     ).toBe("0");
     expect(
       quotaUsed({ sourceType: "seasketch-vector", quotaUsedBytes: 512 })
+    ).toBe("512 B");
+    expect(
+      bytesUsed({ sourceType: "seasketch-vector", quotaUsedBytes: 512 })
     ).toBe("512");
     expect(
       quotaUsed({ sourceType: "arcgis-vector", quotaUsedBytes: 999 })
+    ).toBe("0 B");
+    expect(
+      bytesUsed({ sourceType: "arcgis-vector", quotaUsedBytes: 999 })
     ).toBe("0");
     expect(
       quotaUsed({
         sourceType: "arcgis-dynamic-mapserver",
         quotaUsedBytes: 999,
       })
+    ).toBe("0 B");
+    expect(
+      bytesUsed({
+        sourceType: "arcgis-dynamic-mapserver",
+        quotaUsedBytes: 999,
+      })
     ).toBe("0");
     expect(
       quotaUsed({ sourceType: "arcgis-raster-tiles", quotaUsedBytes: 999 })
+    ).toBe("0 B");
+    expect(
+      bytesUsed({ sourceType: "arcgis-raster-tiles", quotaUsedBytes: 999 })
     ).toBe("0");
-    expect(quotaUsed({ sourceType: "vector", quotaUsedBytes: 999 })).toBe("0");
-    expect(quotaUsed({ sourceType: null, quotaUsedBytes: 999 })).toBe("0");
+    expect(quotaUsed({ sourceType: "vector", quotaUsedBytes: 999 })).toBe("0 B");
+    expect(bytesUsed({ sourceType: "vector", quotaUsedBytes: 999 })).toBe("0");
+    expect(quotaUsed({ sourceType: null, quotaUsedBytes: 999 })).toBe("0 B");
+    expect(bytesUsed({ sourceType: null, quotaUsedBytes: 999 })).toBe("0");
   });
 
   test("classifies ArcGIS Online, Enterprise, and other remote sources", () => {
@@ -291,7 +317,8 @@ describe("layer catalog columns", () => {
     expect(enterprise["Sublayer"]).toBe("3");
     expect(enterprise["Source type"]).toBe("ArcGIS Mapserver Sublayer (vector)");
     expect(enterprise["Uploaded file type"]).toBe("");
-    expect(enterprise["Quota Used"]).toBe("0");
+    expect(enterprise["Quota Used"]).toBe("0 B");
+    expect(enterprise["Bytes Used"]).toBe("0");
   });
 
   test("lists group names only when access type is group", () => {
@@ -1215,25 +1242,30 @@ describe("layer catalog sql", () => {
       expect(row["Uploaded file type"]).toBe("Shapefile");
       expect(row["Uploaded file"]).toBe("kelp_2024.zip");
       expect(row["Normalized file"]).toBe("FlatGeobuf");
-      expect(row["Quota Used"]).toBe("80");
+      expect(row["Quota Used"]).toBe("80 B");
+      expect(row["Bytes Used"]).toBe("80");
       expect(row["Metadata"]).toBe("Kelp beds surveyed in 2024.");
       expect(row["Metadata HTML"]).toBe("<p>Kelp beds surveyed in 2024.</p>");
       expect(row["Added by"]).toBe(`Jane Doe <${slug}@example.com>`);
 
       const sharedRow = byId.get("sharedLayer")!;
-      expect(sharedRow["Quota Used"]).toBe("0");
+      expect(sharedRow["Quota Used"]).toBe("0 B");
+      expect(sharedRow["Bytes Used"]).toBe("0");
 
       const featureRow = byId.get("crownTenures")!;
       expect(featureRow["Sublayer"]).toBe("10");
-      expect(featureRow["Quota Used"]).toBe("0");
+      expect(featureRow["Quota Used"]).toBe("0 B");
+      expect(featureRow["Bytes Used"]).toBe("0");
 
       const dynamicRow = byId.get("censusSub")!;
       expect(dynamicRow["Sublayer"]).toBe("38");
-      expect(dynamicRow["Quota Used"]).toBe("0");
+      expect(dynamicRow["Quota Used"]).toBe("0 B");
+      expect(dynamicRow["Bytes Used"]).toBe("0");
 
       const rasterRow = byId.get("bathyTiles")!;
       expect(rasterRow["Sublayer"]).toBe("");
-      expect(rasterRow["Quota Used"]).toBe("0");
+      expect(rasterRow["Quota Used"]).toBe("0 B");
+      expect(rasterRow["Bytes Used"]).toBe("0");
 
       const admin = await store.isProjectAdmin(projectId, userId);
       expect(admin).toBe(true);
