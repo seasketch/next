@@ -351,6 +351,31 @@ describe("layer catalog columns", () => {
     ).toBe("Polygon");
     expect(
       record({
+        sourceType: "arcgis-dynamic-mapserver",
+        sublayerType: "raster",
+        sublayer: "5",
+        spatialType: null,
+        geostats: null,
+      })["Spatial type"]
+    ).toBe("");
+    expect(
+      record({
+        sourceType: "arcgis-dynamic-mapserver-raster-sublayer",
+        spatialType: null,
+        geostats: null,
+      })["Spatial type"]
+    ).toBe("");
+    expect(
+      record({
+        sourceType: "arcgis-dynamic-mapserver",
+        sublayerType: "raster",
+        sublayer: "5",
+        spatialType: "raster",
+        geostats: null,
+      })["Spatial type"]
+    ).toBe("Raster");
+    expect(
+      record({
         sourceType: "arcgis-raster-tiles",
         spatialType: "raster",
         geostats: null,

@@ -74,7 +74,6 @@ const DYNAMIC_METADATA_SOURCE_TYPES = new Set([
 const RASTER_SOURCE_TYPES = new Set([
   "seasketch-raster",
   "arcgis-raster-tiles",
-  "arcgis-dynamic-mapserver-raster-sublayer",
   "raster",
   "raster-dem",
   "image",
@@ -274,10 +273,7 @@ export function spatialType(
   if (stored) {
     return stored;
   }
-  if (
-    layer.sublayerType === "raster" ||
-    (layer.sourceType != null && RASTER_SOURCE_TYPES.has(layer.sourceType))
-  ) {
+  if (layer.sourceType != null && RASTER_SOURCE_TYPES.has(layer.sourceType)) {
     return "Raster";
   }
   return "";

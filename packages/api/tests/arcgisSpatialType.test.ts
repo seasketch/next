@@ -197,6 +197,7 @@ describe("ArcGIS spatial_type schema, import, lifecycle, and backfill", () => {
       const subPolyStable = sid();
       const subLineStable = sid();
       const subRasterStable = sid();
+      const subUnsetStable = sid();
       await client.query(
         `
         select * from import_arcgis_services(
@@ -205,14 +206,22 @@ describe("ArcGIS spatial_type schema, import, lifecycle, and backfill", () => {
             row(100, true, 'Habitat Service', null, null, null, $2, null, null)::arcgis_import_item,
             row(1, false, 'Reef Polygons', 1, $2, 1, $3, 'vector', 'polygon')::arcgis_import_item,
             row(2, false, 'Transect Lines', 1, $2, 2, $4, 'vector', 'line')::arcgis_import_item,
-            row(3, false, 'Depth Raster', 1, $2, 3, $5, 'raster', null)::arcgis_import_item
+            row(3, false, 'Depth Raster', 1, $2, 3, $5, 'raster', 'raster')::arcgis_import_item,
+            row(4, false, 'Unspecified Sublayer', 1, $2, 4, $6, 'raster', null)::arcgis_import_item
           ],
           array[
             row(1, 'arcgis-dynamic-mapserver', 'https://gis.example.gov/arcgis/rest/services/Habitat/MapServer', null)::arcgis_import_source
           ]
         )
         `,
-        [projectId, folderStable, subPolyStable, subLineStable, subRasterStable]
+        [
+          projectId,
+          folderStable,
+          subPolyStable,
+          subLineStable,
+          subRasterStable,
+          subUnsetStable,
+        ]
       );
 
       const rows = await client.query<{
@@ -233,6 +242,7 @@ describe("ArcGIS spatial_type schema, import, lifecycle, and backfill", () => {
       expect(byStable.get(subPolyStable)).toBe("polygon");
       expect(byStable.get(subLineStable)).toBe("line");
       expect(byStable.get(subRasterStable)).toBe("raster");
+      expect(byStable.get(subUnsetStable)).toBeNull();
 
       // Verify layer catalog query + formatting exposes "Spatial type"
       const store = new PgLayerCatalogStore(client);
@@ -257,6 +267,7 @@ describe("ArcGIS spatial_type schema, import, lifecycle, and backfill", () => {
       expect(catalogByStable.get(subPolyStable)).toBe("Polygon");
       expect(catalogByStable.get(subLineStable)).toBe("Line");
       expect(catalogByStable.get(subRasterStable)).toBe("Raster");
+      expect(catalogByStable.get(subUnsetStable)).toBe("");
     });
   });
 
@@ -450,14 +461,14 @@ describe("ArcGIS spatial_type schema, import, lifecycle, and backfill", () => {
 
       await runBackfillArcgisSpatialType({ slug }, makeHelpers(client));
 
-      // Direct SQL raster updates ran
+      // Direct SQL raster update ran only for arcgis-raster-tiles; dynamic mapserver sublayers await ArcGIS metadata
       const layerStates = await client.query<{ id: number; spatial_type: string | null }>(
         `select id, spatial_type::text from data_layers where id = any($1::int[])`,
         [[tileLayer, dynRasterLayer, dynVectorLayer]]
       );
       const stateMap = new Map(layerStates.rows.map((r) => [r.id, r.spatial_type]));
       expect(stateMap.get(tileLayer)).toBe("raster");
-      expect(stateMap.get(dynRasterLayer)).toBe("raster");
+      expect(stateMap.get(dynRasterLayer)).toBeNull();
       expect(stateMap.get(dynVectorLayer)).toBeNull();
 
       // draft_table_of_contents_has_changes was NOT flipped
@@ -557,7 +568,7 @@ describe("ArcGIS spatial_type schema, import, lifecycle, and backfill", () => {
       ).rows[0].id;
       const bulkPoly = (
         await client.query<{ id: number }>(
-          `insert into data_layers (project_id, data_source_id, sublayer, sublayer_type) values ($1, $2, '1', 'vector') returning id`,
+          `insert into data_layers (project_id, data_source_id, sublayer, sublayer_type) values ($1, $2, '1', 'raster') returning id`,
           [projectId, dynBulkSource]
         )
       ).rows[0].id;

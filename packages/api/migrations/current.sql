@@ -175,13 +175,7 @@ create or replace function public.import_arcgis_services(
                     source_id,
                     items[j].sublayer_id,
                     items[j].sublayer_type,
-                    coalesce(
-                      items[j].spatial_type,
-                      case
-                        when items[j].sublayer_type = 'raster' then 'raster'::spatial_type
-                        else null
-                      end
-                    )
+                    items[j].spatial_type
                   ) returning id into layer_id;
                   interactive_layers = array_append(interactive_layers, layer_id);
                   select

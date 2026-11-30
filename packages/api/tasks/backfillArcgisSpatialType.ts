@@ -294,10 +294,7 @@ async function runCoordinator(
       where dl.data_source_id = ds.id
         and ($1::int is null or dl.project_id = $1)
         and ($2::boolean or dl.spatial_type is null)
-        and (
-          ds.type = 'arcgis-raster-tiles'
-          or (ds.type = 'arcgis-dynamic-mapserver' and dl.sublayer_type = 'raster')
-        )
+        and ds.type = 'arcgis-raster-tiles'
         and dl.spatial_type is distinct from 'raster'::spatial_type
       returning dl.id
       `,
@@ -432,14 +429,9 @@ async function processDataSource(
       updates.set(layer.id, resolved);
     }
   } else if (source.type === "arcgis-dynamic-mapserver") {
-    const remaining: DataLayerRow[] = [];
-    for (const layer of layersRes.rows) {
-      if (layer.sublayer_type === "raster") {
-        updates.set(layer.id, "raster");
-      } else if (layer.sublayer !== null && layer.sublayer.trim() !== "") {
-        remaining.push(layer);
-      }
-    }
+    const remaining = layersRes.rows.filter(
+      (layer) => layer.sublayer !== null && layer.sublayer.trim() !== ""
+    );
 
     if (remaining.length > 0) {
       if (!source.url || !source.url.trim()) {
@@ -596,12 +588,11 @@ export async function runBackfillArcgisSpatialType(
  *
  * 1. **Coordinator mode** (`{}`, `{ projectId }`, or `{ slug }`):
  *    - Immediately sets `spatial_type = 'raster'` in SQL for
- *      `arcgis-raster-tiles` sources and `arcgis-dynamic-mapserver` layers with
- *      `sublayer_type = 'raster'`.
+ *      `arcgis-raster-tiles` sources.
  *    - Enqueues one per-source `backfillArcgisSpatialType` job
  *      (`{ dataSourceId }`) onto queue `arcgis_spatial_type_backfill` for each
- *      remaining ArcGIS data source that still has `data_layers` with
- *      `spatial_type IS NULL`.
+ *      remaining `arcgis-vector` and `arcgis-dynamic-mapserver` data source that
+ *      still has `data_layers` with `spatial_type IS NULL`.
  *
  * 2. **Single-source mode** (`{ dataSourceId }`):
  *    - Queries the ArcGIS REST metadata (`?f=json`, or `/layers?f=json` with
