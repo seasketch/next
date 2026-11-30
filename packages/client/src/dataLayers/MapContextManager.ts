@@ -5373,6 +5373,12 @@ export interface MapOverlayContextState {
   dataLayers?: DataLayerDetailsFragment[];
   dataSources?: DataSourceDetailsFragment[];
   tableOfContentsItems?: OverlayFragment[];
+  /** True once layer and source definitions have loaded and been synced into the manager. */
+  layersAndSourcesLoaded?: boolean;
+  /** Error returned while loading table of contents or layer/source definitions. */
+  layersAndSourcesError?: Error;
+  /** Retries fetching table of contents or layer/source definitions. */
+  retryLayersAndSources?: () => Promise<unknown>;
 }
 
 /** @deprecated Use MapOverlayContextState */

@@ -4,8 +4,14 @@ import { Trans, useTranslation } from "react-i18next";
 import getSlug from "../getSlug";
 import BookmarkCard, { BookmarkCardLockedState } from "../dataLayers/BookmarkCard";
 import BookmarkAccessActions from "../dataLayers/BookmarkAccessActions";
+import BookmarkDisplayError from "../dataLayers/BookmarkDisplayError";
 import { classifyBookmarkAccess } from "../dataLayers/bookmarkAccess";
-import { MapManagerContext } from "../dataLayers/MapContextManager";
+import {
+  MapManagerContext,
+  MapOverlayContext,
+} from "../dataLayers/MapContextManager";
+import { useBookmarkDisplay } from "../dataLayers/useBookmarkDisplay";
+import Spinner from "./Spinner";
 import {
   MapBookmarkKind,
   useGetBookmarkQuery,
@@ -37,6 +43,7 @@ export default function MapBookmarkDetailsOverlay({
   const slug = getSlug();
   const client = useApolloClient() as ApolloClient<NormalizedCacheObject>;
   const { manager, ready } = useContext(MapManagerContext);
+  const overlay = useContext(MapOverlayContext);
   const { data, loading } = useGetBookmarkQuery({
     variables: { id: bookmarkId },
     onError,
@@ -89,15 +96,20 @@ export default function MapBookmarkDetailsOverlay({
       missingBookmark,
   });
 
+  const display = useBookmarkDisplay({
+    bookmark,
+    onClose: onRequestClose,
+  });
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !display.busy) {
         onRequestClose();
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onRequestClose]);
+  }, [onRequestClose, display.busy]);
 
   // A cold visit opens this card before the table of contents arrives. An empty
   // catalog would mark every saved layer as missing, so wait until it has rows.
@@ -135,11 +147,11 @@ export default function MapBookmarkDetailsOverlay({
     const savedLayers = (bookmark.visibleDataLayers || []).filter(
       (id) => typeof id === "string" && id.length > 0
     );
-    if (savedLayers.length > 0 && catalogSize === 0) {
+    if (savedLayers.length > 0 && catalogSize === 0 && overlay.layersAndSourcesLoaded !== true) {
       return null;
     }
     return manager.getErrorsForBookmark(bookmark, client);
-  }, [bookmark, manager, client, ready, catalogSize]);
+  }, [bookmark, manager, client, ready, catalogSize, overlay.layersAndSourcesLoaded]);
 
   const view = bookmarkView(bookmark?.cameraOptions);
   const dimensions = bookmarkDimensions(bookmark?.mapDimensions);
@@ -206,14 +218,6 @@ export default function MapBookmarkDetailsOverlay({
     );
   }
 
-  const viewOnMap = async () => {
-    if (!manager || !bookmark) {
-      return;
-    }
-    await manager.showMapBookmark(bookmark, true, client);
-    onRequestClose();
-  };
-
   const restrictedLayerNames = restrictedLayers
     .map((id) => bookmarkName(bookmark?.layerNames, id) || id)
     .join(", ");
@@ -274,15 +278,18 @@ export default function MapBookmarkDetailsOverlay({
           reason={accessSupportReason.restrictedBookmark}
           detail={restrictedLayerNames || undefined}
         />
-        {accessState.accessibleCount > 0 && manager && ready && (
+        {accessState.accessibleCount > 0 && (
           <div className="pt-1">
             <button
               type="button"
-              className="text-xs font-medium text-primary-600 underline decoration-primary-600/40 underline-offset-2 hover:text-primary-700"
+              disabled={display.busy}
+              aria-busy={display.busy || undefined}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-600 underline decoration-primary-600/40 underline-offset-2 hover:text-primary-700 disabled:cursor-not-allowed disabled:opacity-60"
               onClick={() => {
-                void viewOnMap();
+                void display.triggerDisplay();
               }}
             >
+              {display.busy && <Spinner mini className="inline-flex opacity-100" />}
               {accessState.accessibleCount === 1
                 ? t("Display the 1 available layer on the map")
                 : t("Display the {{count}} available layers on the map", {
@@ -343,6 +350,7 @@ export default function MapBookmarkDetailsOverlay({
       pending={waiting}
       failed={failed}
       onClose={onRequestClose}
+      preventClose={display.busy}
       onDownload={
         showImage && bookmark?.imageId
           ? () =>
@@ -357,17 +365,27 @@ export default function MapBookmarkDetailsOverlay({
       onDisplay={
         showPrimaryDisplay
           ? () => {
-              void viewOnMap();
+              void display.triggerDisplay();
             }
           : undefined
       }
-      displayDisabled={!manager || !ready || !bookmark}
+      displayLoading={display.busy}
       summary={
         <span className="block truncate text-sm font-medium text-slate-900">
           {authorName}
         </span>
       }
     >
+      {(showPrimaryDisplay || accessState.accessibleCount > 0) &&
+        display.errorKind && (
+          <BookmarkDisplayError
+            kind={display.errorKind}
+            disabled={display.busy}
+            onRetry={() => {
+              void display.triggerDisplay();
+            }}
+          />
+        )}
       {bookmark ? (
         <MapViewBookmarkBody
           labelledBy="map-bookmark-title"
@@ -376,7 +394,11 @@ export default function MapBookmarkDetailsOverlay({
           createdAt={bookmark.createdAt}
           explainSharing={false}
           topic={topic}
-          onTopicClick={onRequestClose}
+          onTopicClick={() => {
+            if (!display.busy) {
+              onRequestClose();
+            }
+          }}
           defaultLayersOpen={
             restrictedLayers.length > 0 || missingLayers.length > 0
           }
