@@ -31,6 +31,7 @@ import {
   AddImageToSpriteMutation,
   DataSourceTypes,
   SpatialType,
+  SublayerType,
   useUpdateInteractivitySettingsMutation,
   DataSourceDetailsFragment,
 } from "../../../generated/graphql";
@@ -383,6 +384,7 @@ export function esriLayerToSpatialType(
     case "esriGeometryPoint":
     case "esriGeometryMultipoint":
       return SpatialType.Point;
+    case "esriGeometryLine":
     case "esriGeometryPolyline":
       return SpatialType.Line;
     case "esriGeometryPolygon":
@@ -395,6 +397,30 @@ export function esriLayerToSpatialType(
     return SpatialType.Raster;
   }
   return null;
+}
+
+export function resolveArcgisSublayerImportMetadata(
+  layer: { id: number; type?: string | null; geometryType?: string | null },
+  detailedLayers?: ReadonlyArray<{
+    id: number;
+    type?: string | null;
+    geometryType?: string | null;
+  }> | null
+): {
+  spatialType: SpatialType | null;
+  sublayerType: SublayerType | null;
+} {
+  const detailedLayer = detailedLayers?.find((l) => l.id === layer.id);
+  const spatialType =
+    esriLayerToSpatialType(detailedLayer) ?? esriLayerToSpatialType(layer);
+  const layerType = detailedLayer?.type || layer.type;
+  const sublayerType =
+    layerType === "Feature Layer"
+      ? SublayerType.Vector
+      : layerType === "Raster Layer"
+      ? SublayerType.Raster
+      : null;
+  return { spatialType, sublayerType };
 }
 
 export function useCatalogItemDetails(

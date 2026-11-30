@@ -118,6 +118,7 @@ export function esriLayerMetadataToSpatialType(
     case "esriGeometryPoint":
     case "esriGeometryMultipoint":
       return "point";
+    case "esriGeometryLine":
     case "esriGeometryPolyline":
       return "line";
     case "esriGeometryPolygon":

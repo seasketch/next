@@ -10,6 +10,10 @@ import {
 import { PgLayerCatalogStore } from "../src/layerCatalog/pgStore";
 import { catalogRecords } from "../src/layerCatalog/columns";
 import { createPgPool } from "./pool";
+import {
+  ESRI_SAMPLE_RESPONSES,
+  ESRI_SAMPLE_URLS,
+} from "./fixtures/esriSampleServices";
 
 function sid() {
   return randomUUID().replace(/-/g, "").slice(0, 12);
@@ -704,4 +708,297 @@ describe("ArcGIS spatial_type schema, import, lifecycle, and backfill", () => {
       expect(brokenCheck.rows[0].spatial_type).toBeNull();
     });
   });
+
+  async function verifyAuthoritativeSampleServerSublayers(
+    fetchImpl: typeof fetch
+  ) {
+    await withProject(async ({ client, projectId, slug }) => {
+      type ExpectedLayer = {
+        layerId: number;
+        stableId: string;
+        expectedDb: string | null;
+        expectedCatalog: string;
+      };
+      const expected: ExpectedLayer[] = [];
+
+      async function addDynamicService(
+        url: string,
+        sublayers: Array<{
+          sublayer: string;
+          sublayerType: "vector" | "raster" | null;
+          title: string;
+          expectedDb: string | null;
+          expectedCatalog: string;
+        }>
+      ) {
+        const sourceId = (
+          await client.query<{ id: number }>(
+            `insert into data_sources (project_id, type, url) values ($1, 'arcgis-dynamic-mapserver', $2) returning id`,
+            [projectId, url]
+          )
+        ).rows[0].id;
+        for (const sub of sublayers) {
+          const layerId = (
+            await client.query<{ id: number }>(
+              `insert into data_layers (project_id, data_source_id, sublayer, sublayer_type) values ($1, $2, $3, $4) returning id`,
+              [projectId, sourceId, sub.sublayer, sub.sublayerType]
+            )
+          ).rows[0].id;
+          const stableId = sid();
+          await client.query(
+            `
+            insert into table_of_contents_items (project_id, is_draft, is_folder, data_layer_id, title, stable_id, path)
+            values ($1, true, false, $2, $3, $4::text, text2ltree($4::text))
+            `,
+            [projectId, layerId, sub.title, stableId]
+          );
+          expected.push({
+            layerId,
+            stableId,
+            expectedDb: sub.expectedDb,
+            expectedCatalog: sub.expectedCatalog,
+          });
+        }
+        return sourceId;
+      }
+
+      async function addVectorService(
+        url: string,
+        title: string,
+        expectedDb: string | null,
+        expectedCatalog: string
+      ) {
+        const sourceId = (
+          await client.query<{ id: number }>(
+            `insert into data_sources (project_id, type, url) values ($1, 'arcgis-vector', $2) returning id`,
+            [projectId, url]
+          )
+        ).rows[0].id;
+        const layerId = (
+          await client.query<{ id: number }>(
+            `insert into data_layers (project_id, data_source_id) values ($1, $2) returning id`,
+            [projectId, sourceId]
+          )
+        ).rows[0].id;
+        const stableId = sid();
+        await client.query(
+          `
+          insert into table_of_contents_items (project_id, is_draft, is_folder, data_layer_id, title, stable_id, path)
+          values ($1, true, false, $2, $3, $4::text, text2ltree($4::text))
+          `,
+          [projectId, layerId, title, stableId]
+        );
+        expected.push({ layerId, stableId, expectedDb, expectedCatalog });
+        return sourceId;
+      }
+
+      // 1) USA/MapServer: point (0), line (1), polygon (2, 3), including a layer
+      //    whose legacy sublayer_type was incorrectly set to 'raster'
+      const usaSource = await addDynamicService(ESRI_SAMPLE_URLS.usaMapServer, [
+        { sublayer: "0", sublayerType: "vector", title: "Cities", expectedDb: "point", expectedCatalog: "Point" },
+        { sublayer: "1", sublayerType: "raster", title: "Highways", expectedDb: "line", expectedCatalog: "Line" },
+        { sublayer: "2", sublayerType: null, title: "States", expectedDb: "polygon", expectedCatalog: "Polygon" },
+        { sublayer: "3", sublayerType: "vector", title: "Counties", expectedDb: "polygon", expectedCatalog: "Polygon" },
+      ]);
+
+      // 2) Elevation/GlacierBay/MapServer: mixed Raster Layers (0..2) and Feature Layer contour line (3)
+      const glacierSource = await addDynamicService(
+        ESRI_SAMPLE_URLS.glacierBayMapServer,
+        [
+          { sublayer: "0", sublayerType: "raster", title: "Glacier Bay DEM", expectedDb: "raster", expectedCatalog: "Raster" },
+          { sublayer: "1", sublayerType: null, title: "Glacier Bay Hillshade", expectedDb: "raster", expectedCatalog: "Raster" },
+          { sublayer: "2", sublayerType: "raster", title: "Glacier Bay Slope", expectedDb: "raster", expectedCatalog: "Raster" },
+          { sublayer: "3", sublayerType: "vector", title: "Glacier Bay 10m Contour", expectedDb: "line", expectedCatalog: "Line" },
+        ]
+      );
+
+      // 3) Military/MapServer: nested Group Layers with point (2,3,6), line (4,8), polygon (5,9) sublayers
+      const militarySource = await addDynamicService(
+        ESRI_SAMPLE_URLS.militaryMapServer,
+        [
+          { sublayer: "2", sublayerType: "vector", title: "Units", expectedDb: "point", expectedCatalog: "Point" },
+          { sublayer: "4", sublayerType: "vector", title: "C2 Military Operations Line", expectedDb: "line", expectedCatalog: "Line" },
+          { sublayer: "5", sublayerType: "vector", title: "C2 Military Operations Area", expectedDb: "polygon", expectedCatalog: "Polygon" },
+          { sublayer: "8", sublayerType: "vector", title: "Lansing River", expectedDb: "line", expectedCatalog: "Line" },
+          { sublayer: "9", sublayerType: "vector", title: "Areas", expectedDb: "polygon", expectedCatalog: "Polygon" },
+        ]
+      );
+
+      // 4) Wildfire/FeatureServer: individual arcgis-vector layers for point (0), line (1), polygon (2)
+      const wildfirePt = await addVectorService(
+        `${ESRI_SAMPLE_URLS.wildfireFeatureServer}/0`,
+        "Wildfire Response Points",
+        "point",
+        "Point"
+      );
+      const wildfireLine = await addVectorService(
+        `${ESRI_SAMPLE_URLS.wildfireFeatureServer}/1`,
+        "Wildfire Response Lines",
+        "line",
+        "Line"
+      );
+      const wildfirePoly = await addVectorService(
+        `${ESRI_SAMPLE_URLS.wildfireFeatureServer}/2`,
+        "Wildfire Response Polygons",
+        "polygon",
+        "Polygon"
+      );
+
+      // 5) RiversAnnotation/MapServer: Annotation SubLayer (geometryType: null) must stay null/""
+      //    even if legacy sublayer_type was 'raster'
+      const annoSource = await addDynamicService(
+        ESRI_SAMPLE_URLS.riversAnnotationMapServer,
+        [
+          { sublayer: "1", sublayerType: "raster", title: "Burn Annotation", expectedDb: null, expectedCatalog: "" },
+        ]
+      );
+
+      const allSourceIds = [
+        usaSource,
+        glacierSource,
+        militarySource,
+        wildfirePt,
+        wildfireLine,
+        wildfirePoly,
+        annoSource,
+      ];
+
+      // Run coordinator for this project and execute every enqueued per-source job
+      await runBackfillArcgisSpatialType({ slug }, makeHelpers(client));
+
+      const jobsRes = await client.query<{ payload: { dataSourceId: number } }>(
+        `
+        select payload
+        from graphile_worker.jobs
+        where queue_name = $1
+          and (payload->>'dataSourceId')::int = any($2::int[])
+        order by (payload->>'dataSourceId')::int
+        `,
+        [BACKFILL_QUEUE, allSourceIds]
+      );
+      expect(jobsRes.rows.map((r) => r.payload.dataSourceId)).toEqual(
+        [...allSourceIds].sort((a, b) => a - b)
+      );
+
+      for (const job of jobsRes.rows) {
+        await runBackfillArcgisSpatialType(job.payload, makeHelpers(client), {
+          fetchImpl,
+        });
+      }
+
+      // Assert DB data_layers.spatial_type for every sublayer
+      const dbRes = await client.query<{ id: number; spatial_type: string | null }>(
+        `select id, spatial_type::text from data_layers where id = any($1::int[])`,
+        [expected.map((e) => e.layerId)]
+      );
+      const dbById = new Map(dbRes.rows.map((r) => [r.id, r.spatial_type]));
+      for (const entry of expected) {
+        expect(dbById.get(entry.layerId)).toBe(entry.expectedDb);
+      }
+
+      // Assert layer catalog "Spatial type" column for every sublayer
+      const store = new PgLayerCatalogStore(client);
+      const rawItems = await store.draftItems(projectId);
+      const catalog = catalogRecords(
+        rawItems
+          .filter((i) => !i.isFolder)
+          .map((i) => ({
+            ...i,
+            folder: "",
+            accessType: i.accessType || "public",
+            styleUrl: "",
+            geostatsUrl: "",
+            metadataUrl: "",
+          }))
+      );
+      const catalogByStable = new Map(
+        catalog.map((r) => [r["Stable ID"], r["Spatial type"]])
+      );
+      for (const entry of expected) {
+        expect(catalogByStable.get(entry.stableId)).toBe(entry.expectedCatalog);
+      }
+    });
+  }
+
+  test("determines sublayer spatial types across authoritative Esri SampleServer6 service fixtures", async () => {
+    const fixtureFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url in ESRI_SAMPLE_RESPONSES) {
+        return jsonResponse(ESRI_SAMPLE_RESPONSES[url]);
+      }
+      return jsonResponse({ error: { code: 404, message: `Unmocked URL: ${url}` } }, 404, "Not Found");
+    }) as typeof fetch;
+
+    await verifyAuthoritativeSampleServerSublayers(fixtureFetch);
+  });
+
+  test("falls back to per-sublayer metadata on authoritative Esri SampleServer6 fixtures when /layers fails", async () => {
+    await withProject(async ({ client, projectId }) => {
+      const sourceId = (
+        await client.query<{ id: number }>(
+          `insert into data_sources (project_id, type, url) values ($1, 'arcgis-dynamic-mapserver', $2) returning id`,
+          [projectId, ESRI_SAMPLE_URLS.glacierBayMapServer]
+        )
+      ).rows[0].id;
+      const demLayer = (
+        await client.query<{ id: number }>(
+          `insert into data_layers (project_id, data_source_id, sublayer, sublayer_type) values ($1, $2, '0', null) returning id`,
+          [projectId, sourceId]
+        )
+      ).rows[0].id;
+      const contourLayer = (
+        await client.query<{ id: number }>(
+          `insert into data_layers (project_id, data_source_id, sublayer, sublayer_type) values ($1, $2, '3', 'raster') returning id`,
+          [projectId, sourceId]
+        )
+      ).rows[0].id;
+
+      const requested: string[] = [];
+      const fallbackFetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        requested.push(url);
+        if (url.endsWith("/layers?f=json")) {
+          return jsonResponse({ error: { code: 400, message: "Invalid URL" } });
+        }
+        if (url in ESRI_SAMPLE_RESPONSES) {
+          return jsonResponse(ESRI_SAMPLE_RESPONSES[url]);
+        }
+        return jsonResponse({ error: { code: 404, message: "Not Found" } }, 404, "Not Found");
+      }) as typeof fetch;
+
+      await runBackfillArcgisSpatialType(
+        { dataSourceId: sourceId },
+        makeHelpers(client),
+        { fetchImpl: fallbackFetch }
+      );
+
+      expect(requested).toEqual([
+        `${ESRI_SAMPLE_URLS.glacierBayMapServer}/layers?f=json`,
+        `${ESRI_SAMPLE_URLS.glacierBayMapServer}/0?f=json`,
+        `${ESRI_SAMPLE_URLS.glacierBayMapServer}/3?f=json`,
+      ]);
+
+      const rows = await client.query<{ id: number; spatial_type: string | null }>(
+        `select id, spatial_type::text from data_layers where id = any($1::int[])`,
+        [[demLayer, contourLayer]]
+      );
+      const byId = new Map(rows.rows.map((r) => [r.id, r.spatial_type]));
+      expect(byId.get(demLayer)).toBe("raster");
+      expect(byId.get(contourLayer)).toBe("line");
+    });
+  });
+
+  const liveTest = process.env.RUN_LIVE_ESRI_TESTS === "1" ? test : test.skip;
+  liveTest(
+    "live Esri SampleServer6 verification of sublayer spatial types",
+    async () => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const nodeFetch = require("node-fetch");
+      const liveFetch = (typeof globalThis.fetch === "function"
+        ? globalThis.fetch
+        : nodeFetch) as typeof fetch;
+      await verifyAuthoritativeSampleServerSublayers(liveFetch);
+    },
+    30_000
+  );
 });
