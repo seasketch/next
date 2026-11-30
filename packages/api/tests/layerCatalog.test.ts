@@ -1,7 +1,12 @@
 import express from "express";
 import http, { Server } from "http";
+import jwt from "jsonwebtoken";
 import { AddressInfo } from "net";
 import { randomUUID } from "crypto";
+import { createApiKey, isApiKeyToken, revoke } from "../src/apiKeys";
+import * as jwks from "../src/auth/jwks";
+import layerApi from "../src/layerApi";
+import { createCatalogAuthenticator } from "../src/layerCatalog/authenticate";
 import { PgLayerCatalogStore } from "../src/layerCatalog/pgStore";
 import { createPgPool } from "./pool";
 import { layerIsOpenToAnyone, passesLayerAccess } from "../src/layerCatalog/access";
@@ -536,9 +541,61 @@ describe("metadata documents", () => {
   });
 });
 
+function fakeApiKeyJwt(projectId: number, tag: string): string {
+  return jwt.sign(
+    {
+      id: randomUUID(),
+      projectId,
+      createdBy: 1,
+      tag,
+    },
+    "test-secret",
+    {
+      issuer: "seasketch.org",
+      keyid: randomUUID(),
+      algorithm: "HS256",
+    }
+  );
+}
+
+describe("isApiKeyToken", () => {
+  test("recognizes project API key JWT structure and rejects other tokens", () => {
+    expect(isApiKeyToken(fakeApiKeyJwt(7, "demo"))).toBe(true);
+    expect(isApiKeyToken("not-a-jwt")).toBe(false);
+    expect(
+      isApiKeyToken(
+        jwt.sign({ id: randomUUID(), projectId: 7 }, "secret", {
+          issuer: "https://seasketch.auth0.com/",
+          keyid: randomUUID(),
+        })
+      )
+    ).toBe(false);
+    expect(
+      isApiKeyToken(
+        jwt.sign({ id: randomUUID(), projectId: 7 }, "secret", {
+          issuer: "seasketch.org",
+          keyid: "not-a-uuid",
+        })
+      )
+    ).toBe(false);
+    expect(
+      isApiKeyToken(
+        jwt.sign({ type: "map-access", projectSlug: "demo" }, "secret", {
+          issuer: "seasketch.org",
+          keyid: randomUUID(),
+        })
+      )
+    ).toBe(false);
+  });
+});
+
 describe("layer catalog routes", () => {
   let server: Server;
   let base: string;
+  const demoApiKey = fakeApiKeyJwt(7, "demo");
+  const closedApiKey = fakeApiKeyJwt(8, "closed");
+  const revokedApiKey = fakeApiKeyJwt(7, "revoked");
+  let userAuthCalls = 0;
 
   beforeAll((done) => {
     const store = new MemoryStore();
@@ -546,19 +603,31 @@ describe("layer catalog routes", () => {
     const router = express.Router();
     registerLayerCatalog(router, {
       store,
-      authenticate: async (req) => {
-        const header = req.header("authorization") || "";
-        if (header === "Bearer admin") {
-          return { id: 1, superuser: false, emailVerified: true };
-        }
-        if (header === "Bearer member") {
-          return { id: 5, superuser: false, emailVerified: true };
-        }
-        if (header === "Bearer other") {
-          return { id: 9, superuser: false, emailVerified: true };
-        }
-        return null;
-      },
+      authenticate: createCatalogAuthenticator({
+        verifyApiKey: async (token) => {
+          if (token === demoApiKey) {
+            return { projectId: 7, createdBy: 1, label: "demo-key" };
+          }
+          if (token === closedApiKey) {
+            return { projectId: 8, createdBy: 1, label: "closed-key" };
+          }
+          return false;
+        },
+        authenticateUser: async (req) => {
+          userAuthCalls++;
+          const header = req.header("authorization") || "";
+          if (header === "Bearer admin") {
+            return { kind: "user", id: 1, superuser: false, emailVerified: true };
+          }
+          if (header === "Bearer member") {
+            return { kind: "user", id: 5, superuser: false, emailVerified: true };
+          }
+          if (header === "Bearer other") {
+            return { kind: "user", id: 9, superuser: false, emailVerified: true };
+          }
+          return null;
+        },
+      }),
     });
     app.use("/layers", router);
     server = app.listen(0, () => {
@@ -572,7 +641,7 @@ describe("layer catalog routes", () => {
     server.close(done);
   });
 
-  test("requires a project admin for the spreadsheet", async () => {
+  test("requires a project admin or project API key for the spreadsheet", async () => {
     expect((await request(`${base}/layers/demo.csv`)).status).toBe(401);
     expect(
       (await request(`${base}/layers/demo.csv`, { authorization: "Bearer other" })).status
@@ -592,6 +661,37 @@ describe("layer catalog routes", () => {
     expect(csv).toContain("services.arcgis.com");
     expect(csv).toContain("/layers/demo/kelpLayer/style");
     expect(csv).toContain("Secret");
+
+    const withKey = await request(
+      `${base}/layers/demo.csv?api_key=${encodeURIComponent(demoApiKey)}`
+    );
+    expect(withKey.status).toBe(200);
+    expect(withKey.headers["cache-control"]).toBe("private, no-store");
+    expect(withKey.headers["referrer-policy"]).toBe("no-referrer");
+    expect(withKey.body).toContain("Kelp");
+
+    expect(
+      (
+        await request(
+          `${base}/layers/demo.csv?api_key=${encodeURIComponent(closedApiKey)}`
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(
+          `${base}/layers/demo.csv?api_key=${encodeURIComponent(revokedApiKey)}`
+        )
+      ).status
+    ).toBe(401);
+    expect((await request(`${base}/layers/demo.csv?api_key=`)).status).toBe(401);
+    expect(
+      (
+        await request(
+          `${base}/layers/demo.csv?api_key=${encodeURIComponent(demoApiKey)}&api_key=${encodeURIComponent(demoApiKey)}`
+        )
+      ).status
+    ).toBe(401);
   });
 
   test("returns the same rows as json", async () => {
@@ -604,6 +704,12 @@ describe("layer catalog routes", () => {
     expect(rows[0]["Access type"]).toBe("group");
     expect(rows[0]["Access groups"]).toBe("Science team");
     expect(Object.keys(rows[0])).toEqual(HEADERS);
+
+    const viaApiKey = await request(
+      `${base}/layers/demo.json?api_key=${encodeURIComponent(demoApiKey)}`
+    );
+    expect(viaApiKey.status).toBe(200);
+    expect(JSON.parse(viaApiKey.body)).toEqual(rows);
   });
 
   test("serves style, geostats, and metadata with access checks", async () => {
@@ -665,10 +771,113 @@ describe("layer catalog routes", () => {
     });
     expect(closedUser.status).toBe(200);
     expect(JSON.parse(closedUser.body)).toEqual({ published: "open" });
-    const closedApiKey = await request(`${base}/layers/closed/openLayer/geostats`, {
-      authorization: "Bearer geoprocessing-key",
+    const closedUnknownBearer = await request(
+      `${base}/layers/closed/openLayer/geostats`,
+      {
+        authorization: "Bearer unrecognized-token",
+      }
+    );
+    expect(closedUnknownBearer.status).toBe(401);
+  });
+
+  test("authenticates resource endpoints with project ?api_key= and Bearer API keys", async () => {
+    const callsBefore = userAuthCalls;
+
+    const secretStyle = await request(
+      `${base}/layers/demo/secretLayer/style?api_key=${encodeURIComponent(demoApiKey)}`
+    );
+    expect(secretStyle.status).toBe(200);
+    expect(JSON.parse(secretStyle.body)).toEqual({ draft: "secret" });
+    expect(secretStyle.headers["cache-control"]).toBe("private, no-store");
+    expect(secretStyle.headers["referrer-policy"]).toBe("no-referrer");
+
+    const kelpGeostats = await request(
+      `${base}/layers/demo/kelpLayer/geostats?api_key=${encodeURIComponent(demoApiKey)}`
+    );
+    expect(kelpGeostats.status).toBe(200);
+    expect(JSON.parse(kelpGeostats.body)).toEqual({ draft: true });
+
+    const kelpMetadataHtml = await request(
+      `${base}/layers/demo/kelpLayer/metadata?format=html&api_key=${encodeURIComponent(demoApiKey)}`
+    );
+    expect(kelpMetadataHtml.status).toBe(200);
+    expect(kelpMetadataHtml.body).toContain("<article>");
+
+    const closedResource = await request(
+      `${base}/layers/closed/openLayer/style?api_key=${encodeURIComponent(closedApiKey)}`
+    );
+    expect(closedResource.status).toBe(200);
+    expect(JSON.parse(closedResource.body)).toEqual({ draft: "open" });
+
+    // Bearer API key also works without invoking Auth0 user auth
+    const bearerApiKeyRes = await request(`${base}/layers/demo/secretLayer/style`, {
+      authorization: `Bearer ${demoApiKey}`,
     });
-    expect(closedApiKey.status).toBe(401);
+    expect(bearerApiKeyRes.status).toBe(200);
+    expect(JSON.parse(bearerApiKeyRes.body)).toEqual({ draft: "secret" });
+    expect(bearerApiKeyRes.headers["cache-control"]).toBe("private, no-store");
+    expect(bearerApiKeyRes.headers["referrer-policy"]).toBeUndefined();
+
+    // Revoked/invalid API key in Bearer or ?api_key= returns 401 (even on public layers)
+    expect(
+      (
+        await request(`${base}/layers/demo/portsLayer/style`, {
+          authorization: `Bearer ${revokedApiKey}`,
+        })
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await request(
+          `${base}/layers/demo/portsLayer/style?api_key=${encodeURIComponent(revokedApiKey)}`
+        )
+      ).status
+    ).toBe(401);
+
+    // Explicit ?api_key= invalid does not fall back to a valid Bearer user token
+    expect(
+      (
+        await request(`${base}/layers/demo/secretLayer/style?api_key=invalid`, {
+          authorization: "Bearer admin",
+        })
+      ).status
+    ).toBe(401);
+
+    // Valid ?api_key= takes precedence over an unprivileged Bearer user token
+    expect(
+      (
+        await request(
+          `${base}/layers/demo/secretLayer/style?api_key=${encodeURIComponent(demoApiKey)}`,
+          { authorization: "Bearer other" }
+        )
+      ).status
+    ).toBe(200);
+
+    // Wrong project API key returns 403 on both private and public projects/layers
+    expect(
+      (
+        await request(
+          `${base}/layers/closed/openLayer/style?api_key=${encodeURIComponent(demoApiKey)}`
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(
+          `${base}/layers/demo/portsLayer/style?api_key=${encodeURIComponent(closedApiKey)}`
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(`${base}/layers/closed/openLayer/style`, {
+          authorization: `Bearer ${demoApiKey}`,
+        })
+      ).status
+    ).toBe(403);
+
+    // None of the API key requests should have touched user auth middleware
+    expect(userAuthCalls).toBe(callsBefore);
   });
 });
 
@@ -799,6 +1008,208 @@ describe("layer catalog sql", () => {
       );
       expect(memberIds).toEqual([]);
     } finally {
+      await client.query("rollback");
+      client.release();
+    }
+  });
+
+  test("authenticates layerApi REST endpoints with real project API keys via ?api_key=", async () => {
+    const client = await pool.connect();
+    let testServer: Server | null = null;
+    try {
+      await client.query("begin");
+      const slugA = `catA${randomUUID().replace(/-/g, "").slice(0, 14)}`;
+      const slugB = `catB${randomUUID().replace(/-/g, "").slice(0, 14)}`;
+      const userId = (
+        await client.query(
+          `select get_or_create_user_by_sub($1, $2) as id`,
+          [`test:${slugA}`, `${slugA}@example.com`]
+        )
+      ).rows[0].id;
+      await client.query(
+        `select set_config('session.user_id', $1, true),
+                set_config('session.email_verified', 'true', true),
+                set_config('session.canonical_email', $2, true)`,
+        [String(userId), `${slugA}@example.com`]
+      );
+      const projectAId = (
+        await client.query(`select id from create_project($1, $1)`, [slugA])
+      ).rows[0].id;
+      const projectBId = (
+        await client.query(`select id from create_project($1, $1)`, [slugB])
+      ).rows[0].id;
+      const sourceId = (
+        await client.query(
+          `insert into data_sources (
+             project_id, type, url, created_by, uploaded_source_filename, import_type, geostats
+           ) values (
+             $1, 'seasketch-mvt', 'https://tiles.example/kelp', $2, 'kelp.shp', 'upload',
+             '{"layers":[{"geometry":"Polygon","count":42}]}'::jsonb
+           ) returning id`,
+          [projectAId, userId]
+        )
+      ).rows[0].id;
+      const layerId = (
+        await client.query(
+          `insert into data_layers (project_id, data_source_id, mapbox_gl_styles)
+           values ($1, $2, '[{"id":"kelp-fill","type":"fill"}]'::jsonb) returning id`,
+          [projectAId, sourceId]
+        )
+      ).rows[0].id;
+      const itemId = (
+        await client.query(
+          `insert into table_of_contents_items (
+             project_id, title, is_folder, stable_id, data_layer_id, metadata
+           ) values (
+             $1, 'Kelp', false, 'kelpLayer', $2,
+             '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Protected kelp metadata."}]}]}'::jsonb
+           ) returning id`,
+          [projectAId, layerId]
+        )
+      ).rows[0].id;
+      await client.query(
+        `update access_control_lists set type = 'admins_only'
+         where table_of_contents_item_id = $1`,
+        [itemId]
+      );
+
+      const keyA = await createApiKey("project-a-key", projectAId, userId, client);
+      const keyB = await createApiKey("project-b-key", projectBId, userId, client);
+      const keyAClaims = jwt.decode(keyA) as { id: string };
+
+      const app = express();
+      app.use("/layers", layerApi(client));
+      const base = await new Promise<string>((resolve) => {
+        testServer = app.listen(0, () => {
+          const address = testServer!.address() as AddressInfo;
+          resolve(`http://127.0.0.1:${address.port}`);
+        });
+      });
+
+      // CSV export via ?api_key= returns links to REST endpoints
+      const csvRes = await request(
+        `${base}/layers/${slugA}.csv?api_key=${encodeURIComponent(keyA)}`
+      );
+      expect(csvRes.status).toBe(200);
+      expect(csvRes.body).toContain(`/layers/${slugA}/kelpLayer/style`);
+      expect(csvRes.body).toContain(`/layers/${slugA}/kelpLayer/geostats`);
+      expect(csvRes.body).toContain(`/layers/${slugA}/kelpLayer/metadata`);
+
+      // JSON inventory via ?api_key=
+      const jsonRes = await request(
+        `${base}/layers/${slugA}.json?api_key=${encodeURIComponent(keyA)}`
+      );
+      expect(jsonRes.status).toBe(200);
+      const rows = JSON.parse(jsonRes.body);
+      expect(rows).toHaveLength(1);
+
+      // Follow the exact REST URLs emitted in the inventory with ?api_key=
+      const styleRes = await request(
+        `${rows[0]["Style URL"]}?api_key=${encodeURIComponent(keyA)}`
+      );
+      expect(styleRes.status).toBe(200);
+      expect(JSON.parse(styleRes.body)).toEqual([{ id: "kelp-fill", type: "fill" }]);
+
+      const geostatsRes = await request(
+        `${rows[0]["Geostats URL"]}?api_key=${encodeURIComponent(keyA)}`
+      );
+      expect(geostatsRes.status).toBe(200);
+      expect(JSON.parse(geostatsRes.body)).toEqual({
+        layers: [{ geometry: "Polygon", count: 42 }],
+      });
+
+      const metadataRes = await request(
+        `${rows[0]["Metadata URL"]}?format=txt&api_key=${encodeURIComponent(keyA)}`
+      );
+      expect(metadataRes.status).toBe(200);
+      expect(metadataRes.body.trim()).toBe("Protected kelp metadata.");
+
+      // Geoprocessing bundle route also accepts ?api_key=
+      const bundleRes = await request(
+        `${base}/layers/${slugA}/kelpLayer?api_key=${encodeURIComponent(keyA)}`
+      );
+      expect(bundleRes.status).toBe(200);
+      expect(JSON.parse(bundleRes.body).title).toBe("Kelp");
+
+      // Bearer header with real project API key also works on catalog/resource endpoints
+      const bearerStyleRes = await request(rows[0]["Style URL"], {
+        authorization: `Bearer ${keyA}`,
+      });
+      expect(bearerStyleRes.status).toBe(200);
+
+      // last_used_at should be recorded in api_keys
+      const keyRow = await client.query(
+        `select last_used_at from api_keys where id = $1`,
+        [keyAClaims.id]
+      );
+      expect(keyRow.rows[0].last_used_at).not.toBeNull();
+
+      // Another project's API key is forbidden
+      expect(
+        (
+          await request(
+            `${rows[0]["Style URL"]}?api_key=${encodeURIComponent(keyB)}`
+          )
+        ).status
+      ).toBe(403);
+      expect(
+        (
+          await request(
+            `${base}/layers/${slugA}.csv?api_key=${encodeURIComponent(keyB)}`
+          )
+        ).status
+      ).toBe(403);
+      expect(
+        (
+          await request(
+            `${base}/layers/${slugA}/kelpLayer?api_key=${encodeURIComponent(keyB)}`
+          )
+        ).status
+      ).toBe(401);
+
+      // A jwks-signed token is rejected as ?api_key=
+      await jwks.rotateKeys(client);
+      const jwksToken = await jwks.sign(
+        client,
+        { id: keyAClaims.id, projectId: projectAId, createdBy: userId },
+        undefined,
+        "seasketch.org"
+      );
+      expect(
+        (
+          await request(
+            `${rows[0]["Style URL"]}?api_key=${encodeURIComponent(jwksToken)}`
+          )
+        ).status
+      ).toBe(401);
+
+      // Revoking keyA immediately invalidates access
+      await revoke(keyAClaims.id, client);
+      expect(
+        (
+          await request(
+            `${rows[0]["Style URL"]}?api_key=${encodeURIComponent(keyA)}`
+          )
+        ).status
+      ).toBe(401);
+      expect(
+        (
+          await request(
+            `${base}/layers/${slugA}.csv?api_key=${encodeURIComponent(keyA)}`
+          )
+        ).status
+      ).toBe(401);
+      expect(
+        (
+          await request(
+            `${base}/layers/${slugA}/kelpLayer?api_key=${encodeURIComponent(keyA)}`
+          )
+        ).status
+      ).toBe(401);
+    } finally {
+      if (testServer) {
+        await new Promise<void>((resolve) => testServer!.close(() => resolve()));
+      }
       await client.query("rollback");
       client.release();
     }
@@ -996,6 +1407,19 @@ const resources = new Map<string, LayerResourceRecord>([
     },
   ],
   [
+    "draft:secretLayer",
+    {
+      stableId: "secretLayer",
+      path: "secretLayer",
+      metadata: null,
+      sublayer: null,
+      style: { draft: "secret" },
+      geostats: null,
+      sourceType: "seasketch-mvt",
+      sourceUrl: "https://tiles.seasketch.org/secret",
+    },
+  ],
+  [
     "published:secretLayer",
     {
       stableId: "secretLayer",
@@ -1006,6 +1430,19 @@ const resources = new Map<string, LayerResourceRecord>([
       geostats: null,
       sourceType: "seasketch-mvt",
       sourceUrl: "https://tiles.seasketch.org/secret",
+    },
+  ],
+  [
+    "draft:openLayer",
+    {
+      stableId: "openLayer",
+      path: "openLayer",
+      metadata: null,
+      sublayer: null,
+      style: { draft: "open" },
+      geostats: null,
+      sourceType: "arcgis-vector",
+      sourceUrl: "https://services.arcgis.com/abc/FeatureServer/2",
     },
   ],
   [

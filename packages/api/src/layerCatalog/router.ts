@@ -1,5 +1,6 @@
 import { Request, Response, Router } from "express";
 import { layerIsOpenToAnyone, passesLayerAccess } from "./access";
+import { extractQueryApiKey } from "./authenticate";
 import {
   CatalogLayer,
   catalogCsv,
@@ -8,12 +9,12 @@ import {
 } from "./columns";
 import { parseMetadataFormat, renderMetadata } from "./metadataDocument";
 import { layersInOverlayOrder } from "./order";
-import { CatalogUser, LayerCatalogStore, RawTocItem } from "./types";
+import { CatalogAuth, LayerCatalogStore, RawTocItem } from "./types";
 
 export type Authenticate = (
   req: Request,
   res: Response
-) => Promise<CatalogUser | null>;
+) => Promise<CatalogAuth | null>;
 
 export function registerLayerCatalog(
   router: Router,
@@ -56,19 +57,26 @@ async function sendCatalog(
     res.status(404).send("Not found");
     return;
   }
-  const user = await authenticate(req, res);
+  const auth = await authenticate(req, res);
   if (res.headersSent) {
     return;
   }
-  const isAdmin = await callerIsAdmin(store, project.id, user);
+  if (auth?.kind === "invalid") {
+    res.status(401).send("Unauthorized");
+    return;
+  }
+  if (auth?.kind === "apiKey" && auth.projectId !== project.id) {
+    res.status(403).send("Forbidden");
+    return;
+  }
+  const isAdmin = await callerIsAdmin(store, project.id, auth);
   if (!isAdmin) {
-    res.status(user ? 403 : 401).send(user ? "Forbidden" : "Unauthorized");
+    res.status(auth ? 403 : 401).send(auth ? "Forbidden" : "Unauthorized");
     return;
   }
   const items = await store.draftItems(project.id);
   const layers = catalogLayers(items, requestOrigin(req), slug);
-  res.set("Cache-Control", "private");
-  res.set("Vary", "Authorization");
+  setResponseSecurityHeaders(req, res, auth);
   if (format === "csv") {
     res.set("Content-Type", "text/csv; charset=utf-8");
     res.set(
@@ -95,37 +103,47 @@ async function sendResource(
     res.status(404).send("Not found");
     return;
   }
-  const user = await authenticate(req, res);
+  const auth = await authenticate(req, res);
   if (res.headersSent) {
     return;
   }
-  const isAdmin = await callerIsAdmin(store, project.id, user);
+  if (auth?.kind === "invalid") {
+    res.status(401).send("Unauthorized");
+    return;
+  }
+  if (auth?.kind === "apiKey" && auth.projectId !== project.id) {
+    res.status(403).send("Forbidden");
+    return;
+  }
+  const isAdmin = await callerIsAdmin(store, project.id, auth);
   const record = await store.layerResource(project.id, stableId, isAdmin);
   if (!record) {
     res.status(404).send("Not found");
     return;
   }
-  const lists = await store.accessLists(project.id, isAdmin, record.path);
-  if (!user && !layerIsOpenToAnyone({ projectAccess: project.accessControl, lists })) {
-    res.status(401).send("Unauthorized");
-    return;
+  if (!isAdmin) {
+    const lists = await store.accessLists(project.id, false, record.path);
+    const user = auth?.kind === "user" ? auth : null;
+    if (!user && !layerIsOpenToAnyone({ projectAccess: project.accessControl, lists })) {
+      res.status(401).send("Unauthorized");
+      return;
+    }
+    const memberIds = new Set(
+      user ? await store.memberAclIds(lists.map((list) => list.id), user.id) : []
+    );
+    const allowed = passesLayerAccess({
+      isProjectAdmin: false,
+      lists: lists.map((list) => ({
+        type: list.type,
+        member: memberIds.has(list.id),
+      })),
+    });
+    if (!allowed) {
+      res.status(user ? 403 : 401).send(user ? "Forbidden" : "Unauthorized");
+      return;
+    }
   }
-  const memberIds = new Set(
-    user ? await store.memberAclIds(lists.map((list) => list.id), user.id) : []
-  );
-  const allowed = passesLayerAccess({
-    isProjectAdmin: isAdmin,
-    lists: lists.map((list) => ({
-      type: list.type,
-      member: memberIds.has(list.id),
-    })),
-  });
-  if (!allowed) {
-    res.status(user ? 403 : 401).send(user ? "Forbidden" : "Unauthorized");
-    return;
-  }
-  res.set("Cache-Control", "private");
-  res.set("Vary", "Authorization");
+  setResponseSecurityHeaders(req, res, auth);
   if (resource === "style") {
     res.json(record.style ?? null);
     return;
@@ -163,6 +181,21 @@ async function sendResource(
   res.type("text/plain; charset=utf-8").send(body);
 }
 
+function setResponseSecurityHeaders(
+  req: Request,
+  res: Response,
+  auth: CatalogAuth | null
+) {
+  res.set(
+    "Cache-Control",
+    auth?.kind === "apiKey" ? "private, no-store" : "private"
+  );
+  res.set("Vary", "Authorization");
+  if (extractQueryApiKey(req).present) {
+    res.set("Referrer-Policy", "no-referrer");
+  }
+}
+
 function catalogLayers(
   items: RawTocItem[],
   origin: string,
@@ -197,15 +230,18 @@ function catalogLayers(
 async function callerIsAdmin(
   store: LayerCatalogStore,
   projectId: number,
-  user: CatalogUser | null
+  auth: CatalogAuth | null
 ): Promise<boolean> {
-  if (!user) {
+  if (!auth || auth.kind === "invalid") {
     return false;
   }
-  if (user.superuser) {
+  if (auth.kind === "apiKey") {
+    return auth.projectId === projectId;
+  }
+  if (auth.superuser) {
     return true;
   }
-  return store.isProjectAdmin(projectId, user.id);
+  return store.isProjectAdmin(projectId, auth.id);
 }
 
 function safeDownloadName(value: string): string {
