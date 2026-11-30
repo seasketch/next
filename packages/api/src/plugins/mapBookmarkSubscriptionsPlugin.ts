@@ -35,10 +35,14 @@ const MapBookmarkSubscriptionsPlugin = makeExtendSchemaPlugin(
           { graphile: { selectGraphQLResultFromTable } }
         ) {
           const rows = await selectGraphQLResultFromTable(
-            sql.fragment`map_bookmarks`,
+            sql.fragment`public.bookmark_by_id(${sql.value(
+              event.bookmarkId
+            )}::uuid)`,
             (tableAlias, sqlBuilder) => {
               return sqlBuilder.where(
-                sql.fragment`${tableAlias}.id = ${sql.value(event.bookmarkId)}`
+                sql.fragment`${tableAlias}.id = ${sql.value(
+                  event.bookmarkId
+                )}::uuid`
               );
             }
           );
