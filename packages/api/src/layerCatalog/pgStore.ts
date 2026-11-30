@@ -72,7 +72,14 @@ export class PgLayerCatalogStore implements LayerCatalogStore {
           )
           from data_upload_outputs o
           where o.data_source_id = ds.id
-        ) as outputs
+        ) as outputs,
+        case
+          when toc.is_folder or toc.data_layer_id is null then 0::bigint
+          else coalesce(
+            (select sum(q.bytes) from table_of_contents_items_quota_used(toc) q),
+            0
+          )::bigint
+        end as "quotaUsedBytes"
       from table_of_contents_items toc
       left join access_control_lists acl
         on acl.table_of_contents_item_id = toc.id
@@ -205,6 +212,7 @@ function mapTocItem(row: QueryRow): RawTocItem {
         ? null
         : stringValue(row.uploadedSourceFilename),
     outputs: outputList(row.outputs),
+    quotaUsedBytes: numberValue(row.quotaUsedBytes),
   };
 }
 
@@ -238,4 +246,15 @@ function stringList(value: unknown): string[] {
 
 function stringValue(value: unknown): string {
   return value == null ? "" : String(value);
+}
+
+function numberValue(value: unknown): number {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : 0;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
 }

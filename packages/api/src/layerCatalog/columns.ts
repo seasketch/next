@@ -7,10 +7,6 @@ import { metadataHtml, metadataPlainText } from "./metadataDocument";
  * A column that only reformats data already on `CatalogLayer` is that one
  * entry. A column that needs data the query does not load also needs a field
  * on `CatalogLayer` and the matching select in `pgStore.ts`.
- *
- * URL columns stay at the right, in this order: the source service, original
- * source files, derivative files and tile services, then the SeaSketch REST
- * endpoints (style, geostats, metadata).
  */
 
 export type CatalogOutput = {
@@ -40,6 +36,7 @@ export type CatalogLayer = {
   metadata: unknown;
   uploadedSourceFilename: string | null;
   outputs: CatalogOutput[];
+  quotaUsedBytes: number;
   styleUrl: string;
   geostatsUrl: string;
   metadataUrl: string;
@@ -95,42 +92,43 @@ export const catalogColumns: CatalogColumn[] = [
   { header: "Layer name", value: (layer) => layer.title },
   { header: "Folder", value: (layer) => layer.folder },
   { header: "Stable ID", value: (layer) => layer.stableId },
+  { header: "Attribution", value: (layer) => layer.attribution?.trim() || "" },
   { header: "Access type", value: (layer) => layer.accessType || "public" },
   {
     header: "Access groups",
     value: (layer) =>
       layer.accessType === "group" ? layer.accessGroupNames.join(", ") : "",
   },
-  { header: "Where hosted", value: (layer) => whereHosted(layer) },
-  { header: "Service host", value: (layer) => serviceHost(layer) },
-  { header: "Source type", value: (layer) => sourceTypeLabel(layer) },
-  { header: "Sublayer", value: (layer) => sublayerId(layer) },
   { header: "Added at", value: (layer) => addedAt(layer.createdAt) },
   {
     header: "Added by",
     value: (layer) => formatAddedBy(layer.authorName, layer.authorEmail),
   },
-  { header: "Spatial type", value: (layer) => spatialType(layer) },
-  { header: "Feature count", value: (layer) => featureCount(layer) },
-  { header: "Raster type", value: (layer) => rasterType(layer) },
-  { header: "Uploaded file type", value: (layer) => uploadedFileType(layer) },
-  { header: "Uploaded file", value: (layer) => uploadedFileName(layer) },
-  { header: "Normalized file", value: (layer) => normalizedFile(layer).label },
-  { header: "Metadata", value: (layer) => metadataValue(layer) },
-  { header: "Metadata HTML", value: (layer) => metadataHtmlValue(layer) },
   {
     header: "Downloadable",
     value: (layer) => (layer.enableDownload ? "Yes" : "No"),
   },
-  { header: "Attribution", value: (layer) => layer.attribution?.trim() || "" },
+  { header: "Spatial type", value: (layer) => spatialType(layer) },
+  { header: "Source type", value: (layer) => sourceTypeLabel(layer) },
+  { header: "Where hosted", value: (layer) => whereHosted(layer) },
+  { header: "Service host", value: (layer) => serviceHost(layer) },
   { header: "Service URL", value: (layer) => serviceUrl(layer) },
+  { header: "Sublayer", value: (layer) => sublayerId(layer) },
+  { header: "Tile service URL", value: (layer) => tileServiceUrl(layer) },
+  { header: "Raster type", value: (layer) => rasterType(layer) },
+  { header: "Uploaded file type", value: (layer) => uploadedFileType(layer) },
+  { header: "Normalized file", value: (layer) => normalizedFile(layer).label },
+  { header: "Feature count", value: (layer) => featureCount(layer) },
+  { header: "Uploaded file", value: (layer) => uploadedFileName(layer) },
   { header: "Uploaded file URL", value: (layer) => uploadedFileUrl(layer) },
-  { header: "Metadata file URL", value: (layer) => metadataFileUrl(layer) },
   {
     header: "Normalized file URL",
     value: (layer) => normalizedFile(layer).url,
   },
-  { header: "Tile service URL", value: (layer) => tileServiceUrl(layer) },
+  { header: "Quota Used", value: (layer) => quotaUsed(layer) },
+  { header: "Metadata", value: (layer) => metadataValue(layer) },
+  { header: "Metadata HTML", value: (layer) => metadataHtmlValue(layer) },
+  { header: "Metadata file URL", value: (layer) => metadataFileUrl(layer) },
   { header: "Style URL", value: (layer) => layer.styleUrl },
   { header: "Geostats URL", value: (layer) => layer.geostatsUrl },
   { header: "Metadata URL", value: (layer) => layer.metadataUrl },
@@ -337,11 +335,47 @@ export function addedAt(value: Date | string | null | undefined): string {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-function sublayerId(layer: CatalogLayer): string {
-  if (!layer.sublayer || SEASKETCH_TYPES.has(layer.sourceType || "")) {
+export function sublayerId(
+  layer: Pick<CatalogLayer, "sublayer" | "sourceType" | "sourceUrl">
+): string {
+  if (!layer.sourceType || SEASKETCH_TYPES.has(layer.sourceType)) {
     return "";
   }
-  return layer.sublayer;
+  if (layer.sublayer != null && layer.sublayer.trim() !== "") {
+    return layer.sublayer.trim();
+  }
+  if (ARCGIS_TYPES.has(layer.sourceType) && layer.sourceUrl) {
+    return arcgisSublayerFromUrl(layer.sourceUrl) || "";
+  }
+  return "";
+}
+
+export function quotaUsed(
+  layer: Pick<CatalogLayer, "sourceType" | "quotaUsedBytes">
+): string {
+  if (!layer.sourceType || !SEASKETCH_TYPES.has(layer.sourceType)) {
+    return "0";
+  }
+  const total =
+    typeof layer.quotaUsedBytes === "number" &&
+    Number.isFinite(layer.quotaUsedBytes) &&
+    layer.quotaUsedBytes > 0
+      ? Math.trunc(layer.quotaUsedBytes)
+      : 0;
+  return String(total);
+}
+
+function arcgisSublayerFromUrl(url: string): string | null {
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    pathname = url.split(/[?#]/)[0];
+  }
+  const match = pathname
+    .replace(/\/+$/, "")
+    .match(/\/(?:FeatureServer|MapServer)\/(\d+)$/i);
+  return match ? match[1] : null;
 }
 
 function metadataValue(layer: CatalogLayer): string {

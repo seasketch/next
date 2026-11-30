@@ -42,6 +42,7 @@ export type RawTocItem = {
   metadata: unknown;
   uploadedSourceFilename: string | null;
   outputs: CatalogOutput[];
+  quotaUsedBytes: number;
 };
 
 export type LayerResourceRecord = {

@@ -16,6 +16,8 @@ import {
   catalogColumns,
   catalogCsv,
   catalogRecords,
+  quotaUsed,
+  sublayerId,
   whereHosted,
 } from "../src/layerCatalog/columns";
 import {
@@ -39,29 +41,30 @@ const HEADERS = [
   "Layer name",
   "Folder",
   "Stable ID",
+  "Attribution",
   "Access type",
   "Access groups",
-  "Where hosted",
-  "Service host",
-  "Source type",
-  "Sublayer",
   "Added at",
   "Added by",
+  "Downloadable",
   "Spatial type",
-  "Feature count",
+  "Source type",
+  "Where hosted",
+  "Service host",
+  "Service URL",
+  "Sublayer",
+  "Tile service URL",
   "Raster type",
   "Uploaded file type",
-  "Uploaded file",
   "Normalized file",
+  "Feature count",
+  "Uploaded file",
+  "Uploaded file URL",
+  "Normalized file URL",
+  "Quota Used",
   "Metadata",
   "Metadata HTML",
-  "Downloadable",
-  "Attribution",
-  "Service URL",
-  "Uploaded file URL",
   "Metadata file URL",
-  "Normalized file URL",
-  "Tile service URL",
   "Style URL",
   "Geostats URL",
   "Metadata URL",
@@ -124,6 +127,7 @@ function layer(overrides: Partial<CatalogLayer> = {}): CatalogLayer {
         originalFilename: "kelp.xml",
       },
     ],
+    quotaUsedBytes: 12345,
     styleUrl: "https://api.example/layers/demo/kelpLayer/style",
     geostatsUrl: "https://api.example/layers/demo/kelpLayer/geostats",
     metadataUrl: "https://api.example/layers/demo/kelpLayer/metadata",
@@ -165,8 +169,91 @@ describe("layer catalog columns", () => {
       "<h1>Kelp</h1>\n<p>Nearshore canopy surveyed in 2024.</p>"
     );
     expect(row["Metadata file URL"]).toBe("https://uploads.example/kelp.xml");
+    expect(row["Quota Used"]).toBe("12345");
     expect(row["Downloadable"]).toBe("Yes");
     expect(row["Attribution"]).toBe("DFO");
+  });
+
+  test("extracts sublayer id from data_layers.sublayer or ArcGIS service URL", () => {
+    expect(
+      sublayerId({
+        sourceType: "arcgis-dynamic-mapserver",
+        sublayer: "38",
+        sourceUrl: "https://maps.gov.bc.ca/arcserver/rest/services/demo/MapServer",
+      })
+    ).toBe("38");
+    expect(
+      sublayerId({
+        sourceType: "arcgis-dynamic-mapserver",
+        sublayer: "0",
+        sourceUrl: "https://maps.gov.bc.ca/arcserver/rest/services/demo/MapServer",
+      })
+    ).toBe("0");
+    expect(
+      sublayerId({
+        sourceType: "arcgis-vector",
+        sublayer: null,
+        sourceUrl:
+          "https://services8.arcgis.com/org/arcgis/rest/services/Crown_Tenures/FeatureServer/10",
+      })
+    ).toBe("10");
+    expect(
+      sublayerId({
+        sourceType: "arcgis-vector",
+        sublayer: null,
+        sourceUrl:
+          "https://services.arcgis.com/abc/FeatureServer/0?token=secret",
+      })
+    ).toBe("0");
+    expect(
+      sublayerId({
+        sourceType: "arcgis-vector",
+        sublayer: null,
+        sourceUrl:
+          "https://gis.example.gov/arcgis/rest/services/Habitat/MapServer/4/",
+      })
+    ).toBe("4");
+    expect(
+      sublayerId({
+        sourceType: "arcgis-raster-tiles",
+        sublayer: null,
+        sourceUrl:
+          "https://tiles.arcgis.com/tiles/org/arcgis/rest/services/Bathy/MapServer",
+      })
+    ).toBe("");
+    expect(
+      sublayerId({
+        sourceType: "seasketch-mvt",
+        sublayer: "3",
+        sourceUrl: "https://tiles.seasketch.org/kelp",
+      })
+    ).toBe("");
+  });
+
+  test("reports Quota Used as total bytes for hosted layers and 0 for services", () => {
+    expect(
+      quotaUsed({ sourceType: "seasketch-mvt", quotaUsedBytes: 42000 })
+    ).toBe("42000");
+    expect(
+      quotaUsed({ sourceType: "seasketch-raster", quotaUsedBytes: 0 })
+    ).toBe("0");
+    expect(
+      quotaUsed({ sourceType: "seasketch-vector", quotaUsedBytes: 512 })
+    ).toBe("512");
+    expect(
+      quotaUsed({ sourceType: "arcgis-vector", quotaUsedBytes: 999 })
+    ).toBe("0");
+    expect(
+      quotaUsed({
+        sourceType: "arcgis-dynamic-mapserver",
+        quotaUsedBytes: 999,
+      })
+    ).toBe("0");
+    expect(
+      quotaUsed({ sourceType: "arcgis-raster-tiles", quotaUsedBytes: 999 })
+    ).toBe("0");
+    expect(quotaUsed({ sourceType: "vector", quotaUsedBytes: 999 })).toBe("0");
+    expect(quotaUsed({ sourceType: null, quotaUsedBytes: 999 })).toBe("0");
   });
 
   test("classifies ArcGIS Online, Enterprise, and other remote sources", () => {
@@ -204,6 +291,7 @@ describe("layer catalog columns", () => {
     expect(enterprise["Sublayer"]).toBe("3");
     expect(enterprise["Source type"]).toBe("ArcGIS Mapserver Sublayer (vector)");
     expect(enterprise["Uploaded file type"]).toBe("");
+    expect(enterprise["Quota Used"]).toBe("0");
   });
 
   test("lists group names only when access type is group", () => {
@@ -971,17 +1059,154 @@ describe("layer catalog sql", () => {
       ).rows[0].id;
       await client.query(`select add_group_to_acl($1, $2)`, [aclId, groupId]);
 
+      // Add an archived version of kelpLayer so Quota Used matches the overlay
+      // list Quota view (current + archived outputs owned by this project).
+      const archivedSourceId = (
+        await client.query(
+          `insert into data_sources (
+             project_id, type, url, created_by, import_type
+           ) values (
+             $1, 'seasketch-mvt', 'https://tiles.example/kelp-v1', $2, 'upload'
+           ) returning id`,
+          [projectId, userId]
+        )
+      ).rows[0].id;
+      await client.query(
+        `insert into data_upload_outputs (
+           data_source_id, project_id, type, url, remote, is_original, size, filename, original_filename, epsg
+         ) values (
+           $1, $2, 'PMTiles', 'https://tiles.example/kelp-v1.pmtiles', 'r2://kelp-v1.pmtiles', false, 50, 'kelp-v1.pmtiles', 'kelp_v1.zip', 4326
+         )`,
+        [archivedSourceId, projectId]
+      );
+      await client.query(
+        `insert into archived_data_sources (data_source_id, data_layer_id, version, project_id)
+         values ($1, $2, 1, $3)`,
+        [archivedSourceId, layerId, projectId]
+      );
+
+      // Add a hosted layer referencing another project's data source (Data
+      // Library pattern) -- must report 0 quota used for this project.
+      const otherSlug = `lib${randomUUID().replace(/-/g, "").slice(0, 14)}`;
+      const otherProjectId = (
+        await client.query(`select id from create_project($1, $1)`, [otherSlug])
+      ).rows[0].id;
+      const sharedSourceId = (
+        await client.query(
+          `insert into data_sources (
+             project_id, type, url, created_by, import_type
+           ) values (
+             $1, 'seasketch-mvt', 'https://tiles.example/shared', $2, 'upload'
+           ) returning id`,
+          [otherProjectId, userId]
+        )
+      ).rows[0].id;
+      await client.query(
+        `insert into data_upload_outputs (
+           data_source_id, project_id, type, url, remote, is_original, size, filename, original_filename, epsg
+         ) values (
+           $1, $2, 'PMTiles', 'https://tiles.example/shared.pmtiles', 'r2://shared.pmtiles', false, 999, 'shared.pmtiles', 'shared.zip', 4326
+         )`,
+        [sharedSourceId, otherProjectId]
+      );
+      const sharedLayerId = (
+        await client.query(
+          `insert into data_layers (project_id, data_source_id, mapbox_gl_styles)
+           values ($1, $2, '{"layers":[]}'::jsonb) returning id`,
+          [projectId, sharedSourceId]
+        )
+      ).rows[0].id;
+      await client.query(
+        `insert into table_of_contents_items (
+           project_id, title, is_folder, stable_id, data_layer_id
+         ) values ($1, 'Shared Library Layer', false, 'sharedLayer', $2)`,
+        [projectId, sharedLayerId]
+      );
+
+      // Add ArcGIS feature service, dynamic mapserver sublayer, and tiled raster
+      const arcgisFeatureSourceId = (
+        await client.query(
+          `insert into data_sources (project_id, type, url, created_by)
+           values ($1, 'arcgis-vector', 'https://services8.arcgis.com/org/arcgis/rest/services/Crown_Tenures/FeatureServer/10', $2)
+           returning id`,
+          [projectId, userId]
+        )
+      ).rows[0].id;
+      const arcgisFeatureLayerId = (
+        await client.query(
+          `insert into data_layers (project_id, data_source_id)
+           values ($1, $2) returning id`,
+          [projectId, arcgisFeatureSourceId]
+        )
+      ).rows[0].id;
+      await client.query(
+        `insert into table_of_contents_items (
+           project_id, title, is_folder, stable_id, data_layer_id
+         ) values ($1, 'Crown Tenures', false, 'crownTenures', $2)`,
+        [projectId, arcgisFeatureLayerId]
+      );
+
+      const arcgisDynamicSourceId = (
+        await client.query(
+          `insert into data_sources (project_id, type, url, created_by)
+           values ($1, 'arcgis-dynamic-mapserver', 'https://maps.gov.bc.ca/arcserver/rest/services/demo/MapServer', $2)
+           returning id`,
+          [projectId, userId]
+        )
+      ).rows[0].id;
+      const arcgisDynamicLayerId = (
+        await client.query(
+          `insert into data_layers (project_id, data_source_id, sublayer, sublayer_type)
+           values ($1, $2, '38', 'vector') returning id`,
+          [projectId, arcgisDynamicSourceId]
+        )
+      ).rows[0].id;
+      await client.query(
+        `insert into table_of_contents_items (
+           project_id, title, is_folder, stable_id, data_layer_id
+         ) values ($1, 'Census Subdivisions', false, 'censusSub', $2)`,
+        [projectId, arcgisDynamicLayerId]
+      );
+
+      const arcgisRasterSourceId = (
+        await client.query(
+          `insert into data_sources (project_id, type, url, created_by)
+           values ($1, 'arcgis-raster-tiles', 'https://tiles.arcgis.com/tiles/org/arcgis/rest/services/Bathy/MapServer', $2)
+           returning id`,
+          [projectId, userId]
+        )
+      ).rows[0].id;
+      const arcgisRasterLayerId = (
+        await client.query(
+          `insert into data_layers (project_id, data_source_id)
+           values ($1, $2) returning id`,
+          [projectId, arcgisRasterSourceId]
+        )
+      ).rows[0].id;
+      await client.query(
+        `insert into table_of_contents_items (
+           project_id, title, is_folder, stable_id, data_layer_id
+         ) values ($1, 'Bathymetry', false, 'bathyTiles', $2)`,
+        [projectId, arcgisRasterLayerId]
+      );
+
       const store = new PgLayerCatalogStore(client);
       const items = await store.draftItems(projectId);
-      const [kelp] = layersInOverlayOrder(items).filter((item) => !item.isFolder && item.stableId === "kelpLayer");
-      const row = catalogRecords([
-        {
-          ...kelp,
-          styleUrl: "style",
-          geostatsUrl: "geostats",
-          metadataUrl: "metadata",
-        },
-      ])[0];
+      const ordered = layersInOverlayOrder(items).filter((item) => !item.isFolder);
+      const byId = new Map(
+        ordered.map((item) => [
+          item.stableId,
+          catalogRecords([
+            {
+              ...item,
+              styleUrl: "style",
+              geostatsUrl: "geostats",
+              metadataUrl: "metadata",
+            },
+          ])[0],
+        ])
+      );
+      const row = byId.get("kelpLayer")!;
       expect(row["Layer name"]).toBe("Kelp");
       expect(row["Folder"]).toBe("Habitat");
       expect(row["Access type"]).toBe("group");
@@ -990,9 +1215,25 @@ describe("layer catalog sql", () => {
       expect(row["Uploaded file type"]).toBe("Shapefile");
       expect(row["Uploaded file"]).toBe("kelp_2024.zip");
       expect(row["Normalized file"]).toBe("FlatGeobuf");
+      expect(row["Quota Used"]).toBe("80");
       expect(row["Metadata"]).toBe("Kelp beds surveyed in 2024.");
       expect(row["Metadata HTML"]).toBe("<p>Kelp beds surveyed in 2024.</p>");
       expect(row["Added by"]).toBe(`Jane Doe <${slug}@example.com>`);
+
+      const sharedRow = byId.get("sharedLayer")!;
+      expect(sharedRow["Quota Used"]).toBe("0");
+
+      const featureRow = byId.get("crownTenures")!;
+      expect(featureRow["Sublayer"]).toBe("10");
+      expect(featureRow["Quota Used"]).toBe("0");
+
+      const dynamicRow = byId.get("censusSub")!;
+      expect(dynamicRow["Sublayer"]).toBe("38");
+      expect(dynamicRow["Quota Used"]).toBe("0");
+
+      const rasterRow = byId.get("bathyTiles")!;
+      expect(rasterRow["Sublayer"]).toBe("");
+      expect(rasterRow["Quota Used"]).toBe("0");
 
       const admin = await store.isProjectAdmin(projectId, userId);
       expect(admin).toBe(true);
@@ -1362,6 +1603,7 @@ function item(overrides: Partial<RawTocItem>): RawTocItem {
     metadata: null,
     uploadedSourceFilename: null,
     outputs: [],
+    quotaUsedBytes: 0,
     ...overrides,
   };
 }

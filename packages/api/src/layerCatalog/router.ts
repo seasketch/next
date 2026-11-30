@@ -221,6 +221,7 @@ function catalogLayers(
     metadata: item.metadata,
     uploadedSourceFilename: item.uploadedSourceFilename,
     outputs: item.outputs,
+    quotaUsedBytes: item.quotaUsedBytes,
     styleUrl: layerResourceUrl(origin, slug, item.stableId, "style"),
     geostatsUrl: layerResourceUrl(origin, slug, item.stableId, "geostats"),
     metadataUrl: layerResourceUrl(origin, slug, item.stableId, "metadata"),
