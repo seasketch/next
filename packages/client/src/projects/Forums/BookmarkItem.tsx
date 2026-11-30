@@ -11,8 +11,9 @@ import {
 import { useState, useCallback } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import WorkerJobDetails from "../../components/WorkerJobDetails";
-import { InformationCircleIcon } from "@heroicons/react/outline";
+import { InformationCircleIcon, LockClosedIcon } from "@heroicons/react/outline";
 import MapBookmarkDetailsOverlay from "../../components/MapBookmarkDetailsOverlay";
+import { classifyBookmarkAccess } from "../../dataLayers/bookmarkAccess";
 
 export default function BookmarkItem({
   bookmark,
@@ -29,6 +30,7 @@ export default function BookmarkItem({
   highlighted?: Boolean;
   onClick: (bookmark: MapBookmarkDetailsFragment) => void;
 }) {
+  const imageRestricted = Boolean(bookmark.imageRestricted);
   const { data } = useGetBookmarkQuery({
     variables: {
       id: bookmark.id,
@@ -38,6 +40,7 @@ export default function BookmarkItem({
         ? "cache-first"
         : "cache-and-network",
     skip:
+      imageRestricted ||
       bookmark.screenshotJobStatus === WorkerJobStatus.Finished ||
       bookmark.screenshotJobStatus === WorkerJobStatus.Failed,
   });
@@ -51,6 +54,7 @@ export default function BookmarkItem({
     },
     shouldResubscribe: true,
     skip:
+      imageRestricted ||
       bookmark.screenshotJobStatus === WorkerJobStatus.Finished ||
       bookmark.screenshotJobStatus === WorkerJobStatus.Failed,
   });
@@ -62,14 +66,34 @@ export default function BookmarkItem({
 
   const status =
     data?.bookmarkById?.screenshotJobStatus || bookmark.screenshotJobStatus;
+
+  const totalLayers = (bookmark.visibleDataLayers || []).filter(
+    (id): id is string => typeof id === "string" && id.length > 0
+  ).length;
+  const restrictedCount = (bookmark.restrictedLayerIds || []).filter(
+    (id): id is string => typeof id === "string" && id.length > 0
+  ).length;
+  const accessState = classifyBookmarkAccess({
+    totalLayers,
+    restrictedCount,
+    missingCount: 0,
+    imageRestricted,
+  });
+  const fullyLocked =
+    accessState.mode === "locked" && accessState.accessibleCount === 0;
+
   const onBookmarkClick = useCallback(
     (e) => {
       if (e.target instanceof HTMLElement && e.target.tagName === "BUTTON") {
         return;
       }
+      if (fullyLocked) {
+        setShowBookmarkOverlayId(bookmark.id);
+        return;
+      }
       onClick(bookmark);
     },
-    [onClick, bookmark]
+    [onClick, bookmark, fullyLocked]
   );
 
   const editable = Boolean(removeBookmark);
@@ -88,8 +112,10 @@ export default function BookmarkItem({
         velocity: 5,
       }}
       title={
-        hasErrors
-          ? "Bookmark refers to sketches that are no longer posted"
+        imageRestricted
+          ? t("This map bookmark includes restricted layers")
+          : hasErrors
+          ? t("Bookmark refers to sketches that are no longer posted")
           : undefined
       }
       exit={{
@@ -98,7 +124,11 @@ export default function BookmarkItem({
         transition: { duration: 0.2, type: "tween" },
       }}
       className={`group overflow-hidden box-content transform float-left ml-3.5 mt-2.5 rounded w-24 2xl:w-27 h-14 2xl:h-16 2xl:ml-2 2xl:mt-2 shadow-sm relative ${
-        !bookmark.imageId ? "bg-gray-50" : ""
+        imageRestricted
+          ? "bg-slate-800"
+          : !bookmark.imageId
+          ? "bg-gray-50"
+          : ""
       } ${
         hasErrors
           ? "border-red-500 border"
@@ -123,7 +153,15 @@ export default function BookmarkItem({
           <TrashIcon />
         </button>
       )}
-      {!editable && status === WorkerJobStatus.Failed && (
+      {imageRestricted && (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 px-1 text-center text-white">
+          <LockClosedIcon className="h-4 w-4 text-slate-200" aria-hidden />
+          <span className="text-[10px] font-medium leading-tight text-slate-200">
+            <Trans ns="mapBookmarks">Restricted</Trans>
+          </span>
+        </div>
+      )}
+      {!imageRestricted && !editable && status === WorkerJobStatus.Failed && (
         <div className="text-xs text-gray-600 flex-col flex">
           <span className="font-bold">
             <Trans ns="mapBookmarks">Map Bookmark</Trans>
@@ -133,7 +171,7 @@ export default function BookmarkItem({
           </span>
         </div>
       )}
-      {bookmark.clientGeneratedThumbnail && (
+      {!imageRestricted && bookmark.clientGeneratedThumbnail && (
         <motion.img
           src={bookmark.clientGeneratedThumbnail}
           alt="Bookmark preview thumbnail"
@@ -153,7 +191,9 @@ export default function BookmarkItem({
       <button
         type="button"
         aria-label={t("Map bookmark")}
-        className="absolute bottom-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-white text-slate-700 shadow ring-1 ring-black/10 hover:text-slate-900"
+        className={`absolute ${
+          imageRestricted ? "top-1 right-1" : "bottom-1 right-1"
+        } flex h-5 w-5 items-center justify-center rounded-full bg-white text-slate-700 shadow ring-1 ring-black/10 hover:text-slate-900`}
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();

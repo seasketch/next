@@ -106,6 +106,11 @@ export const accessSupportReason = {
   // eslint-disable-next-line i18next/no-literal-string
   adminArea: "This area is limited to project administrators.",
   // eslint-disable-next-line i18next/no-literal-string
+  restrictedLayer: "I would like to request access to a restricted layer.",
+  // eslint-disable-next-line i18next/no-literal-string
+  restrictedBookmark:
+    "I would like to request access to restricted layers in this map bookmark.",
+  // eslint-disable-next-line i18next/no-literal-string
   notFound: "This project could not be found.",
   // eslint-disable-next-line i18next/no-literal-string
   loadError: "The project could not be loaded.",

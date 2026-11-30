@@ -2,17 +2,22 @@ import { ApolloClient, NormalizedCacheObject, useApolloClient } from "@apollo/cl
 import { useContext, useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import getSlug from "../getSlug";
-import BookmarkCard from "../dataLayers/BookmarkCard";
+import BookmarkCard, { BookmarkCardLockedState } from "../dataLayers/BookmarkCard";
+import BookmarkAccessActions from "../dataLayers/BookmarkAccessActions";
+import { classifyBookmarkAccess } from "../dataLayers/bookmarkAccess";
 import { MapManagerContext } from "../dataLayers/MapContextManager";
 import {
   MapBookmarkKind,
   useGetBookmarkQuery,
+  useLayerLinkAccessQuery,
   useMapBookmarkSubscription,
+  useProjectMetadataQuery,
   WorkerJobStatus,
 } from "../generated/graphql";
 import LayerLinkModal from "../dataLayers/LayerLinkModal";
 import MapViewBookmarkBody from "../dataLayers/MapViewBookmarkBody";
 import { useGlobalErrorHandler } from "./GlobalErrorHandler";
+import { accessSupportReason } from "./contactEmail";
 import {
   bookmarkDimensions,
   bookmarkName,
@@ -29,6 +34,7 @@ export default function MapBookmarkDetailsOverlay({
 }) {
   const onError = useGlobalErrorHandler();
   const { t } = useTranslation("mapBookmarks");
+  const slug = getSlug();
   const client = useApolloClient() as ApolloClient<NormalizedCacheObject>;
   const { manager, ready } = useContext(MapManagerContext);
   const { data, loading } = useGetBookmarkQuery({
@@ -37,11 +43,37 @@ export default function MapBookmarkDetailsOverlay({
     fetchPolicy: "cache-and-network",
   });
   const bookmark = data?.bookmarkById;
+  const accessGate = useLayerLinkAccessQuery({
+    variables: { id: bookmarkId },
+    skip: loading || Boolean(bookmark),
+  });
+  const gate = accessGate.data?.layerLinkAccess;
+  const metadata = useProjectMetadataQuery({
+    variables: { slug },
+    skip: !slug,
+  });
+  const signedIn = Boolean(metadata.data?.me);
+  const supportEmail =
+    metadata.data?.project?.supportEmail ||
+    metadata.data?.projectPublicDetails?.supportEmail ||
+    null;
+  const projectName =
+    metadata.data?.project?.name ||
+    metadata.data?.projectPublicDetails?.name ||
+    null;
+
+  const imageRestricted = Boolean(bookmark?.imageRestricted);
   const status = bookmark?.screenshotJobStatus;
   const failed =
-    status === WorkerJobStatus.Failed || status === WorkerJobStatus.Error;
+    !imageRestricted &&
+    (status === WorkerJobStatus.Failed || status === WorkerJobStatus.Error);
+  const adminsOnlyMissing = !loading && !bookmark && gate === "admins_only";
+  const missingBookmark = !loading && !bookmark && gate === "missing";
   const waiting =
     !failed &&
+    !imageRestricted &&
+    !adminsOnlyMissing &&
+    !missingBookmark &&
     !bookmark?.imageId &&
     (loading ||
       status === WorkerJobStatus.Queued ||
@@ -49,7 +81,12 @@ export default function MapBookmarkDetailsOverlay({
       !bookmark);
   useMapBookmarkSubscription({
     variables: { id: bookmarkId },
-    skip: Boolean(bookmark?.imageId) || failed,
+    skip:
+      Boolean(bookmark?.imageId) ||
+      failed ||
+      imageRestricted ||
+      adminsOnlyMissing ||
+      missingBookmark,
   });
 
   useEffect(() => {
@@ -103,11 +140,6 @@ export default function MapBookmarkDetailsOverlay({
     }
     return manager.getErrorsForBookmark(bookmark, client);
   }, [bookmark, manager, client, ready, catalogSize]);
-  const missingLayers = errors?.missingLayers || [];
-  const missingSketches = errors?.missingSketches || [];
-  const hasErrors = Boolean(
-    errors?.missingBasemap || missingLayers.length || missingSketches.length
-  );
 
   const view = bookmarkView(bookmark?.cameraOptions);
   const dimensions = bookmarkDimensions(bookmark?.mapDimensions);
@@ -118,6 +150,35 @@ export default function MapBookmarkDetailsOverlay({
   const layers = (bookmark?.visibleDataLayers || []).filter(
     (id): id is string => typeof id === "string" && id.length > 0
   );
+  const restrictedIds = useMemo(
+    () =>
+      new Set(
+        (bookmark?.restrictedLayerIds || []).filter(
+          (id): id is string => typeof id === "string" && id.length > 0
+        )
+      ),
+    [bookmark?.restrictedLayerIds]
+  );
+  const restrictedLayers = layers.filter((id) => restrictedIds.has(id));
+  const missingLayers = (errors?.missingLayers || []).filter(
+    (id) => !restrictedIds.has(id)
+  );
+  const missingSketches = errors?.missingSketches || [];
+  const hasMissingErrors = Boolean(
+    errors?.missingBasemap || missingLayers.length || missingSketches.length
+  );
+
+  const accessState = useMemo(
+    () =>
+      classifyBookmarkAccess({
+        totalLayers: layers.length,
+        restrictedCount: restrictedLayers.length,
+        missingCount: missingLayers.length,
+        imageRestricted,
+      }),
+    [layers.length, restrictedLayers.length, missingLayers.length, imageRestricted]
+  );
+
   const sketches = (bookmark?.visibleSketches || []).filter(
     (id): id is number => typeof id === "number"
   );
@@ -153,16 +214,137 @@ export default function MapBookmarkDetailsOverlay({
     onRequestClose();
   };
 
+  const restrictedLayerNames = restrictedLayers
+    .map((id) => bookmarkName(bookmark?.layerNames, id) || id)
+    .join(", ");
+
+  let lockedBanner: BookmarkCardLockedState | null = null;
+  if (adminsOnlyMissing) {
+    lockedBanner = {
+      heading: t("Admins only"),
+      description: t("This link is limited to project administrators."),
+    };
+  } else if (bookmark && accessState.mode === "locked") {
+    lockedBanner = {
+      heading: t("Restricted map bookmark"),
+      description: signedIn
+        ? t("Not viewable with your current access settings.")
+        : t("Access to the layers in this view is limited to authorized accounts."),
+    };
+  } else if (bookmark && accessState.mode === "partial") {
+    lockedBanner = {
+      subtle: true,
+      heading: t("Preview image hidden"),
+      description:
+        restrictedLayers.length === 1
+          ? t("1 of {{total}} layers in this view requires additional access.", {
+              total: layers.length,
+            })
+          : t(
+              "{{restricted}} of {{total}} layers in this view require additional access.",
+              {
+                restricted: restrictedLayers.length,
+                total: layers.length,
+              }
+            ),
+    };
+  }
+
+  const showPrimaryDisplay = Boolean(bookmark) && accessState.mode !== "locked";
+  const showImage = Boolean(bookmark) && !lockedBanner && !imageRestricted;
+
+  let notice: JSX.Element | null = null;
+  if (bookmark && accessState.mode === "locked") {
+    notice = (
+      <div className="mt-4 space-y-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm text-slate-700">
+        <p className="leading-relaxed">
+          {signedIn
+            ? t(
+                "This map bookmark is not viewable with your access settings. If you believe you should have access, contact the project administrators."
+              )
+            : t(
+                "Most or all of the layers in this map bookmark require an authorized account. Sign in to view them, or contact the project administrators."
+              )}
+        </p>
+        <BookmarkAccessActions
+          signedIn={signedIn}
+          supportEmail={supportEmail}
+          projectName={projectName}
+          projectSlug={slug}
+          reason={accessSupportReason.restrictedBookmark}
+          detail={restrictedLayerNames || undefined}
+        />
+        {accessState.accessibleCount > 0 && manager && ready && (
+          <div className="pt-1">
+            <button
+              type="button"
+              className="text-xs font-medium text-primary-600 underline decoration-primary-600/40 underline-offset-2 hover:text-primary-700"
+              onClick={() => {
+                void viewOnMap();
+              }}
+            >
+              {accessState.accessibleCount === 1
+                ? t("Display the 1 available layer on the map")
+                : t("Display the {{count}} available layers on the map", {
+                    count: accessState.accessibleCount,
+                  })}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  } else if (bookmark && accessState.mode === "partial") {
+    notice = (
+      <div className="mt-4 space-y-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm leading-snug text-amber-950">
+        <p>
+          {signedIn
+            ? t(
+                "Some layers in this view are not available with your access settings and will not be shown on the map."
+              )
+            : t(
+                "Some layers in this view require signing in with an authorized account. Displaying on the map will only show the layers available to you."
+              )}
+        </p>
+        {hasMissingErrors && (
+          <p className="text-xs text-amber-900">
+            <Trans ns="mapBookmarks">
+              Other layers in this view are no longer in the project.
+            </Trans>
+          </p>
+        )}
+        <BookmarkAccessActions
+          signedIn={signedIn}
+          supportEmail={supportEmail}
+          projectName={projectName}
+          projectSlug={slug}
+          reason={accessSupportReason.restrictedBookmark}
+          detail={restrictedLayerNames || undefined}
+          compact
+        />
+      </div>
+    );
+  } else if (hasMissingErrors) {
+    notice = (
+      <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm leading-snug text-amber-950">
+        <Trans ns="mapBookmarks">
+          Some layers in this view are no longer in the project. The preview is
+          the map as it was saved.
+        </Trans>
+      </p>
+    );
+  }
+
   return (
     <BookmarkCard
       labelledBy="map-bookmark-title"
-      imageId={bookmark?.imageId}
-      standIn={bookmark?.clientGeneratedThumbnail}
+      imageId={showImage ? bookmark?.imageId : null}
+      standIn={showImage ? bookmark?.clientGeneratedThumbnail : null}
+      locked={lockedBanner}
       pending={waiting}
       failed={failed}
       onClose={onRequestClose}
       onDownload={
-        bookmark?.imageId
+        showImage && bookmark?.imageId
           ? () =>
               downloadImage(
                 // eslint-disable-next-line i18next/no-literal-string
@@ -173,7 +355,7 @@ export default function MapBookmarkDetailsOverlay({
       }
       label={t("Map bookmark")}
       onDisplay={
-        bookmark
+        showPrimaryDisplay
           ? () => {
               void viewOnMap();
             }
@@ -195,26 +377,58 @@ export default function MapBookmarkDetailsOverlay({
           explainSharing={false}
           topic={topic}
           onTopicClick={onRequestClose}
+          defaultLayersOpen={
+            restrictedLayers.length > 0 || missingLayers.length > 0
+          }
           layers={layers.map((id) => ({
             id,
             name: bookmarkName(bookmark.layerNames, id) || id,
+            restricted: restrictedIds.has(id),
             missing: missingLayers.indexOf(id) !== -1,
           }))}
           sketches={sketchRows}
           basemapName={bookmark.basemapName}
           camera={view}
           dimensions={dimensions}
-          notice={
-            hasErrors ? (
-              <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm leading-snug text-amber-950">
-                <Trans ns="mapBookmarks">
-                  Some layers in this view are no longer in the project. The
-                  preview is the map as it was saved.
-                </Trans>
-              </p>
-            ) : null
-          }
+          notice={notice}
         />
+      ) : adminsOnlyMissing ? (
+        <div className="space-y-4">
+          <h2
+            id="map-bookmark-title"
+            className="text-xl font-semibold tracking-tight text-slate-900"
+          >
+            <Trans ns="mapBookmarks">Administrator access required</Trans>
+          </h2>
+          <p className="text-sm leading-relaxed text-slate-600">
+            {signedIn
+              ? t(
+                  "This link is only viewable by project administrators. If you believe you should have access, contact the project administrators."
+                )
+              : t(
+                  "Sign in with a project administrator account to open this link, or contact the project administrators."
+                )}
+          </p>
+          <BookmarkAccessActions
+            signedIn={signedIn}
+            supportEmail={supportEmail}
+            projectName={projectName}
+            projectSlug={slug}
+            reason={accessSupportReason.adminArea}
+          />
+        </div>
+      ) : missingBookmark ? (
+        <div className="space-y-2">
+          <h2
+            id="map-bookmark-title"
+            className="text-xl font-semibold tracking-tight text-slate-900"
+          >
+            <Trans ns="mapBookmarks">Bookmark unavailable</Trans>
+          </h2>
+          <p className="text-sm text-slate-600">
+            <Trans ns="mapBookmarks">This link is no longer available.</Trans>
+          </p>
+        </div>
       ) : (
         <h2
           id="map-bookmark-title"

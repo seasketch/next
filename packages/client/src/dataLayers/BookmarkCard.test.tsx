@@ -34,3 +34,36 @@ test("shows only a spinner while an existing image is still downloading", () => 
   expect(screen.queryByText("Rendering map image…")).not.toBeInTheDocument();
   expect(screen.getByRole("progressbar", { name: "Loading" })).toBeInTheDocument();
 });
+
+test("renders a locked banner without an image, spinner, or download/expand buttons", () => {
+  render(
+    <BookmarkCard
+      labelledBy="bookmark-title"
+      pending={true}
+      failed={false}
+      imageId="bookmark-images/should-not-render"
+      standIn="data:image/png;base64,secret"
+      onDownload={() => undefined}
+      locked={{
+        heading: "Restricted layer",
+        description: "Access to this layer is limited to authorized accounts.",
+      }}
+      onClose={() => undefined}
+    >
+      {/* eslint-disable-next-line i18next/no-literal-string */}
+      <div id="bookmark-title">Protected Reefs</div>
+    </BookmarkCard>
+  );
+  expect(screen.getByText("Restricted layer")).toBeInTheDocument();
+  expect(
+    screen.getByText("Access to this layer is limited to authorized accounts.")
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Rendering map image…")).not.toBeInTheDocument();
+  expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "View full size" })
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Download image" })
+  ).not.toBeInTheDocument();
+});

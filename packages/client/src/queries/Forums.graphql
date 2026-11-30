@@ -250,6 +250,8 @@ fragment MapBookmarkDetails on MapBookmark {
   kind
   subjectStableId
   subjectIsDraft
+  restrictedLayerIds
+  imageRestricted
   creator {
     fullname
     nickname

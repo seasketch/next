@@ -593,8 +593,6 @@ export type Basemap = Node & {
   isDisabled: Scalars['Boolean'];
   /** Identify the labels layer lowest in the stack so that overlay layers may be placed underneath. */
   labelsLayerId?: Maybe<Scalars['String']>;
-  /** Reads and enables pagination through a set of `MapBookmark`. */
-  mapBookmarksBySelectedBasemapConnection: MapBookmarksConnection;
   maxzoom?: Maybe<Scalars['Int']>;
   /** Label shown in the basemap picker interface */
   name: Scalars['String'];
@@ -632,17 +630,6 @@ export type Basemap = Node & {
   /** For MAPBOX types, this can be a mapbox://-style url or a link to a custom mapbox gl style. For RASTER_URL_TEMPLATE, it should be a url template conforming to the [raster source documetation](https://docs.mapbox.com/mapbox-gl-js/style-spec/sources/#tiled-sources) */
   url: Scalars['String'];
   useDefaultOfflineTileSettings: Scalars['Boolean'];
-};
-
-
-export type BasemapMapBookmarksBySelectedBasemapConnectionArgs = {
-  after?: Maybe<Scalars['Cursor']>;
-  before?: Maybe<Scalars['Cursor']>;
-  condition?: Maybe<MapBookmarkCondition>;
-  first?: Maybe<Scalars['Int']>;
-  last?: Maybe<Scalars['Int']>;
-  offset?: Maybe<Scalars['Int']>;
-  orderBy?: Maybe<Array<MapBookmarksOrderBy>>;
 };
 
 
@@ -1869,16 +1856,8 @@ export type CreateMapBookmarkPayload = {
    */
   clientMutationId?: Maybe<Scalars['String']>;
   mapBookmark?: Maybe<MapBookmark>;
-  /** An edge for our `MapBookmark`. May be used by Relay 1. */
-  mapBookmarkEdge?: Maybe<MapBookmarksEdge>;
   /** Our root query field type. Allows us to run any query from our mutation payload. */
   query?: Maybe<Query>;
-};
-
-
-/** The output of our `createMapBookmark` mutation. */
-export type CreateMapBookmarkPayloadMapBookmarkEdgeArgs = {
-  orderBy?: Maybe<Array<MapBookmarksOrderBy>>;
 };
 
 /** All input for the `createMapViewBookmark` mutation. */
@@ -1913,16 +1892,8 @@ export type CreateMapViewBookmarkPayload = {
    */
   clientMutationId?: Maybe<Scalars['String']>;
   mapBookmark?: Maybe<MapBookmark>;
-  /** An edge for our `MapBookmark`. May be used by Relay 1. */
-  mapBookmarkEdge?: Maybe<MapBookmarksEdge>;
   /** Our root query field type. Allows us to run any query from our mutation payload. */
   query?: Maybe<Query>;
-};
-
-
-/** The output of our `createMapViewBookmark` mutation. */
-export type CreateMapViewBookmarkPayloadMapBookmarkEdgeArgs = {
-  orderBy?: Maybe<Array<MapBookmarksOrderBy>>;
 };
 
 /** All input for the create `OfflineTileSetting` mutation. */
@@ -5324,16 +5295,8 @@ export type EnsureLayerLinkPayload = {
    */
   clientMutationId?: Maybe<Scalars['String']>;
   mapBookmark?: Maybe<MapBookmark>;
-  /** An edge for our `MapBookmark`. May be used by Relay 1. */
-  mapBookmarkEdge?: Maybe<MapBookmarksEdge>;
   /** Our root query field type. Allows us to run any query from our mutation payload. */
   query?: Maybe<Query>;
-};
-
-
-/** The output of our `ensureLayerLink` mutation. */
-export type EnsureLayerLinkPayloadMapBookmarkEdgeArgs = {
-  orderBy?: Maybe<Array<MapBookmarksOrderBy>>;
 };
 
 export type EsriFeatureLayerConversionTask = Node & {
@@ -7385,6 +7348,8 @@ export type MapBookmark = {
   forumTopic?: Maybe<MapBookmarkForumTopic>;
   id: Scalars['UUID'];
   imageId?: Maybe<Scalars['String']>;
+  /** True when preview images for this bookmark are withheld because one or more referenced layers (or the project/forum) require authorization. */
+  imageRestricted?: Maybe<Scalars['Boolean']>;
   isPublic: Scalars['Boolean'];
   job?: Maybe<WorkerJob>;
   /** forum rows are map views attached to forum posts. layer_link rows are the shareable link for one overlay. map_view rows are shareable views of the whole map and are not attached to a post. */
@@ -7393,6 +7358,8 @@ export type MapBookmark = {
   mapDimensions: Array<Maybe<Scalars['Int']>>;
   postId?: Maybe<Scalars['Int']>;
   projectId?: Maybe<Scalars['Int']>;
+  /** Stable IDs of layers referenced by this bookmark that require authorization the current session does not have. */
+  restrictedLayerIds?: Maybe<Array<Maybe<Scalars['String']>>>;
   screenshotJobStatus: WorkerJobStatus;
   selectedBasemap: Scalars['Int'];
   sidebarState?: Maybe<Scalars['JSON']>;
@@ -7406,19 +7373,6 @@ export type MapBookmark = {
   userId: Scalars['Int'];
   visibleDataLayers: Array<Maybe<Scalars['String']>>;
   visibleSketches?: Maybe<Array<Maybe<Scalars['Int']>>>;
-};
-
-/**
- * A condition to be used against `MapBookmark` object types. All fields are tested
- * for equality and combined with a logical ‘and.’
- */
-export type MapBookmarkCondition = {
-  /** Checks for equality with the object’s `postId` field. */
-  postId?: Maybe<Scalars['Int']>;
-  /** Checks for equality with the object’s `selectedBasemap` field. */
-  selectedBasemap?: Maybe<Scalars['Int']>;
-  /** Checks for equality with the object’s `visibleDataLayers` field. */
-  visibleDataLayers?: Maybe<Array<Maybe<Scalars['String']>>>;
 };
 
 export type MapBookmarkCreator = {
@@ -7439,39 +7393,6 @@ export enum MapBookmarkKind {
   Forum = 'FORUM',
   LayerLink = 'LAYER_LINK',
   MapView = 'MAP_VIEW'
-}
-
-/** A connection to a list of `MapBookmark` values. */
-export type MapBookmarksConnection = {
-  __typename?: 'MapBookmarksConnection';
-  /** A list of edges which contains the `MapBookmark` and cursor to aid in pagination. */
-  edges: Array<MapBookmarksEdge>;
-  /** A list of `MapBookmark` objects. */
-  nodes: Array<MapBookmark>;
-  /** Information to aid in pagination. */
-  pageInfo: PageInfo;
-  /** The count of *all* `MapBookmark` you could get from the connection. */
-  totalCount: Scalars['Int'];
-};
-
-/** A `MapBookmark` edge in the connection. */
-export type MapBookmarksEdge = {
-  __typename?: 'MapBookmarksEdge';
-  /** A cursor for use in pagination. */
-  cursor?: Maybe<Scalars['Cursor']>;
-  /** The `MapBookmark` at the end of the edge. */
-  node: MapBookmark;
-};
-
-/** Methods to use when ordering `MapBookmark`. */
-export enum MapBookmarksOrderBy {
-  Natural = 'NATURAL',
-  PostIdAsc = 'POST_ID_ASC',
-  PostIdDesc = 'POST_ID_DESC',
-  SelectedBasemapAsc = 'SELECTED_BASEMAP_ASC',
-  SelectedBasemapDesc = 'SELECTED_BASEMAP_DESC',
-  VisibleDataLayersAsc = 'VISIBLE_DATA_LAYERS_ASC',
-  VisibleDataLayersDesc = 'VISIBLE_DATA_LAYERS_DESC'
 }
 
 export type MapDataRequest = Node & {
@@ -12208,9 +12129,9 @@ export type Query = Node & {
   basemapByNodeId?: Maybe<Basemap>;
   /** Reads and enables pagination through a set of `Basemap`. */
   basemapsConnection?: Maybe<BasemapsConnection>;
-  /** Fetch one map bookmark. Draft layer links are returned only to project administrators. */
+  /** Fetch one map bookmark. Draft layer links are returned only to project administrators. Preview images and style are withheld when referenced layers require authorization the caller lacks. */
   bookmarkById?: Maybe<MapBookmark>;
-  /** Title, description, and image for a shareable map link. A draft layer link uses the layer title, an authentication note, and the project logo. */
+  /** Title, description, and image for a shareable map link. Draft layer links, restricted layers, and bookmarks containing any layer requiring authentication omit the map screenshot and use an authentication note with the project logo. */
   bookmarkLinkPreview?: Maybe<Scalars['JSON']>;
   /**
    * GraphQL server software build identifier. During a deployment, if changes are not detected in software modules some may be skipped. So, client and server version could differ.
@@ -12331,13 +12252,11 @@ export type Query = Node & {
   /** Reads a single `InviteEmail` using its globally unique `ID`. */
   inviteEmailByNodeId?: Maybe<InviteEmail>;
   isMyEmailVerified: Scalars['Boolean'];
-  /** ok, admins_only, or missing. Draft layer links are admins_only until the caller is a project administrator. */
+  /** ok, admins_only, restricted, or missing. Draft layer links are admins_only for non-admins; published layer links with restricted ACLs are restricted when the caller lacks access. */
   layerLinkAccess?: Maybe<Scalars['String']>;
   /** Admin-only summary of who can open a layer link: project access, attribution, folder path, and non-public ACLs on the layer and its parent folders. */
   layerLinkSharing?: Maybe<Scalars['JSON']>;
   lcfirst?: Maybe<Scalars['String']>;
-  /** Reads and enables pagination through a set of `MapBookmark`. */
-  mapBookmarksConnection?: Maybe<MapBookmarksConnection>;
   /** Reads and enables pagination through a set of `MapDataRequest`. */
   mapDataRequests?: Maybe<Array<MapDataRequest>>;
   /** Access the current session's User. The user is determined by the access token embedded in the `Authorization` header. */
@@ -13172,18 +13091,6 @@ export type QueryLayerLinkSharingArgs = {
 /** The root query type which gives access points into the data universe. */
 export type QueryLcfirstArgs = {
   word?: Maybe<Scalars['String']>;
-};
-
-
-/** The root query type which gives access points into the data universe. */
-export type QueryMapBookmarksConnectionArgs = {
-  after?: Maybe<Scalars['Cursor']>;
-  before?: Maybe<Scalars['Cursor']>;
-  condition?: Maybe<MapBookmarkCondition>;
-  first?: Maybe<Scalars['Int']>;
-  last?: Maybe<Scalars['Int']>;
-  offset?: Maybe<Scalars['Int']>;
-  orderBy?: Maybe<Array<MapBookmarksOrderBy>>;
 };
 
 
@@ -22454,7 +22361,7 @@ export type JobFragment = (
 
 export type MapBookmarkDetailsFragment = (
   { __typename?: 'MapBookmark' }
-  & Pick<MapBookmark, 'id' | 'imageId' | 'createdAt' | 'basemapOptionalLayerStates' | 'cameraOptions' | 'projectId' | 'selectedBasemap' | 'visibleDataLayers' | 'mapDimensions' | 'visibleSketches' | 'screenshotJobStatus' | 'basemapName' | 'layerNames' | 'sketchNames' | 'clientGeneratedThumbnail' | 'dataTableStates' | 'kind' | 'subjectStableId' | 'subjectIsDraft'>
+  & Pick<MapBookmark, 'id' | 'imageId' | 'createdAt' | 'basemapOptionalLayerStates' | 'cameraOptions' | 'projectId' | 'selectedBasemap' | 'visibleDataLayers' | 'mapDimensions' | 'visibleSketches' | 'screenshotJobStatus' | 'basemapName' | 'layerNames' | 'sketchNames' | 'clientGeneratedThumbnail' | 'dataTableStates' | 'kind' | 'subjectStableId' | 'subjectIsDraft' | 'restrictedLayerIds' | 'imageRestricted'>
   & { job?: Maybe<(
     { __typename?: 'WorkerJob' }
     & JobFragment
@@ -28521,6 +28428,8 @@ export const MapBookmarkDetailsFragmentDoc = gql`
   kind
   subjectStableId
   subjectIsDraft
+  restrictedLayerIds
+  imageRestricted
   creator {
     fullname
     nickname
