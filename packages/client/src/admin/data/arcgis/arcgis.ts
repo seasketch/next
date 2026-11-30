@@ -30,6 +30,8 @@ import {
   Exact,
   AddImageToSpriteMutation,
   DataSourceTypes,
+  SpatialType,
+  SublayerType,
   useUpdateInteractivitySettingsMutation,
   DataSourceDetailsFragment,
 } from "../../../generated/graphql";
@@ -367,6 +369,58 @@ export interface MapServerCatalogItemDetails {
 export interface FeatureServerCatalogItemDetails {
   type: "FeatureServer";
   metadata: FeatureServerMetadata;
+  layers: LayersMetadata;
+}
+
+export function esriLayerToSpatialType(
+  layer?: { type?: string | null; geometryType?: string | null } | null
+): SpatialType | null {
+  if (!layer || typeof layer !== "object") {
+    return null;
+  }
+  const geometryType =
+    typeof layer.geometryType === "string" ? layer.geometryType : null;
+  switch (geometryType) {
+    case "esriGeometryPoint":
+    case "esriGeometryMultipoint":
+      return SpatialType.Point;
+    case "esriGeometryLine":
+    case "esriGeometryPolyline":
+      return SpatialType.Line;
+    case "esriGeometryPolygon":
+    case "esriGeometryEnvelope":
+      return SpatialType.Polygon;
+    default:
+      break;
+  }
+  if (layer.type === "Raster Layer" || layer.type === "Mosaic Layer") {
+    return SpatialType.Raster;
+  }
+  return null;
+}
+
+export function resolveArcgisSublayerImportMetadata(
+  layer: { id: number; type?: string | null; geometryType?: string | null },
+  detailedLayers?: ReadonlyArray<{
+    id: number;
+    type?: string | null;
+    geometryType?: string | null;
+  }> | null
+): {
+  spatialType: SpatialType | null;
+  sublayerType: SublayerType | null;
+} {
+  const detailedLayer = detailedLayers?.find((l) => l.id === layer.id);
+  const spatialType =
+    esriLayerToSpatialType(detailedLayer) ?? esriLayerToSpatialType(layer);
+  const layerType = detailedLayer?.type || layer.type;
+  const sublayerType =
+    layerType === "Feature Layer"
+      ? SublayerType.Vector
+      : layerType === "Raster Layer"
+      ? SublayerType.Raster
+      : null;
+  return { spatialType, sublayerType };
 }
 
 export function useCatalogItemDetails(
@@ -417,6 +471,7 @@ export function useCatalogItemDetails(
             setData({
               type: "FeatureServer",
               metadata: data.serviceMetadata,
+              layers: data.layers,
             });
           }
         })

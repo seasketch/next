@@ -452,6 +452,7 @@ input ArcgisImportItemInput {
   isFolder: Boolean
   parentId: String
   sourceId: Int
+  spatialType: SpatialType
   stableId: String
   sublayerId: Int
   sublayerType: SublayerType
@@ -529,6 +530,7 @@ type ArchivedDataSource implements Node {
   nodeId: ID!
   projectId: Int!
   sourceLayer: String
+  spatialType: SpatialType
 
   """Array of sprite ids used in the archived mapbox_gl_style."""
   spriteIds: [Int]
@@ -3141,6 +3143,7 @@ type DataLayer implements Node {
   For vector tile sources (VECTOR), references the layer inside the vector tiles that this layer applies to.
   """
   sourceLayer: String
+  spatialType: SpatialType
   spriteIds: [Int]
 
   """Reads and enables pagination through a set of `Sprite`."""
@@ -3242,6 +3245,7 @@ input DataLayerInput {
   For vector tile sources (VECTOR), references the layer inside the vector tiles that this layer applies to.
   """
   sourceLayer: String
+  spatialType: SpatialType
   spriteIds: [Int]
   staticId: String
 
@@ -3277,6 +3281,7 @@ input DataLayerPatch {
   For vector tile sources (VECTOR), references the layer inside the vector tiles that this layer applies to.
   """
   sourceLayer: String
+  spatialType: SpatialType
   spriteIds: [Int]
   staticId: String
 
@@ -17359,6 +17364,13 @@ enum SpatialMetricState {
   ERROR
   PROCESSING
   QUEUED
+}
+
+enum SpatialType {
+  LINE
+  POINT
+  POLYGON
+  RASTER
 }
 
 """

@@ -454,6 +454,7 @@ export type ArcgisImportItemInput = {
   isFolder?: Maybe<Scalars['Boolean']>;
   parentId?: Maybe<Scalars['String']>;
   sourceId?: Maybe<Scalars['Int']>;
+  spatialType?: Maybe<SpatialType>;
   stableId?: Maybe<Scalars['String']>;
   sublayerId?: Maybe<Scalars['Int']>;
   sublayerType?: Maybe<SublayerType>;
@@ -516,6 +517,7 @@ export type ArchivedDataSource = Node & {
   nodeId: Scalars['ID'];
   projectId: Scalars['Int'];
   sourceLayer?: Maybe<Scalars['String']>;
+  spatialType?: Maybe<SpatialType>;
   /** Array of sprite ids used in the archived mapbox_gl_style. */
   spriteIds?: Maybe<Array<Maybe<Scalars['Int']>>>;
   /** Reads and enables pagination through a set of `Sprite`. */
@@ -2712,6 +2714,7 @@ export type DataLayer = Node & {
   renderUnder: RenderUnderType;
   /** For vector tile sources (VECTOR), references the layer inside the vector tiles that this layer applies to. */
   sourceLayer?: Maybe<Scalars['String']>;
+  spatialType?: Maybe<SpatialType>;
   spriteIds?: Maybe<Array<Maybe<Scalars['Int']>>>;
   /** Reads and enables pagination through a set of `Sprite`. */
   sprites?: Maybe<Array<Sprite>>;
@@ -2827,6 +2830,7 @@ export type DataLayerInput = {
   renderUnder?: Maybe<RenderUnderType>;
   /** For vector tile sources (VECTOR), references the layer inside the vector tiles that this layer applies to. */
   sourceLayer?: Maybe<Scalars['String']>;
+  spatialType?: Maybe<SpatialType>;
   spriteIds?: Maybe<Array<Maybe<Scalars['Int']>>>;
   staticId?: Maybe<Scalars['String']>;
   /** For ARCGIS_MAPSERVER and eventually WMS sources. In this case mapbox_gl_styles is blank and this layer merely controls the display of a single sublayer when making image requests. */
@@ -2847,6 +2851,7 @@ export type DataLayerPatch = {
   renderUnder?: Maybe<RenderUnderType>;
   /** For vector tile sources (VECTOR), references the layer inside the vector tiles that this layer applies to. */
   sourceLayer?: Maybe<Scalars['String']>;
+  spatialType?: Maybe<SpatialType>;
   spriteIds?: Maybe<Array<Maybe<Scalars['Int']>>>;
   staticId?: Maybe<Scalars['String']>;
   /** For ARCGIS_MAPSERVER and eventually WMS sources. In this case mapbox_gl_styles is blank and this layer merely controls the display of a single sublayer when making image requests. */
@@ -15643,6 +15648,13 @@ export enum SpatialMetricState {
   Error = 'ERROR',
   Processing = 'PROCESSING',
   Queued = 'QUEUED'
+}
+
+export enum SpatialType {
+  Line = 'LINE',
+  Point = 'POINT',
+  Polygon = 'POLYGON',
+  Raster = 'RASTER'
 }
 
 /** Image sprites for use in Mapbox GL Styles. The database holds metadata about the sprite, the actual images are in cloud storage referenced by the URL parameter.  */

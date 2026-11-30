@@ -30,6 +30,7 @@ export type RawTocItem = {
   accessGroupNames: string[];
   sourceType: string | null;
   sublayerType: string | null;
+  spatialType: string | null;
   sublayer: string | null;
   sourceUrl: string | null;
   sourceLayer: string | null;
@@ -42,6 +43,7 @@ export type RawTocItem = {
   metadata: unknown;
   uploadedSourceFilename: string | null;
   outputs: CatalogOutput[];
+  quotaUsedBytes: number;
 };
 
 export type LayerResourceRecord = {

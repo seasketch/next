@@ -5,6 +5,7 @@ import {
   CatalogItem,
   NormalizedArcGISServerLocation,
   generateStableId,
+  resolveArcgisSublayerImportMetadata,
   useCatalogItemDetails,
   useCatalogItems,
 } from "./arcgis";
@@ -44,7 +45,7 @@ import {
   BasemapType,
   DraftTableOfContentsDocument,
   GetBasemapsDocument,
-  SublayerType,
+  SpatialType,
   useCreateBasemapMutation,
   useImportArcGisServiceMutation,
 } from "../../../generated/graphql";
@@ -450,6 +451,7 @@ export default function ArcGISCartModal({
       t(`Evaluating services (1/${customSources.length})...`)
     );
     const layers = catalogItemDetailsQuery.data?.metadata.layers || [];
+    const detailedLayers = catalogItemDetailsQuery.data?.layers?.layers || [];
     if (layers.length && customSources.length) {
       const items: ArcgisImportItemInput[] = [];
       const sources: ArcgisImportSourceInput[] = [];
@@ -561,6 +563,7 @@ export default function ArcGISCartModal({
             isFolder: false,
             id: 1,
             sourceId: 1,
+            spatialType: SpatialType.Raster,
             stableId: generateStableId(),
           });
           sources.push({
@@ -572,6 +575,8 @@ export default function ArcGISCartModal({
       } else {
         let importedCount = 0;
         for (const layer of layers) {
+          const { spatialType, sublayerType } =
+            resolveArcgisSublayerImportMetadata(layer, detailedLayers);
           if (
             Array.isArray(layer.subLayerIds) &&
             layer.subLayerIds.length > 0
@@ -615,6 +620,7 @@ export default function ArcGISCartModal({
                   ? selection?.name || layer.name
                   : layer.name,
               sourceId: layer.id,
+              spatialType,
               ...("parentLayerId" in layer && layer.parentLayerId > -1
                 ? { parentId: layer.parentLayerId.toString() }
                 : {}),
@@ -647,12 +653,8 @@ export default function ArcGISCartModal({
                 ? { parentId: layer.parentLayerId.toString() }
                 : {}),
               sublayerId: layer.id,
-              sublayerType:
-                layer.type === "Feature Layer"
-                  ? SublayerType.Vector
-                  : layer.type === "Raster Layer"
-                  ? SublayerType.Raster
-                  : null,
+              sublayerType,
+              spatialType,
               stableId: generateStableId(),
             });
           }
