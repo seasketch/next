@@ -523,4 +523,285 @@ describe("layer links", () => {
       });
     });
   });
+
+  test("published restricted layer links withhold image and style while keeping layer name and reporting restricted access", async () => {
+    await projectTransaction(
+      pool,
+      "public",
+      async (conn, projectId, adminId, [groupMember, outsider]) => {
+        await createSession(conn, adminId, true, false, projectId);
+        const slug = (await conn.oneFirst(
+          sql`select slug from projects where id = ${projectId}`,
+        )) as string;
+        await conn.any(
+          sql`update projects set name = ${"MPA Network"}, logo_url = ${"https://cdn.example/mpa.png"} where id = ${projectId}`,
+        );
+        const basemapId = Number(
+          await conn.oneFirst(sql`
+            insert into basemaps (project_id, name, type, url, thumbnail)
+            values (
+              ${projectId}, 'Ocean', 'MAPBOX',
+              'mapbox://my-map/id', 'https://thumbnail.org/1.png'
+            ) returning id`),
+        );
+        const folderStable = stable();
+        await conn.any(sql`
+          insert into table_of_contents_items (
+            project_id, title, is_folder, stable_id
+          ) values (
+            ${projectId}, 'Sensitive Areas', true, ${folderStable}
+          )`);
+        const layerStable = await createDraftLayer(
+          conn,
+          projectId,
+          "Protected Sponge Reefs",
+          null,
+          folderStable,
+        );
+        await publish(conn, projectId, [folderStable, layerStable]);
+
+        // Restrict via parent folder group ACL.
+        const folderId = await conn.oneFirst(sql`
+          select id from table_of_contents_items
+          where project_id = ${projectId}
+            and stable_id = ${folderStable}
+            and not is_draft`);
+        await conn.any(sql`set role postgres`);
+        const aclId = await conn.oneFirst(sql`
+          select id from access_control_lists
+          where table_of_contents_item_id = ${folderId}`);
+        await conn.any(sql`
+          update access_control_lists set type = 'group' where id = ${aclId}`);
+        await createSession(conn, adminId, true, false, projectId);
+        const groupId = await createGroup(conn, projectId, "Biologists");
+        await addGroupToAcl(conn, Number(aclId), groupId);
+        await conn.any(sql`set role postgres`);
+        await conn.any(sql`
+          insert into project_group_members (group_id, user_id)
+          values (${groupId}, ${groupMember})`);
+
+        await createSession(conn, adminId, true, false, projectId);
+        const link = await conn.one(sql`
+          select id
+          from ensure_layer_link(
+            ${slug},
+            ${layerStable},
+            ${sql.json({ version: 8, sources: { s: { type: "vector" } }, layers: [] })},
+            ${basemapId},
+            ${sql.json({})},
+            ${sql.json(camera)},
+            ${sql.array([1200, 800], "int4")},
+            'Ocean',
+            ${sql.json({ [layerStable]: "Protected Sponge Reefs" })},
+            false,
+            true
+          )`);
+        await conn.any(sql`set role postgres`);
+        await conn.any(sql`
+          update map_bookmarks
+          set image_id = 'img_secret_reef',
+              client_generated_thumbnail = 'data:image/png;base64,secret',
+              screenshot_job_status = 'finished'
+          where id = ${link.id}`);
+
+        // Signed-out caller: no image/thumbnail/style, layer name preserved, access = restricted.
+        await conn.any(sql`reset role`);
+        await conn.any(sql`set role anon`);
+        await conn.any(sql`select set_config('session.user_id', '', true)`);
+        const anonRow = await conn.one(sql`
+          select
+            b.id,
+            b.image_id,
+            b.client_generated_thumbnail,
+            b.style,
+            b.layer_names,
+            b.subject_stable_id,
+            b.visible_data_layers,
+            map_bookmarks_restricted_layer_ids(b) as restricted_layer_ids,
+            map_bookmarks_image_restricted(b) as image_restricted,
+            layer_link_access(${link.id}) as access
+          from bookmark_by_id(${link.id}) b`);
+        expect(anonRow.id).toBe(link.id);
+        expect(anonRow.image_id).toBeNull();
+        expect(anonRow.client_generated_thumbnail).toBeNull();
+        expect(anonRow.style).toEqual({});
+        expect(anonRow.layer_names).toEqual({
+          [layerStable]: "Protected Sponge Reefs",
+        });
+        expect(anonRow.subject_stable_id).toBe(layerStable);
+        expect(anonRow.visible_data_layers).toEqual([layerStable]);
+        expect(anonRow.restricted_layer_ids).toEqual([layerStable]);
+        expect(anonRow.image_restricted).toBe(true);
+        expect(anonRow.access).toBe("restricted");
+
+        // OpenGraph link preview omits imageId and behaves like draft link preview.
+        const ogPreview = await conn.oneFirst(sql`
+          select bookmark_link_preview(${slug}, ${link.id})`);
+        expect(ogPreview).toEqual({
+          title: "Protected Sponge Reefs",
+          description: "Bookmark requires authentication to access",
+          imageUrl: "https://cdn.example/mpa.png",
+        });
+
+        // Signed-in outsider (not in Biologists group): still redacted.
+        await createSession(conn, outsider, true, false, projectId);
+        const outsiderRow = await conn.one(sql`
+          select
+            b.image_id,
+            b.client_generated_thumbnail,
+            b.layer_names,
+            map_bookmarks_restricted_layer_ids(b) as restricted_layer_ids,
+            map_bookmarks_image_restricted(b) as image_restricted,
+            layer_link_access(${link.id}) as access
+          from bookmark_by_id(${link.id}) b`);
+        expect(outsiderRow.image_id).toBeNull();
+        expect(outsiderRow.client_generated_thumbnail).toBeNull();
+        expect(outsiderRow.layer_names).toEqual({
+          [layerStable]: "Protected Sponge Reefs",
+        });
+        expect(outsiderRow.restricted_layer_ids).toEqual([layerStable]);
+        expect(outsiderRow.image_restricted).toBe(true);
+        expect(outsiderRow.access).toBe("restricted");
+
+        // Group member: full access with image intact.
+        await createSession(conn, groupMember, true, false, projectId);
+        const memberRow = await conn.one(sql`
+          select
+            b.image_id,
+            b.client_generated_thumbnail,
+            map_bookmarks_restricted_layer_ids(b) as restricted_layer_ids,
+            map_bookmarks_image_restricted(b) as image_restricted,
+            layer_link_access(${link.id}) as access
+          from bookmark_by_id(${link.id}) b`);
+        expect(memberRow.image_id).toBe("img_secret_reef");
+        expect(memberRow.client_generated_thumbnail).toBe(
+          "data:image/png;base64,secret",
+        );
+        expect(memberRow.restricted_layer_ids).toEqual([]);
+        expect(memberRow.image_restricted).toBe(false);
+        expect(memberRow.access).toBe("ok");
+
+        // Admin: full access with image intact.
+        await createSession(conn, adminId, true, false, projectId);
+        const adminRow = await conn.one(sql`
+          select
+            b.image_id,
+            map_bookmarks_restricted_layer_ids(b) as restricted_layer_ids,
+            map_bookmarks_image_restricted(b) as image_restricted,
+            layer_link_access(${link.id}) as access
+          from bookmark_by_id(${link.id}) b`);
+        expect(adminRow.image_id).toBe("img_secret_reef");
+        expect(adminRow.restricted_layer_ids).toEqual([]);
+        expect(adminRow.image_restricted).toBe(false);
+        expect(adminRow.access).toBe("ok");
+      },
+    );
+  });
+
+  test("link previews omit map screenshot for map_view and forum bookmarks when any layer requires authentication", async () => {
+    await projectTransaction(
+      pool,
+      "public",
+      async (conn, projectId, adminId) => {
+        await createSession(conn, adminId, true, false, projectId);
+        const slug = (await conn.oneFirst(
+          sql`select slug from projects where id = ${projectId}`,
+        )) as string;
+        await conn.any(
+          sql`update projects set name = ${"American Samoa"}, logo_url = ${"https://cdn.example/logo.png"} where id = ${projectId}`,
+        );
+        const basemapId = Number(
+          await conn.oneFirst(sql`
+            insert into basemaps (project_id, name, type, url, thumbnail)
+            values (
+              ${projectId}, 'Ocean', 'MAPBOX',
+              'mapbox://my-map/id', 'https://thumbnail.org/1.png'
+            ) returning id`),
+        );
+        const pub1 = await createDraftLayer(conn, projectId, "Bathymetry", null, null);
+        const pub2 = await createDraftLayer(conn, projectId, "Coastline", null, null);
+        const pub3 = await createDraftLayer(conn, projectId, "Ports", null, null);
+        const restricted = await createDraftLayer(
+          conn,
+          projectId,
+          "Protected Nesting Sites",
+          null,
+          null,
+        );
+        await publish(conn, projectId, [pub1, pub2, pub3, restricted]);
+
+        const restrictedTocId = await conn.oneFirst(sql`
+          select id from table_of_contents_items
+          where project_id = ${projectId}
+            and stable_id = ${restricted}
+            and not is_draft`);
+        await conn.any(sql`set role postgres`);
+        await conn.any(sql`
+          update access_control_lists
+          set type = 'admins_only'
+          where table_of_contents_item_id = ${restrictedTocId}`);
+
+        const mapViewId = await conn.oneFirst(sql`
+          insert into map_bookmarks (
+            project_id, user_id, style, visible_data_layers, selected_basemap,
+            camera_options, map_dimensions, basemap_name, layer_names, image_id, kind
+          ) values (
+            ${projectId},
+            ${adminId},
+            ${sql.json(style)},
+            ${sql.array([pub1, pub2, pub3, restricted], "text")},
+            ${basemapId},
+            ${sql.json(camera)},
+            ${sql.array([1200, 800], "int4")},
+            'Ocean',
+            ${sql.json({
+              [pub1]: "Bathymetry",
+              [pub2]: "Coastline",
+              [pub3]: "Ports",
+              [restricted]: "Protected Nesting Sites",
+            })},
+            'img_mixed_view',
+            'map_view'
+          ) returning id`);
+
+        const forumId = await conn.oneFirst(sql`
+          insert into map_bookmarks (
+            project_id, user_id, style, visible_data_layers, selected_basemap,
+            camera_options, map_dimensions, basemap_name, layer_names, image_id, kind
+          ) values (
+            ${projectId},
+            ${adminId},
+            ${sql.json(style)},
+            ${sql.array([pub1, restricted], "text")},
+            ${basemapId},
+            ${sql.json(camera)},
+            ${sql.array([1200, 800], "int4")},
+            'Ocean',
+            ${sql.json({
+              [pub1]: "Bathymetry",
+              [restricted]: "Protected Nesting Sites",
+            })},
+            'img_mixed_forum',
+            'forum'
+          ) returning id`);
+
+        await conn.any(sql`set role anon`);
+        const mapViewPreview = await conn.oneFirst(sql`
+          select bookmark_link_preview(${slug}, ${mapViewId})`);
+        expect(mapViewPreview).toEqual({
+          title: "Map bookmark",
+          description: "Bookmark requires authentication to access",
+          imageUrl: "https://cdn.example/logo.png",
+        });
+
+        const forumPreview = await conn.oneFirst(sql`
+          select bookmark_link_preview(${slug}, ${forumId})`);
+        expect(forumPreview).toEqual({
+          title: "Map bookmark",
+          description: "Bookmark requires authentication to access",
+          imageUrl: "https://cdn.example/logo.png",
+        });
+      },
+    );
+  });
 });

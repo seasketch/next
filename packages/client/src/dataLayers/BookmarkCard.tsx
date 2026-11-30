@@ -2,6 +2,7 @@ import {
   ArrowsExpandIcon,
   ChevronUpIcon,
   DownloadIcon,
+  LockClosedIcon,
   MapIcon,
   XIcon,
 } from "@heroicons/react/outline";
@@ -109,6 +110,55 @@ function PreviewThumbnail({
   );
 }
 
+export type BookmarkCardLockedState = {
+  heading: string;
+  description?: string;
+  subtle?: boolean;
+};
+
+function LockedBanner({
+  heading,
+  description,
+  subtle,
+  hasDisplayButton,
+}: BookmarkCardLockedState & { hasDisplayButton: boolean }) {
+  if (subtle) {
+    return (
+      <div
+        className={`relative flex w-full flex-col items-center justify-center border-b border-slate-200 bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/70 px-6 text-center ${
+          hasDisplayButton ? "pb-14 pt-8" : "py-9"
+        }`}
+      >
+        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-slate-600 shadow-sm ring-1 ring-slate-200">
+          <LockClosedIcon className="h-5 w-5" aria-hidden />
+        </div>
+        <p className="mt-3 text-sm font-semibold text-slate-800">{heading}</p>
+        {description && (
+          <p className="mt-1 max-w-sm text-xs leading-relaxed text-slate-600">
+            {description}
+          </p>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="relative flex w-full flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-slate-900 via-slate-800 to-slate-700 px-8 py-10 text-center">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.09),transparent_65%)]" />
+      <div className="relative flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/20">
+        <LockClosedIcon className="h-6 w-6" aria-hidden />
+      </div>
+      <p className="relative mt-3.5 text-base font-semibold tracking-tight text-white">
+        {heading}
+      </p>
+      {description && (
+        <p className="relative mt-1 max-w-sm text-sm leading-relaxed text-slate-300">
+          {description}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function BookmarkCard({
   labelledBy,
   imageId,
@@ -116,6 +166,7 @@ export default function BookmarkCard({
   pending,
   failed,
   unavailable,
+  locked,
   onClose,
   children,
   pinned,
@@ -132,6 +183,7 @@ export default function BookmarkCard({
   pending: boolean;
   failed: boolean;
   unavailable?: ReactNode;
+  locked?: BookmarkCardLockedState | null;
   onClose: () => void;
   children: ReactNode;
   pinned?: ReactNode;
@@ -151,12 +203,13 @@ export default function BookmarkCard({
     width: typeof window === "undefined" ? 1280 : window.innerWidth,
     height: typeof window === "undefined" ? 800 : window.innerHeight,
   });
-  const src = imageSrc(imageId);
-  const canExpand = Boolean(src || standIn);
+  const src = locked ? null : imageSrc(imageId);
+  const effectiveStandIn = locked ? null : standIn;
+  const canExpand = !locked && Boolean(src || effectiveStandIn);
 
   useEffect(() => {
     setNatural(null);
-  }, [src, standIn]);
+  }, [src, effectiveStandIn]);
 
   useEffect(() => {
     if (!expanded) {
@@ -275,14 +328,23 @@ export default function BookmarkCard({
         className="relative flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl ring-1 ring-black/5"
       >
         <div className="relative flex-none">
-          <PreviewThumbnail
-            imageId={imageId}
-            standIn={standIn}
-            pending={pending}
-            failed={failed}
-            unavailable={unavailable}
-          />
-          {(canExpand || onDownload) && (
+          {locked ? (
+            <LockedBanner
+              heading={locked.heading}
+              description={locked.description}
+              subtle={locked.subtle}
+              hasDisplayButton={Boolean(onDisplay)}
+            />
+          ) : (
+            <PreviewThumbnail
+              imageId={imageId}
+              standIn={effectiveStandIn}
+              pending={pending}
+              failed={failed}
+              unavailable={unavailable}
+            />
+          )}
+          {!locked && (canExpand || onDownload) && (
             <div className="absolute bottom-2.5 left-2.5 flex items-center gap-1.5">
               {canExpand && (
                 <button

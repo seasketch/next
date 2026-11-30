@@ -626,35 +626,6 @@ type Basemap implements Node {
   Identify the labels layer lowest in the stack so that overlay layers may be placed underneath.
   """
   labelsLayerId: String
-
-  """Reads and enables pagination through a set of `MapBookmark`."""
-  mapBookmarksBySelectedBasemapConnection(
-    """Read all values in the set after (below) this cursor."""
-    after: Cursor
-
-    """Read all values in the set before (above) this cursor."""
-    before: Cursor
-
-    """
-    A condition to be used in determining which values should be returned by the collection.
-    """
-    condition: MapBookmarkCondition
-
-    """Only read the first `n` values of the set."""
-    first: Int
-
-    """Only read the last `n` values of the set."""
-    last: Int
-
-    """
-    Skip the first `n` values from our `after` cursor, an alternative to cursor
-    based pagination. May not be used with `last`.
-    """
-    offset: Int
-
-    """The method to use when ordering `MapBookmark`."""
-    orderBy: [MapBookmarksOrderBy!] = [NATURAL]
-  ): MapBookmarksConnection!
   maxzoom: Int
 
   """Label shown in the basemap picker interface"""
@@ -2162,12 +2133,6 @@ type CreateMapBookmarkPayload {
   clientMutationId: String
   mapBookmark: MapBookmark
 
-  """An edge for our `MapBookmark`. May be used by Relay 1."""
-  mapBookmarkEdge(
-    """The method to use when ordering `MapBookmark`."""
-    orderBy: [MapBookmarksOrderBy!] = [NATURAL]
-  ): MapBookmarksEdge
-
   """
   Our root query field type. Allows us to run any query from our mutation payload.
   """
@@ -2207,12 +2172,6 @@ type CreateMapViewBookmarkPayload {
   """
   clientMutationId: String
   mapBookmark: MapBookmark
-
-  """An edge for our `MapBookmark`. May be used by Relay 1."""
-  mapBookmarkEdge(
-    """The method to use when ordering `MapBookmark`."""
-    orderBy: [MapBookmarksOrderBy!] = [NATURAL]
-  ): MapBookmarksEdge
 
   """
   Our root query field type. Allows us to run any query from our mutation payload.
@@ -6335,12 +6294,6 @@ type EnsureLayerLinkPayload {
   clientMutationId: String
   mapBookmark: MapBookmark
 
-  """An edge for our `MapBookmark`. May be used by Relay 1."""
-  mapBookmarkEdge(
-    """The method to use when ordering `MapBookmark`."""
-    orderBy: [MapBookmarksOrderBy!] = [NATURAL]
-  ): MapBookmarksEdge
-
   """
   Our root query field type. Allows us to run any query from our mutation payload.
   """
@@ -8788,6 +8741,11 @@ type MapBookmark {
   forumTopic: MapBookmarkForumTopic
   id: UUID!
   imageId: String
+
+  """
+  True when preview images for this bookmark are withheld because one or more referenced layers (or the project/forum) require authorization.
+  """
+  imageRestricted: Boolean
   isPublic: Boolean!
   job: WorkerJob
 
@@ -8799,6 +8757,11 @@ type MapBookmark {
   mapDimensions: [Int]!
   postId: Int
   projectId: Int
+
+  """
+  Stable IDs of layers referenced by this bookmark that require authorization the current session does not have.
+  """
+  restrictedLayerIds: [String]
   screenshotJobStatus: WorkerJobStatus!
   selectedBasemap: Int!
   sidebarState: JSON
@@ -8820,21 +8783,6 @@ type MapBookmark {
   visibleSketches: [Int]
 }
 
-"""
-A condition to be used against `MapBookmark` object types. All fields are tested
-for equality and combined with a logical ‘and.’
-"""
-input MapBookmarkCondition {
-  """Checks for equality with the object’s `postId` field."""
-  postId: Int
-
-  """Checks for equality with the object’s `selectedBasemap` field."""
-  selectedBasemap: Int
-
-  """Checks for equality with the object’s `visibleDataLayers` field."""
-  visibleDataLayers: [String]
-}
-
 type MapBookmarkCreator {
   fullname: String
   nickname: String
@@ -8851,43 +8799,6 @@ enum MapBookmarkKind {
   FORUM
   LAYER_LINK
   MAP_VIEW
-}
-
-"""A connection to a list of `MapBookmark` values."""
-type MapBookmarksConnection {
-  """
-  A list of edges which contains the `MapBookmark` and cursor to aid in pagination.
-  """
-  edges: [MapBookmarksEdge!]!
-
-  """A list of `MapBookmark` objects."""
-  nodes: [MapBookmark!]!
-
-  """Information to aid in pagination."""
-  pageInfo: PageInfo!
-
-  """The count of *all* `MapBookmark` you could get from the connection."""
-  totalCount: Int!
-}
-
-"""A `MapBookmark` edge in the connection."""
-type MapBookmarksEdge {
-  """A cursor for use in pagination."""
-  cursor: Cursor
-
-  """The `MapBookmark` at the end of the edge."""
-  node: MapBookmark!
-}
-
-"""Methods to use when ordering `MapBookmark`."""
-enum MapBookmarksOrderBy {
-  NATURAL
-  POST_ID_ASC
-  POST_ID_DESC
-  SELECTED_BASEMAP_ASC
-  SELECTED_BASEMAP_DESC
-  VISIBLE_DATA_LAYERS_ASC
-  VISIBLE_DATA_LAYERS_DESC
 }
 
 type MapDataRequest implements Node {
@@ -14094,12 +14005,12 @@ type Query implements Node {
   ): BasemapsConnection
 
   """
-  Fetch one map bookmark. Draft layer links are returned only to project administrators.
+  Fetch one map bookmark. Draft layer links are returned only to project administrators. Preview images and style are withheld when referenced layers require authorization the caller lacks.
   """
   bookmarkById(id: UUID): MapBookmark
 
   """
-  Title, description, and image for a shareable map link. A draft layer link uses the layer title, an authentication note, and the project logo.
+  Title, description, and image for a shareable map link. Draft layer links, restricted layers, and bookmarks containing any layer requiring authentication omit the map screenshot and use an authentication note with the project logo.
   """
   bookmarkLinkPreview(id: UUID, slug: String): JSON
 
@@ -14531,7 +14442,7 @@ type Query implements Node {
   isMyEmailVerified: Boolean!
 
   """
-  ok, admins_only, or missing. Draft layer links are admins_only until the caller is a project administrator.
+  ok, admins_only, restricted, or missing. Draft layer links are admins_only for non-admins; published layer links with restricted ACLs are restricted when the caller lacks access.
   """
   layerLinkAccess(id: UUID): String
 
@@ -14540,35 +14451,6 @@ type Query implements Node {
   """
   layerLinkSharing(slug: String, stableId: String): JSON
   lcfirst(word: String): String
-
-  """Reads and enables pagination through a set of `MapBookmark`."""
-  mapBookmarksConnection(
-    """Read all values in the set after (below) this cursor."""
-    after: Cursor
-
-    """Read all values in the set before (above) this cursor."""
-    before: Cursor
-
-    """
-    A condition to be used in determining which values should be returned by the collection.
-    """
-    condition: MapBookmarkCondition
-
-    """Only read the first `n` values of the set."""
-    first: Int
-
-    """Only read the last `n` values of the set."""
-    last: Int
-
-    """
-    Skip the first `n` values from our `after` cursor, an alternative to cursor
-    based pagination. May not be used with `last`.
-    """
-    offset: Int
-
-    """The method to use when ordering `MapBookmark`."""
-    orderBy: [MapBookmarksOrderBy!] = [NATURAL]
-  ): MapBookmarksConnection
 
   """Reads and enables pagination through a set of `MapDataRequest`."""
   mapDataRequests(

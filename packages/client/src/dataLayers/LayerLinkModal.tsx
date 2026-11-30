@@ -17,7 +17,6 @@ import {
 } from "react";
 import { useHistory } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useAuth0 } from "@auth0/auth0-react";
 import Spinner from "../components/Spinner";
 import {
   MapBookmarkKind,
@@ -49,7 +48,9 @@ import {
   LayerLinkNotice,
   LayerLinkSharing,
 } from "./layerLinkAccess";
-import BookmarkCard from "./BookmarkCard";
+import BookmarkCard, { BookmarkCardLockedState } from "./BookmarkCard";
+import BookmarkAccessActions from "./BookmarkAccessActions";
+import { accessSupportReason } from "../components/contactEmail";
 
 function folderTitlesFromToc(
   items: { stableId: string; parentStableId?: string | null; title: string }[],
@@ -311,7 +312,6 @@ export default function LayerLinkModal({
 }) {
   const { t } = useTranslation("mapBookmarks");
   const history = useHistory();
-  const auth0 = useAuth0();
   const slug = getSlug();
   const client = useApolloClient() as ApolloClient<NormalizedCacheObject>;
   const { manager, ready } = useContext(MapManagerContext);
@@ -338,10 +338,16 @@ export default function LayerLinkModal({
     skip: mode !== "view" || !bookmarkId,
   });
   const gate = accessGate.data?.layerLinkAccess;
+  const isImageRestricted = Boolean(bookmark?.imageRestricted);
+  const hasRestrictedLayers =
+    (bookmark?.restrictedLayerIds || []).filter(Boolean).length > 0;
   const waitingForImage = Boolean(
     activeId &&
       gate !== "admins_only" &&
+      gate !== "restricted" &&
       gate !== "missing" &&
+      !isImageRestricted &&
+      !hasRestrictedLayers &&
       !bookmark?.imageId &&
       status !== WorkerJobStatus.Failed &&
       status !== WorkerJobStatus.Error &&
@@ -529,6 +535,10 @@ export default function LayerLinkModal({
     metadata.data?.project?.supportEmail ||
     metadata.data?.projectPublicDetails?.supportEmail ||
     null;
+  const projectName =
+    metadata.data?.project?.name ||
+    metadata.data?.projectPublicDetails?.name ||
+    null;
 
   const viewOnMap = async () => {
     if (!manager || !bookmark) {
@@ -539,27 +549,88 @@ export default function LayerLinkModal({
   };
 
   const adminsOnlyGate =
-    mode === "view" && accessGate.data?.layerLinkAccess === "admins_only";
+    mode === "view" &&
+    (gate === "admins_only" || (Boolean(bookmark?.subjectIsDraft) && !sessionIsAdmin));
+  const restrictedGate =
+    mode === "view" &&
+    !adminsOnlyGate &&
+    (gate === "restricted" || isImageRestricted || hasRestrictedLayers);
+  const missingGate = mode === "view" && gate === "missing";
+  const isLockedView = adminsOnlyGate || restrictedGate;
+
+  const lockedBanner: BookmarkCardLockedState | null = adminsOnlyGate
+    ? {
+        heading: t("Admins only"),
+        description: t(
+          "This draft layer link is limited to project administrators."
+        ),
+      }
+    : restrictedGate
+    ? {
+        heading: t("Restricted layer"),
+        description: signedIn
+          ? t("Not viewable with your current access settings.")
+          : t("Access to this layer is limited to authorized accounts."),
+      }
+    : null;
+
+  const savedLayerName = titleFromNames(bookmark?.layerNames, subjectId);
+  const cardHeading =
+    (adminsOnlyGate
+      ? t("Administrator access required")
+      : restrictedGate
+      ? savedLayerName || t("Restricted layer")
+      : missingGate
+      ? t("Layer unavailable")
+      : title) || "";
+
   let access: ReactNode = null;
-  if (adminsOnlyGate || (mode === "view" && bookmark?.subjectIsDraft)) {
+  if (adminsOnlyGate) {
     access = (
-      <div className="space-y-3">
-        <AdminOnlyNote />
-        {adminsOnlyGate && !signedIn && (
-          <button
-            type="button"
-            className="rounded-lg bg-primary-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-primary-600"
-            onClick={() =>
-              auth0.loginWithRedirect({
-                appState: { returnTo: window.location.pathname },
-              })
-            }
-          >
-            <Trans ns="mapBookmarks">Sign in</Trans>
-          </button>
-        )}
+      <div className="space-y-4">
+        <p className="text-sm leading-relaxed text-slate-600">
+          {signedIn
+            ? t(
+                "This draft layer is only viewable by project administrators. If you believe you should have access, contact the project administrators."
+              )
+            : t(
+                "Sign in with a project administrator account to view this draft layer, or contact the project administrators."
+              )}
+        </p>
+        <BookmarkAccessActions
+          signedIn={signedIn}
+          supportEmail={supportEmail}
+          projectName={projectName}
+          projectSlug={slug}
+          reason={accessSupportReason.adminArea}
+          detail={savedLayerName}
+        />
       </div>
     );
+  } else if (restrictedGate) {
+    access = (
+      <div className="space-y-4">
+        <p className="text-sm leading-relaxed text-slate-600">
+          {signedIn
+            ? t(
+                "This layer is not viewable with your access settings. If you believe you should have access, contact the project administrators."
+              )
+            : t(
+                "Access to this layer is limited to authorized accounts. Sign in with an account that has access, or contact the project administrators."
+              )}
+        </p>
+        <BookmarkAccessActions
+          signedIn={signedIn}
+          supportEmail={supportEmail}
+          projectName={projectName}
+          projectSlug={slug}
+          reason={accessSupportReason.restrictedLayer}
+          detail={savedLayerName}
+        />
+      </div>
+    );
+  } else if (mode === "view" && bookmark?.subjectIsDraft) {
+    access = <AdminOnlyNote />;
   } else if (mode === "create" && choices.warnAdminsOnly) {
     access = <AdminOnlyNote />;
   } else if (
@@ -573,64 +644,56 @@ export default function LayerLinkModal({
         <NoticeCopy summary={sharing} blocks={notices.blocks} />
       </div>
     );
-  } else if (mode === "view" && accessGate.data?.layerLinkAccess === "missing") {
+  } else if (missingGate) {
     access = (
       <p className="text-sm text-slate-600">
         {t("This link is no longer available.")}
       </p>
     );
-  } else if (mode === "view" && bookmark && isLayerLink && tocReady && !canSeeLayer) {
+  } else if (
+    mode === "view" &&
+    bookmark &&
+    isLayerLink &&
+    tocReady &&
+    !canSeeLayer
+  ) {
     access = (
-      <div className="space-y-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
-        {signedIn ? (
-          <p>
-            {t(
-              "You can open this project, but this layer is not in the layers shared with your account. It may be limited to administrators or to specific groups, or it may have been removed."
-            )}
-          </p>
-        ) : (
-          <p>
-            {t(
-              "This layer is not in the map you can see. Sign in with an account that has been granted access to the project and to this layer. A public project can still keep individual layers limited to administrators or to specific groups."
-            )}
-          </p>
-        )}
+      <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-950">
         <p>
-          {supportEmail
-            ? t(
-                "If you believe you should have access, contact the project administrators at {{email}}.",
-                { email: supportEmail }
-              )
-            : t(
-                "If you believe you should have access, contact the project administrators."
-              )}
+          {t(
+            "This layer is no longer available in this project. It may have been removed or unpublished."
+          )}
         </p>
-        {!signedIn && (
-          <button
-            type="button"
-            className="rounded-lg bg-primary-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-primary-600"
-            onClick={() =>
-              auth0.loginWithRedirect({
-                appState: { returnTo: window.location.pathname },
-              })
-            }
-          >
-            <Trans ns="mapBookmarks">Sign in</Trans>
-          </button>
-        )}
+        <BookmarkAccessActions
+          signedIn={signedIn}
+          supportEmail={supportEmail}
+          projectName={projectName}
+          projectSlug={slug}
+          reason={accessSupportReason.restrictedLayer}
+          detail={savedLayerName}
+          compact
+        />
       </div>
     );
   }
 
   const showView =
-    mode === "view" && bookmark && (isLayerLink ? canSeeLayer : true);
+    mode === "view" &&
+    bookmark &&
+    !isLockedView &&
+    (isLayerLink ? canSeeLayer : true);
 
   return (
     <BookmarkCard
       labelledBy="layer-link-title"
-      imageId={bookmark?.imageId}
-      pending={creating || waitingForImage || (!bookmark && !createError)}
-      failed={failed}
+      imageId={isLockedView ? null : bookmark?.imageId}
+      locked={lockedBanner}
+      pending={
+        !isLockedView &&
+        !missingGate &&
+        (creating || waitingForImage || (!bookmark && !createError))
+      }
+      failed={!isLockedView && !missingGate && failed}
       unavailable={
         <Trans ns="mapBookmarks">
           The preview image could not be created. The link still opens this
@@ -638,7 +701,7 @@ export default function LayerLinkModal({
         </Trans>
       }
       onClose={onClose}
-      label={title}
+      label={cardHeading}
       onDisplay={
         showView
           ? () => {
@@ -649,7 +712,7 @@ export default function LayerLinkModal({
       displayDisabled={!manager || !ready}
       summary={
         <span className="block truncate text-sm font-medium text-slate-900">
-          {title}
+          {cardHeading}
         </span>
       }
     >
@@ -669,9 +732,9 @@ export default function LayerLinkModal({
             id="layer-link-title"
             className="truncate text-2xl font-semibold tracking-tight text-slate-900"
           >
-            {title}
+            {cardHeading}
           </h2>
-          {folderTitles.length > 0 && (
+          {!isLockedView && folderTitles.length > 0 && (
             <p className="mt-1 flex min-w-0 items-center gap-1.5 text-sm text-slate-500">
               <FolderIcon
                 className="h-3.5 w-3.5 flex-none text-slate-400"
@@ -685,7 +748,7 @@ export default function LayerLinkModal({
               </span>
             </p>
           )}
-          {sourceAttribution && (
+          {!isLockedView && sourceAttribution && (
             <div
               className="mt-1 text-sm leading-snug text-slate-500 [&_a]:text-primary-600 [&_a]:underline [&_a]:decoration-primary-600/40 [&_a]:underline-offset-2"
               dangerouslySetInnerHTML={{ __html: sourceAttribution }}
@@ -715,12 +778,14 @@ export default function LayerLinkModal({
               {access}
             </div>
           )}
-          {subjectItem?.hasMetadata && (subjectId || subjectItem.id) && (
-            <LayerLinkMetadata
-              itemId={subjectItem.id}
-              stableId={subjectId}
-            />
-          )}
+          {!isLockedView &&
+            subjectItem?.hasMetadata &&
+            (subjectId || subjectItem.id) && (
+              <LayerLinkMetadata
+                itemId={subjectItem.id}
+                stableId={subjectId}
+              />
+            )}
           {mode === "create" && url && (
             <div className="mt-5">
               <p className="mb-3 text-sm leading-relaxed text-slate-600">

@@ -1,4 +1,4 @@
-import { ChevronDownIcon } from "@heroicons/react/outline";
+import { ChevronDownIcon, LockClosedIcon } from "@heroicons/react/outline";
 import { ReactNode, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -12,6 +12,7 @@ export type MapViewLayerRow = {
   id: string;
   name: string;
   missing?: boolean;
+  restricted?: boolean;
 };
 
 export type MapViewCamera = {
@@ -46,8 +47,16 @@ function AuthorMark({ name, picture }: { name: string; picture?: string | null }
   );
 }
 
-function Disclosure({ title, children }: { title: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+function Disclosure({
+  title,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="border-t border-slate-200">
       <button
@@ -75,6 +84,7 @@ export default function MapViewBookmarkBody({
   createdAt,
   explainSharing,
   layers,
+  defaultLayersOpen = false,
   sketches,
   topic,
   onTopicClick,
@@ -91,6 +101,7 @@ export default function MapViewBookmarkBody({
   createdAt: string;
   explainSharing: boolean;
   layers: MapViewLayerRow[];
+  defaultLayersOpen?: boolean;
   sketches?: MapViewLayerRow[];
   topic?: { title: string; to: string } | null;
   onTopicClick?: () => void;
@@ -157,14 +168,28 @@ export default function MapViewBookmarkBody({
       )}
       <div className="mt-4 border-b border-slate-200">
         {layers.length > 0 && (
-          <Disclosure title={t("Layers ({{count}})", { count: layers.length })}>
+          <Disclosure
+            key={defaultLayersOpen ? "layers-open" : "layers-closed"}
+            title={t("Layers ({{count}})", { count: layers.length })}
+            defaultOpen={defaultLayersOpen}
+          >
             <ul className="space-y-1.5">
               {layers.map((layer) => (
-                <li key={layer.id} className="flex items-baseline gap-2 text-sm text-slate-700">
+                <li
+                  key={layer.id}
+                  className="flex items-center justify-between gap-2 text-sm text-slate-700"
+                >
                   <span className="min-w-0 truncate">{layer.name}</span>
-                  {layer.missing && (
-                    <span className="shrink-0 text-xs text-amber-700">{t("missing")}</span>
-                  )}
+                  {layer.restricted ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-200">
+                      <LockClosedIcon className="h-3 w-3" aria-hidden />
+                      {t("Restricted")}
+                    </span>
+                  ) : layer.missing ? (
+                    <span className="shrink-0 text-xs text-amber-700">
+                      {t("missing")}
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>
