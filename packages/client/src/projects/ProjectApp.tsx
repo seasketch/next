@@ -417,11 +417,14 @@ export default function ProjectApp() {
                             onRequestSidebarClose={onRequestSidebarClose}
                             mapSettingsPopupActions={mapSettingsActions}
                           />
-                          {mapBookmarkOpen && (
-                            <MapViewBookmarkModal
-                              onClose={() => setMapBookmarkOpen(false)}
-                            />
-                          )}
+                          <AnimatePresence>
+                            {mapBookmarkOpen && (
+                              <MapViewBookmarkModal
+                                key="map-view-bookmark-modal"
+                                onClose={() => setMapBookmarkOpen(false)}
+                              />
+                            )}
+                          </AnimatePresence>
                           <div
                             className="absolute flex items-center justify-center h-full pointer-events-none"
                             style={{ width: "calc(100vw - 3.5rem)" }}

@@ -6,14 +6,15 @@ import {
   MapIcon,
   XIcon,
 } from "@heroicons/react/outline";
-import { motion } from "framer-motion";
-import { ReactNode, useEffect, useState } from "react";
+import { motion, useIsPresent } from "framer-motion";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Trans, useTranslation } from "react-i18next";
 import Spinner from "../components/Spinner";
 import { fitImageSize } from "../components/bookmarkCardFacts";
 
 const FULL_SIZE_BAR = 64;
+const loadedPreviewUrls = new Set<string>();
 
 function imageSrc(imageId?: string | null) {
   if (!imageId) {
@@ -38,13 +39,25 @@ function PreviewThumbnail({
   failed: boolean;
   unavailable?: ReactNode;
 }) {
-  const [loaded, setLoaded] = useState(false);
-  const [broken, setBroken] = useState(false);
-  useEffect(() => {
-    setLoaded(false);
-    setBroken(false);
-  }, [imageId]);
   const src = imageSrc(imageId);
+  const alreadyLoaded = Boolean(src && loadedPreviewUrls.has(src));
+  const [loaded, setLoaded] = useState(alreadyLoaded);
+  const [broken, setBroken] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  useEffect(() => {
+    const isCached = Boolean(
+      src &&
+        (loadedPreviewUrls.has(src) ||
+          (imgRef.current &&
+            imgRef.current.complete &&
+            imgRef.current.naturalWidth > 0))
+    );
+    if (isCached && src) {
+      loadedPreviewUrls.add(src);
+    }
+    setLoaded(isCached);
+    setBroken(false);
+  }, [src]);
   // `pending` means the screenshot service has not produced an image yet.
   // Once that image exists, the card is only waiting for the browser to
   // download it, which is a spinner and not another render.
@@ -89,13 +102,17 @@ function PreviewThumbnail({
       )}
       {src && !broken && (
         <motion.img
+          ref={imgRef}
           alt=""
           src={src}
           className="absolute inset-x-0 top-0 h-[107%] w-full object-cover object-top"
-          initial={{ opacity: 0 }}
+          initial={alreadyLoaded ? false : { opacity: 0 }}
           animate={{ opacity: loaded ? 1 : 0 }}
-          transition={{ duration: 0.35 }}
-          onLoad={() => setLoaded(true)}
+          transition={{ duration: alreadyLoaded ? 0 : 0.25 }}
+          onLoad={() => {
+            loadedPreviewUrls.add(src);
+            setLoaded(true);
+          }}
           onError={() => setBroken(true)}
         />
       )}
@@ -199,6 +216,7 @@ export default function BookmarkCard({
   preventClose?: boolean;
 }) {
   const { t } = useTranslation("mapBookmarks");
+  const isPresent = useIsPresent();
   const [expanded, setExpanded] = useState(false);
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(
     null
@@ -271,17 +289,23 @@ export default function BookmarkCard({
 
   if (expanded && canExpand) {
     return createPortal(
-      <div
+      <motion.div
         id="overlay-body"
         role="dialog"
         aria-modal="true"
         aria-label={label}
-        className="fixed inset-0 z-[70] flex flex-col bg-slate-950"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.16, ease: "easeOut" }}
+        className={`fixed inset-0 z-[70] flex flex-col bg-slate-950${
+          isPresent ? "" : " pointer-events-none"
+        }`}
       >
         <div
           className="flex min-h-0 flex-1 items-center justify-center"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
+            if (isPresent && event.target === event.currentTarget) {
               setExpanded(false);
             }
           }}
@@ -293,7 +317,7 @@ export default function BookmarkCard({
           disabled={preventClose}
           className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full bg-white text-slate-700 shadow-md ring-1 ring-black/10 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
           onClick={() => {
-            if (!preventClose) {
+            if (isPresent && !preventClose) {
               onClose();
             }
           }}
@@ -312,16 +336,22 @@ export default function BookmarkCard({
             <Trans ns="mapBookmarks">Show card</Trans>
           </span>
         </button>
-      </div>,
+      </motion.div>,
       document.body
     );
   }
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/45 p-4"
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
+      className={`fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/45 p-4${
+        isPresent ? "" : " pointer-events-none"
+      }`}
       onMouseDown={(event) => {
-        if (!preventClose && event.target === event.currentTarget) {
+        if (isPresent && !preventClose && event.target === event.currentTarget) {
           onClose();
         }
       }}
@@ -331,9 +361,10 @@ export default function BookmarkCard({
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.18, ease: "easeOut" }}
+        initial={{ y: 8, scale: 0.985 }}
+        animate={{ y: 0, scale: 1 }}
+        exit={{ y: 6, scale: 0.985 }}
+        transition={{ duration: 0.16, ease: "easeOut" }}
         className="relative flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl ring-1 ring-black/5"
       >
         <div className="relative flex-none">
@@ -398,7 +429,7 @@ export default function BookmarkCard({
             disabled={preventClose}
             className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full bg-white text-slate-700 shadow-md ring-1 ring-black/10 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
             onClick={() => {
-              if (!preventClose) {
+              if (isPresent && !preventClose) {
                 onClose();
               }
             }}
@@ -417,7 +448,7 @@ export default function BookmarkCard({
         )}
         {pinned}
       </motion.div>
-    </div>,
+    </motion.div>,
     document.body
   );
 }

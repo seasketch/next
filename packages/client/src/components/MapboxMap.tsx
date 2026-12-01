@@ -325,7 +325,11 @@ export default React.memo(function MapboxMap(props: OverlayMapProps) {
           className={`w-full h-full absolute top-0 left-0  z-10 pointer-events-none duration-500 transition-opacity flex items-center justify-center ${
             uiState.showLoadingOverlay ? "opacity-100" : "opacity-0"
           }`}
-          style={{ backdropFilter: "blur(12px)" }}
+          style={
+            uiState.showLoadingOverlay
+              ? { backdropFilter: "blur(12px)" }
+              : undefined
+          }
         >
           {!ready && (
             <div className="bg-gray-100 bg-opacity-30 text-blue-800 border-blue-800 border-opacity-20 shadow-inner border text-base p-4 rounded-full flex items-center">
@@ -501,19 +505,23 @@ export default React.memo(function MapboxMap(props: OverlayMapProps) {
             ) : null}
           </AnimatePresence>
         </div>
-        {bookmarkDetails?.kind === MapBookmarkKind.LayerLink ? (
-          <LayerLinkModal
-            mode="view"
-            bookmarkId={bookmarkDetails.id}
-            replaceDraftRoute={false}
-            onClose={() => setBookmarkDetails(null)}
-          />
-        ) : bookmarkDetails ? (
-          <MapBookmarkDetailsOverlay
-            bookmarkId={bookmarkDetails.id}
-            onRequestClose={() => setBookmarkDetails(null)}
-          />
-        ) : null}
+        <AnimatePresence>
+          {bookmarkDetails?.kind === MapBookmarkKind.LayerLink ? (
+            <LayerLinkModal
+              key={`layer-link-${bookmarkDetails.id}`}
+              mode="view"
+              bookmarkId={bookmarkDetails.id}
+              replaceDraftRoute={false}
+              onClose={() => setBookmarkDetails(null)}
+            />
+          ) : bookmarkDetails ? (
+            <MapBookmarkDetailsOverlay
+              key={`bookmark-${bookmarkDetails.id}`}
+              bookmarkId={bookmarkDetails.id}
+              onRequestClose={() => setBookmarkDetails(null)}
+            />
+          ) : null}
+        </AnimatePresence>
         {styleError && !mapLoadError && (
           <div className="flex w-full absolute top-1 place-content-center z-10 text-center">
             <div className=" bg-red-900 text-white p-1 text-sm">

@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import BookmarkCard from "./BookmarkCard";
 
 jest.mock("react-i18next", () => ({
@@ -65,5 +65,28 @@ test("renders a locked banner without an image, spinner, or download/expand butt
   ).not.toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "Download image" })
+  ).not.toBeInTheDocument();
+});
+
+test("reopening a bookmark card whose preview image already loaded does not flash a loading spinner", () => {
+  const { unmount } = render(
+    card({ pending: false, imageId: "bookmark-images/cached-preview" })
+  );
+  expect(
+    screen.getByRole("progressbar", { name: "Loading" })
+  ).toBeInTheDocument();
+
+  const img = document.querySelector("img");
+  expect(img).not.toBeNull();
+  fireEvent.load(img!);
+  expect(
+    screen.queryByRole("progressbar", { name: "Loading" })
+  ).not.toBeInTheDocument();
+
+  unmount();
+
+  render(card({ pending: false, imageId: "bookmark-images/cached-preview" }));
+  expect(
+    screen.queryByRole("progressbar", { name: "Loading" })
   ).not.toBeInTheDocument();
 });

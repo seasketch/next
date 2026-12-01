@@ -1,3 +1,4 @@
+import { useIsPresent } from "framer-motion";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useAuth0 } from "@auth0/auth0-react";
@@ -88,7 +89,12 @@ export default function MapViewBookmarkModal({
     skip: !createdId || !waitingForImage,
   });
 
+  const isPresent = useIsPresent();
+
   useEffect(() => {
+    if (!isPresent) {
+      return;
+    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         onClose();
@@ -96,7 +102,7 @@ export default function MapViewBookmarkModal({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, isPresent]);
 
   useEffect(() => {
     if (started.current || metadata.loading || !signedIn) {

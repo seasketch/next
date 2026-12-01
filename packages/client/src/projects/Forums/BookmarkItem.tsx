@@ -1,4 +1,4 @@
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import Spinner from "../../components/Spinner";
 import { TrashIcon } from "@heroicons/react/solid";
 import {
@@ -202,12 +202,15 @@ export default function BookmarkItem({
       >
         <InformationCircleIcon className="h-3.5 w-3.5" />
       </button>
-      {showBookmarkOverlayId && (
-        <MapBookmarkDetailsOverlay
-          bookmarkId={showBookmarkOverlayId}
-          onRequestClose={() => setShowBookmarkOverlayId(null)}
-        />
-      )}
+      <AnimatePresence>
+        {showBookmarkOverlayId && (
+          <MapBookmarkDetailsOverlay
+            key={showBookmarkOverlayId}
+            bookmarkId={showBookmarkOverlayId}
+            onRequestClose={() => setShowBookmarkOverlayId(null)}
+          />
+        )}
+      </AnimatePresence>
     </motion.button>
   );
 }
