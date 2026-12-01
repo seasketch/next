@@ -2464,6 +2464,108 @@ COMMENT ON FUNCTION public._overlay_changed_stable_ids(p_project_id integer) IS 
 
 
 --
+-- Name: _project_accessible_toc_data_layer_ids(integer, integer[]); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public._project_accessible_toc_data_layer_ids(p_project_id integer, p_toc_item_ids integer[]) RETURNS integer[]
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_user_id int;
+  v_blocked_paths ltree[];
+  v_layer_ids int[];
+begin
+  if p_toc_item_ids is null or cardinality(p_toc_item_ids) = 0 then
+    return '{}'::int[];
+  end if;
+
+  if session_is_admin(p_project_id) then
+    select array_agg(data_layer_id)
+    into v_layer_ids
+    from table_of_contents_items
+    where project_id = p_project_id
+      and data_layer_id is not null
+      and id = any(p_toc_item_ids);
+    return coalesce(v_layer_ids, '{}'::int[]);
+  end if;
+
+  if not session_has_project_access(p_project_id) then
+    raise 'Access denied';
+  end if;
+
+  v_user_id := nullif(current_setting('session.user_id', true), '')::int;
+
+  select array_agg(anc.path)
+  into v_blocked_paths
+  from access_control_lists acl
+  join table_of_contents_items anc
+    on anc.id = acl.table_of_contents_item_id
+  where acl.project_id = p_project_id
+    and acl.table_of_contents_item_id is not null
+    and acl.type <> 'public'
+    and anc.project_id = p_project_id
+    and anc.is_draft = false
+    and anc.path is not null
+    and not (
+      acl.type = 'group'
+      and v_user_id is not null
+      and exists (
+        select 1
+        from access_control_list_groups aclg
+        join project_group_members pgm on pgm.group_id = aclg.group_id
+        where aclg.access_control_list_id = acl.id
+          and pgm.user_id = v_user_id
+      )
+    );
+
+  if v_blocked_paths is null then
+    select array_agg(data_layer_id)
+    into v_layer_ids
+    from table_of_contents_items
+    where project_id = p_project_id
+      and is_draft = false
+      and data_layer_id is not null
+      and path is not null
+      and id = any(p_toc_item_ids);
+  else
+    with blocked(path) as (
+      select unnest(v_blocked_paths)
+    ),
+    candidates as (
+      select t.id, t.data_layer_id, t.path
+      from table_of_contents_items t
+      where t.project_id = p_project_id
+        and t.is_draft = false
+        and t.data_layer_id is not null
+        and t.path is not null
+        and t.id = any(p_toc_item_ids)
+    ),
+    denied as (
+      select distinct c.id
+      from candidates c
+      cross join lateral generate_series(1, nlevel(c.path)) as lvl
+      join blocked b on b.path = subpath(c.path, 0, lvl)
+    )
+    select array_agg(c.data_layer_id)
+    into v_layer_ids
+    from candidates c
+    where not exists (select 1 from denied d where d.id = c.id);
+  end if;
+
+  return coalesce(v_layer_ids, '{}'::int[]);
+end;
+$$;
+
+
+--
+-- Name: FUNCTION _project_accessible_toc_data_layer_ids(p_project_id integer, p_toc_item_ids integer[]); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public._project_accessible_toc_data_layer_ids(p_project_id integer, p_toc_item_ids integer[]) IS '@omit';
+
+
+--
 -- Name: _publish_copy_data_source(integer, integer); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -3796,26 +3898,28 @@ COMMENT ON FUNCTION public._redact_bookmark_for_session(bookmark public.map_book
 
 CREATE FUNCTION public._session_has_toc_access(item_id integer) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER PARALLEL SAFE
+    SET search_path TO 'public', 'pg_temp'
     AS $$
-WITH toc AS (
-  SELECT id, path
-  FROM table_of_contents_items
-  WHERE id = item_id AND NOT is_draft
-),
-parents AS (
-  SELECT parent.id
-  FROM table_of_contents_items parent, toc
-  WHERE parent.path @> toc.path AND NOT parent.is_draft
-),
-acls AS (
-  SELECT acl.id
-  FROM access_control_lists acl
-  JOIN parents p ON p.id = acl.table_of_contents_item_id
-  WHERE acl.type != 'public'
-)
-SELECT
-  COALESCE(bool_and(session_on_acl(id)), EXISTS (SELECT 1 FROM toc))
-FROM acls;
+  WITH toc AS (
+    SELECT id, project_id, path
+    FROM table_of_contents_items
+    WHERE id = item_id AND NOT is_draft
+  )
+  SELECT
+    EXISTS (SELECT 1 FROM toc)
+    AND NOT EXISTS (
+      SELECT 1
+      FROM toc
+      CROSS JOIN LATERAL generate_series(1, nlevel(toc.path)) AS lvl
+      JOIN table_of_contents_items parent
+        ON parent.project_id = toc.project_id
+       AND parent.is_draft = false
+       AND parent.path = subpath(toc.path, 0, lvl)
+      JOIN access_control_lists acl
+        ON acl.table_of_contents_item_id = parent.id
+      WHERE acl.type <> 'public'
+        AND NOT COALESCE(session_on_acl(acl.id), false)
+    );
 $$;
 
 
@@ -3832,17 +3936,23 @@ COMMENT ON FUNCTION public._session_has_toc_access(item_id integer) IS '@omit';
 
 CREATE FUNCTION public._session_on_toc_item_acl(lpath public.ltree) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
     AS $$
-    with test (on_acl) as (select 
-      bool_and(session_on_acl(access_control_lists.id)) as bool_and
-    from
-      access_control_lists
-    where
-      table_of_contents_item_id in (
-        select id from table_of_contents_items where is_draft = false and table_of_contents_items.path @> lpath
-      ) and
-      type != 'public') select on_acl = true or (on_acl is null and lpath is not null) from test;
-  $$;
+  SELECT CASE
+    WHEN lpath IS NULL THEN false
+    ELSE NOT EXISTS (
+      SELECT 1
+      FROM generate_series(1, nlevel(lpath)) AS lvl
+      JOIN table_of_contents_items anc
+        ON anc.path = subpath(lpath, 0, lvl)
+       AND anc.is_draft = false
+      JOIN access_control_lists acl
+        ON acl.table_of_contents_item_id = anc.id
+      WHERE acl.type <> 'public'
+        AND NOT COALESCE(session_on_acl(acl.id), false)
+    )
+  END;
+$$;
 
 
 --
@@ -13101,12 +13211,10 @@ COMMENT ON FUNCTION public.data_layers_archived_sources(data_layer public.data_l
 CREATE FUNCTION public.data_layers_sprites(l public.data_layers) RETURNS SETOF public.sprites
     LANGUAGE sql STABLE
     AS $$
-  select * from sprites where id in (
-      select i::int from (
-        select 
-          unnest(l.sprite_ids) i 
-      ) t)
-    ;
+  select *
+  from sprites
+  where cardinality(l.sprite_ids) > 0
+    and id = any(l.sprite_ids);
 $$;
 
 
@@ -20054,27 +20162,24 @@ CREATE FUNCTION public.projects_data_hosting_quota_used(p public.projects) RETUR
 
 CREATE FUNCTION public.projects_data_layers_for_items(p public.projects, table_of_contents_item_ids integer[]) RETURNS SETOF public.data_layers
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
     AS $$
-    declare
-      layer_ids int[];
-    begin
-      if session_is_admin(p.id) then
-        select array_agg(data_layer_id) into layer_ids from table_of_contents_items where project_id = p.id and id = any(table_of_contents_item_ids);
-      else
-        if session_has_project_access(p.id) then
-          select array_agg(data_layer_id) into layer_ids from table_of_contents_items where project_id = p.id and id = any(table_of_contents_item_ids) and _session_on_toc_item_acl(table_of_contents_items.path);
-        else
-          raise 'Access denied';
-        end if;
-      end if;
-      return query select
-        *
-      from
-        data_layers
-      where
-        id = any(layer_ids);
-    end;
-  $$;
+declare
+  layer_ids int[];
+begin
+  layer_ids := public._project_accessible_toc_data_layer_ids(
+    p.id,
+    table_of_contents_item_ids
+  );
+  if cardinality(layer_ids) = 0 then
+    return;
+  end if;
+  return query
+    select *
+    from data_layers
+    where id = any(layer_ids);
+end;
+$$;
 
 
 --
@@ -20094,29 +20199,32 @@ when users request layers be displayed on the map.
 
 CREATE FUNCTION public.projects_data_sources_for_items(p public.projects, table_of_contents_item_ids integer[]) RETURNS SETOF public.data_sources
     LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
     AS $$
-    declare
-      layer_ids int[];
-      source_ids int[];
-    begin
-      if session_is_admin(p.id) then
-        select array_agg(data_layer_id) into layer_ids from table_of_contents_items where project_id = p.id and id = any("table_of_contents_item_ids");
-      else
-        if session_has_project_access(p.id) then
-          select array_agg(data_layer_id) into layer_ids from table_of_contents_items where project_id = p.id and id = any(table_of_contents_item_ids) and _session_on_toc_item_acl(table_of_contents_items.path);
-        else
-          raise 'Access denied';
-        end if;
-      end if;
-      select array_agg(distinct(data_source_id)) into source_ids from data_layers where id = any(layer_ids);
-      return query select
-        *
-      from
-        data_sources
-      where
-        id = any(source_ids);
-    end;
-  $$;
+declare
+  layer_ids int[];
+  source_ids int[];
+begin
+  layer_ids := public._project_accessible_toc_data_layer_ids(
+    p.id,
+    table_of_contents_item_ids
+  );
+  if cardinality(layer_ids) = 0 then
+    return;
+  end if;
+  select array_agg(distinct data_source_id)
+  into source_ids
+  from data_layers
+  where id = any(layer_ids);
+  if source_ids is null or cardinality(source_ids) = 0 then
+    return;
+  end if;
+  return query
+    select *
+    from data_sources
+    where id = any(source_ids);
+end;
+$$;
 
 
 --
@@ -21134,23 +21242,73 @@ COMMENT ON FUNCTION public.projects_survey_basemaps(project public.projects) IS 
 --
 
 CREATE FUNCTION public.projects_table_of_contents_items(p public.projects) RETURNS SETOF public.table_of_contents_items
-    LANGUAGE sql STABLE SECURITY DEFINER
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
     AS $$
-  WITH toc_items AS (
-    SELECT *
-    FROM table_of_contents_items
-    WHERE project_id = p.id AND is_draft = false
-  ),
-  blocked_items AS (
-    SELECT DISTINCT t.id
-    FROM toc_items t
-    JOIN table_of_contents_items ancestor ON ancestor.path @> t.path
-    JOIN access_control_lists acl ON acl.table_of_contents_item_id = ancestor.id
-    WHERE acl.type != 'public' AND NOT session_on_acl(acl.id)
-  )
-  SELECT *
-  FROM toc_items
-  WHERE id NOT IN (SELECT id FROM blocked_items)
+declare
+  v_user_id int;
+  v_blocked_paths ltree[];
+begin
+  if session_is_admin(p.id) then
+    return query
+      select *
+      from table_of_contents_items
+      where project_id = p.id and is_draft = false;
+    return;
+  end if;
+
+  v_user_id := nullif(current_setting('session.user_id', true), '')::int;
+
+  select array_agg(anc.path)
+  into v_blocked_paths
+  from access_control_lists acl
+  join table_of_contents_items anc
+    on anc.id = acl.table_of_contents_item_id
+  where acl.project_id = p.id
+    and acl.table_of_contents_item_id is not null
+    and acl.type <> 'public'
+    and anc.project_id = p.id
+    and anc.is_draft = false
+    and anc.path is not null
+    and not (
+      acl.type = 'group'
+      and v_user_id is not null
+      and exists (
+        select 1
+        from access_control_list_groups aclg
+        join project_group_members pgm on pgm.group_id = aclg.group_id
+        where aclg.access_control_list_id = acl.id
+          and pgm.user_id = v_user_id
+      )
+    );
+
+  if v_blocked_paths is null then
+    return query
+      select *
+      from table_of_contents_items
+      where project_id = p.id and is_draft = false;
+  else
+    return query
+      with blocked(path) as (
+        select unnest(v_blocked_paths)
+      ),
+      toc_items as (
+        select *
+        from table_of_contents_items
+        where project_id = p.id and is_draft = false
+      ),
+      denied as (
+        select distinct t.id
+        from toc_items t
+        cross join lateral generate_series(1, nlevel(t.path)) as lvl
+        join blocked b on b.path = subpath(t.path, 0, lvl)
+        where t.path is not null
+      )
+      select t.*
+      from toc_items t
+      where not exists (select 1 from denied d where d.id = t.id);
+  end if;
+end;
 $$;
 
 
@@ -33458,6 +33616,13 @@ CREATE INDEX access_control_lists_project_id_idx ON public.access_control_lists 
 
 
 --
+-- Name: access_control_lists_project_non_public_toc_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX access_control_lists_project_non_public_toc_idx ON public.access_control_lists USING btree (project_id, table_of_contents_item_id) WHERE ((table_of_contents_item_id IS NOT NULL) AND (type <> 'public'::public.access_control_list_type));
+
+
+--
 -- Name: access_control_lists_sketch_class_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -34407,6 +34572,13 @@ CREATE INDEX table_of_contents_items_project_id_idx ON public.table_of_contents_
 --
 
 CREATE INDEX table_of_contents_items_published_data_layer_id_idx ON public.table_of_contents_items USING btree (data_layer_id) WHERE ((is_draft = false) AND (data_layer_id IS NOT NULL));
+
+
+--
+-- Name: table_of_contents_items_published_path_btree_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX table_of_contents_items_published_path_btree_idx ON public.table_of_contents_items USING btree (path) WHERE (is_draft = false);
 
 
 --
@@ -38589,6 +38761,13 @@ REVOKE ALL ON FUNCTION public._postgis_selectivity(tbl regclass, att_name text, 
 --
 
 REVOKE ALL ON FUNCTION public._postgis_stats(tbl regclass, att_name text, text) FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION _project_accessible_toc_data_layer_ids(p_project_id integer, p_toc_item_ids integer[]); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public._project_accessible_toc_data_layer_ids(p_project_id integer, p_toc_item_ids integer[]) FROM PUBLIC;
 
 
 --
