@@ -4,11 +4,6 @@ import {
   LockClosedIcon,
 } from "@heroicons/react/outline";
 import {
-  ApolloClient,
-  NormalizedCacheObject,
-  useApolloClient,
-} from "@apollo/client";
-import {
   ReactNode,
   useContext,
   useEffect,
@@ -50,6 +45,8 @@ import {
 } from "./layerLinkAccess";
 import BookmarkCard, { BookmarkCardLockedState } from "./BookmarkCard";
 import BookmarkAccessActions from "./BookmarkAccessActions";
+import BookmarkDisplayError from "./BookmarkDisplayError";
+import { useBookmarkDisplay } from "./useBookmarkDisplay";
 import { accessSupportReason } from "../components/contactEmail";
 
 function folderTitlesFromToc(
@@ -313,7 +310,6 @@ export default function LayerLinkModal({
   const { t } = useTranslation("mapBookmarks");
   const history = useHistory();
   const slug = getSlug();
-  const client = useApolloClient() as ApolloClient<NormalizedCacheObject>;
   const { manager, ready } = useContext(MapManagerContext);
   const overlay = useContext(MapOverlayContext);
   const [createdId, setCreatedId] = useState<string | null>(null);
@@ -388,15 +384,17 @@ export default function LayerLinkModal({
     skip: !slug,
   });
 
+  const display = useBookmarkDisplay({ bookmark, onClose });
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !display.busy) {
         onClose();
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, display.busy]);
 
   useEffect(() => {
     if (mode !== "create" || !stableId) {
@@ -539,14 +537,6 @@ export default function LayerLinkModal({
     metadata.data?.project?.name ||
     metadata.data?.projectPublicDetails?.name ||
     null;
-
-  const viewOnMap = async () => {
-    if (!manager || !bookmark) {
-      return;
-    }
-    await manager.showMapBookmark(bookmark, true, client);
-    onClose();
-  };
 
   const adminsOnlyGate =
     mode === "view" &&
@@ -701,21 +691,31 @@ export default function LayerLinkModal({
         </Trans>
       }
       onClose={onClose}
+      preventClose={display.busy}
       label={cardHeading}
       onDisplay={
         showView
           ? () => {
-              void viewOnMap();
+              void display.triggerDisplay();
             }
           : undefined
       }
-      displayDisabled={!manager || !ready}
+      displayLoading={display.busy}
       summary={
         <span className="block truncate text-sm font-medium text-slate-900">
           {cardHeading}
         </span>
       }
     >
+          {showView && display.errorKind && (
+            <BookmarkDisplayError
+              kind={display.errorKind}
+              disabled={display.busy}
+              onRetry={() => {
+                void display.triggerDisplay();
+              }}
+            />
+          )}
           {createError && (
             <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
               {createError}

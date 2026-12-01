@@ -30,6 +30,7 @@ import {
   UploaderResponse,
   useCreateFileUploadForPostMutation,
   useCreateMapBookmarkMutation,
+  useProjectMetadataQuery,
   usePublishedTableOfContentsQuery,
 } from "../../generated/graphql";
 import { MapManagerContext } from "../../dataLayers/MapContextManager";
@@ -80,6 +81,12 @@ export default function PostContentEditor({
 
   const apolloClient = useApolloClient() as ApolloClient<NormalizedCacheObject>;
 
+  const projectMetadata = useProjectMetadataQuery({
+    variables: {
+      slug: getSlug(),
+    },
+  });
+
   const tableOfContentsData = usePublishedTableOfContentsQuery({
     variables: {
       slug: getSlug(),
@@ -99,25 +106,27 @@ export default function PostContentEditor({
       onError,
     });
 
+  const projectId =
+    projectMetadata.data?.project?.id ??
+    tableOfContentsData.data?.projectBySlug?.id;
+
   const createFileUpload = useCallback(
     async (filename: string, fileSizeBytes: number, contentType: string) => {
+      if (!projectId) {
+        return null;
+      }
       const data = await _createFileUpload({
         variables: {
           contentType,
           filename,
           fileSizeBytes,
-          projectId: tableOfContentsData.data!.projectBySlug!.id!,
+          projectId,
           usage: FileUploadUsageInput.ForumAttachment,
         },
       });
       return (data.data?.createFileUpload as UploaderResponse) || null;
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      _createFileUpload,
-      tableOfContentsData?.data,
-      tableOfContentsData?.data?.projectBySlug?.id,
-    ]
+    [_createFileUpload, projectId]
   );
 
   useEffect(() => {

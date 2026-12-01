@@ -4,6 +4,7 @@ import { IncomingRequest } from "./middleware/IncomingRequest";
 export const getPgSettings = (req: IncomingRequest) => {
   // These session vars will be added to each postgres transaction
   return {
+    jit: "off",
     role: req.user
       ? req.user.superuser
         ? "seasketch_superuser"
@@ -25,7 +26,7 @@ export async function setTransactionSessionVariables(
     if (settings[key] !== null && settings[key] !== undefined) {
       if (/role/.test(key)) {
         await client.query(`set role ${settings[key]}`);
-      } else if (/session\./.test(key)) {
+      } else if (/session\./.test(key) || key === "jit") {
         await client.query(`select set_config($1, $2, true)`, [
           key,
           settings[key]?.toString(),

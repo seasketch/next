@@ -75,8 +75,15 @@ function DataSettingsLegend() {
 export default function DataSettings() {
   const { path } = useRouteMatch();
   const slug = getSlug();
-  const { basemaps, dataLayers, dataSources, tableOfContentsItems } =
-    useMapData({ draft: true });
+  const {
+    basemaps,
+    dataLayers,
+    dataSources,
+    tableOfContentsItems,
+    layersAndSourcesLoaded,
+    layersAndSourcesError,
+    retryLayersAndSources,
+  } = useMapData({ draft: true });
   const { data } = useProjectRegionQuery({
     variables: { slug },
   });
@@ -103,6 +110,9 @@ export default function DataSettings() {
             dataLayers,
             dataSources,
             tableOfContentsItems,
+            layersAndSourcesLoaded,
+            layersAndSourcesError,
+            retryLayersAndSources,
           }}
         >
           <MapManagerContextProvider

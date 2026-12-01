@@ -201,6 +201,14 @@ export default function MapManagerContextProvider({
   const parentDataLayers = parentOverlay.dataLayers;
   const parentDataSources = parentOverlay.dataSources;
   const parentTocItems = parentOverlay.tableOfContentsItems;
+  const parentLayersAndSourcesLoaded = parentOverlay.layersAndSourcesLoaded;
+  const parentLayersAndSourcesError = parentOverlay.layersAndSourcesError;
+  const parentRetryLayersAndSources = parentOverlay.retryLayersAndSources;
+  // Delay exposing layersAndSourcesLoaded=true to children until after
+  // manager.reset() has run in this effect (child effects run before parent
+  // effects on the same commit).
+  const [syncedLayersAndSources, setSyncedLayersAndSources] = useState(false);
+
   useEffect(() => {
     const manager = managerRef.current;
     // useMapData initializes these as [] before the GraphQL response arrives.
@@ -215,7 +223,17 @@ export default function MapManagerContextProvider({
     ) {
       manager.reset(parentDataSources, parentDataLayers, parentTocItems);
     }
-  }, [parentDataLayers, parentDataSources, parentTocItems]);
+    if (parentLayersAndSourcesLoaded === true) {
+      setSyncedLayersAndSources(true);
+    } else if (parentLayersAndSourcesLoaded === false) {
+      setSyncedLayersAndSources(false);
+    }
+  }, [
+    parentDataLayers,
+    parentDataSources,
+    parentTocItems,
+    parentLayersAndSourcesLoaded,
+  ]);
 
   // Merge manager's reactive overlay state with data from parent context
   const mergedOverlay = useMemo<MapOverlayContextState>(
@@ -225,8 +243,25 @@ export default function MapManagerContextProvider({
       dataSources: parentDataSources ?? mapOverlayState.dataSources,
       tableOfContentsItems:
         parentTocItems ?? mapOverlayState.tableOfContentsItems,
+      layersAndSourcesLoaded:
+        parentLayersAndSourcesLoaded === undefined
+          ? mapOverlayState.layersAndSourcesLoaded
+          : syncedLayersAndSources,
+      layersAndSourcesError:
+        parentLayersAndSourcesError ?? mapOverlayState.layersAndSourcesError,
+      retryLayersAndSources:
+        parentRetryLayersAndSources ?? mapOverlayState.retryLayersAndSources,
     }),
-    [mapOverlayState, parentDataLayers, parentDataSources, parentTocItems]
+    [
+      mapOverlayState,
+      parentDataLayers,
+      parentDataSources,
+      parentTocItems,
+      parentLayersAndSourcesLoaded,
+      syncedLayersAndSources,
+      parentLayersAndSourcesError,
+      parentRetryLayersAndSources,
+    ]
   );
 
   return (

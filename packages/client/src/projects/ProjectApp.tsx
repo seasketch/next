@@ -148,8 +148,15 @@ export default function ProjectApp() {
     routeSlug,
   ]);
 
-  const { basemaps, dataLayers, dataSources, tableOfContentsItems } =
-    useMapData();
+  const {
+    basemaps,
+    dataLayers,
+    dataSources,
+    tableOfContentsItems,
+    layersAndSourcesLoaded,
+    layersAndSourcesError,
+    retryLayersAndSources,
+  } = useMapData();
 
   const [expandSidebar, setExpandSidebar] = useState(!showSidebar);
 
@@ -201,6 +208,9 @@ export default function ProjectApp() {
               dataLayers,
               dataSources,
               tableOfContentsItems,
+              layersAndSourcesLoaded,
+              layersAndSourcesError,
+              retryLayersAndSources,
             }}
           >
             <MapManagerContextProvider
