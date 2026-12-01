@@ -1,4 +1,5 @@
 import { ApolloClient, NormalizedCacheObject, useApolloClient } from "@apollo/client";
+import { useIsPresent } from "framer-motion";
 import { useContext, useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import getSlug from "../getSlug";
@@ -101,7 +102,12 @@ export default function MapBookmarkDetailsOverlay({
     onClose: onRequestClose,
   });
 
+  const isPresent = useIsPresent();
+
   useEffect(() => {
+    if (!isPresent) {
+      return;
+    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !display.busy) {
         onRequestClose();
@@ -109,7 +115,7 @@ export default function MapBookmarkDetailsOverlay({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onRequestClose, display.busy]);
+  }, [onRequestClose, display.busy, isPresent]);
 
   // A cold visit opens this card before the table of contents arrives. An empty
   // catalog would mark every saved layer as missing, so wait until it has rows.

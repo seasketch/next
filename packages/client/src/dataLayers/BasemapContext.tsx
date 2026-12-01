@@ -173,6 +173,23 @@ function shouldEnableTerrain(
   return true;
 }
 
+function optionalLayerStatesEqual(
+  a: Record<string, OptionalBasemapLayerValue>,
+  b: Record<string, OptionalBasemapLayerValue>
+): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  for (const key of keysA) {
+    if (a[key] !== b[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Props for {@link BasemapContextProvider}.
  */
@@ -328,17 +345,29 @@ export default function BasemapContextProvider({
     (id: number) => {
       setState((prev) => {
         const basemap = basemapsById[id];
+        const terrainEnabled = shouldEnableTerrain(
+          basemap,
+          prev.prefersTerrainEnabled
+        );
+        const basemapOptionalLayerStates = computeOptionalLayerStates(
+          basemap,
+          prev.basemapOptionalLayerStatePreferences
+        );
+        if (
+          prev.selectedBasemap === id &&
+          prev.terrainEnabled === terrainEnabled &&
+          optionalLayerStatesEqual(
+            prev.basemapOptionalLayerStates,
+            basemapOptionalLayerStates
+          )
+        ) {
+          return prev;
+        }
         return {
           ...prev,
           selectedBasemap: id,
-          terrainEnabled: shouldEnableTerrain(
-            basemap,
-            prev.prefersTerrainEnabled
-          ),
-          basemapOptionalLayerStates: computeOptionalLayerStates(
-            basemap,
-            prev.basemapOptionalLayerStatePreferences
-          ),
+          terrainEnabled,
+          basemapOptionalLayerStates,
         };
       });
     },
@@ -373,13 +402,17 @@ export default function BasemapContextProvider({
         const selected = prev.selectedBasemap
           ? basemapsById[prev.selectedBasemap]
           : undefined;
+        const nextStates = computeOptionalLayerStates(selected, newPrefs);
+        if (
+          prev.basemapOptionalLayerStatePreferences?.[key] === value &&
+          optionalLayerStatesEqual(prev.basemapOptionalLayerStates, nextStates)
+        ) {
+          return prev;
+        }
         return {
           ...prev,
           basemapOptionalLayerStatePreferences: newPrefs,
-          basemapOptionalLayerStates: computeOptionalLayerStates(
-            selected,
-            newPrefs
-          ),
+          basemapOptionalLayerStates: nextStates,
         };
       });
     },

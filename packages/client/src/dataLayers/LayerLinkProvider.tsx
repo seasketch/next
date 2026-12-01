@@ -1,3 +1,4 @@
+import { AnimatePresence } from "framer-motion";
 import { createContext, ReactNode, useContext, useState } from "react";
 import { useHistory, useLocation, useRouteMatch } from "react-router-dom";
 import getSlug from "../getSlug";
@@ -43,30 +44,34 @@ export default function LayerLinkProvider({
       }}
     >
       {children}
-      {stableId && (
-        <LayerLinkModal
-          key={`${place}-${stableId}`}
-          mode="create"
-          place={place}
-          stableId={stableId}
-          onClose={() => setStableId(null)}
-        />
-      )}
-      {viewId && (
-        <LayerLinkModal
-          key={viewId}
-          mode="view"
-          place={place}
-          bookmarkId={viewId}
-          onClose={() => {
-            if (place === "admin") {
-              history.replace({ pathname: location.pathname, search: "" });
-            } else {
-              history.replace(`/${slug}/app`);
-            }
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {stableId && (
+          <LayerLinkModal
+            key={`${place}-${stableId}`}
+            mode="create"
+            place={place}
+            stableId={stableId}
+            onClose={() => setStableId(null)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {viewId && (
+          <LayerLinkModal
+            key={viewId}
+            mode="view"
+            place={place}
+            bookmarkId={viewId}
+            onClose={() => {
+              if (place === "admin") {
+                history.replace({ pathname: location.pathname, search: "" });
+              } else {
+                history.replace(`/${slug}/app`);
+              }
+            }}
+          />
+        )}
+      </AnimatePresence>
     </LayerLinkContext.Provider>
   );
 }

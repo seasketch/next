@@ -10,6 +10,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { useIsPresent } from "framer-motion";
 import { useHistory } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import Spinner from "../components/Spinner";
@@ -386,7 +387,12 @@ export default function LayerLinkModal({
 
   const display = useBookmarkDisplay({ bookmark, onClose });
 
+  const isPresent = useIsPresent();
+
   useEffect(() => {
+    if (!isPresent) {
+      return;
+    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !display.busy) {
         onClose();
@@ -394,7 +400,7 @@ export default function LayerLinkModal({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose, display.busy]);
+  }, [onClose, display.busy, isPresent]);
 
   useEffect(() => {
     if (mode !== "create" || !stableId) {
