@@ -119,6 +119,7 @@ export interface DetailedLayerMetadata {
     | "esriServerHTMLPopupTypeAsURL"
     | "esriServerHTMLPopupTypeAsHTMLText";
   displayField: string;
+  objectIdField?: string;
   typeIdField: string;
   fields: {
     name: string;

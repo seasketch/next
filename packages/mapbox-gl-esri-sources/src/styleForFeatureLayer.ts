@@ -116,7 +116,11 @@ async function styleForFeatureLayer(
   const renderer = serviceMetadata.drawingInfo.renderer as Renderer;
 
   let layers: Layer[] = [];
-  const imageList = new ImageList(serviceMetadata.currentVersion);
+  const imageList = new ImageList(
+    serviceMetadata.currentVersion,
+    undefined,
+    sourceId
+  );
   let legendItemIndex = 0;
   switch (renderer.type) {
     case "uniqueValue": {

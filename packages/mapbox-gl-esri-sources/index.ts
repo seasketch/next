@@ -36,8 +36,10 @@ export {
 };
 export {
   ArcGISFeatureLayerSourceOptions,
+  resolveOutFieldsForLayer,
   default as ArcGISFeatureLayerSource,
 } from "./src/ArcGISFeatureLayerSource";
+export { blankDataUri } from "./src/ArcGISDynamicMapService";
 export { generateMetadataForLayer } from "./src/utils";
 export { default as styleForFeatureLayer } from "./src/styleForFeatureLayer";
 export { ImageList } from "./src/ImageList";

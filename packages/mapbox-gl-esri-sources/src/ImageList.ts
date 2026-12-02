@@ -25,14 +25,28 @@ export interface ImageSet {
 export class ImageList {
   private imageSets: (ImageSet | Promise<ImageSet>)[] = [];
   private supportsHighDPILegends = false;
+  private idPrefix?: string;
+  private nextIdIndex = 0;
 
-  constructor(arcGISVersion?: number, imageSets?: ImageSet[]) {
+  constructor(
+    arcGISVersion?: number,
+    imageSets?: ImageSet[],
+    idPrefix?: string
+  ) {
     if (arcGISVersion && arcGISVersion >= 10.6) {
       this.supportsHighDPILegends = true;
     }
     if (imageSets) {
       this.imageSets = imageSets;
     }
+    this.idPrefix = idPrefix;
+  }
+
+  private nextImageId(): string {
+    if (this.idPrefix) {
+      return `${this.idPrefix}-esri-img-${this.nextIdIndex++}`;
+    }
+    return uuid();
   }
 
   toJSON() {
@@ -54,7 +68,7 @@ export class ImageList {
    * @returns {string} imageid
    */
   addEsriPFS(symbol: PictureFillSymbol): string {
-    const imageid = uuid();
+    const imageid = this.nextImageId();
     this.imageSets.push({
       id: imageid,
       images: [
@@ -88,7 +102,7 @@ export class ImageList {
     sublayer: number,
     legendIndex: number
   ): string {
-    const imageid = uuid();
+    const imageid = this.nextImageId();
     // cb - this is proving not be reliable with older servers in some case,
     // and I'm not sure it's adding much value. I'm going to remove it for now
     // 2/29/2024
@@ -151,7 +165,7 @@ export class ImageList {
    * @hidden
    */
   addEsriSMS(symbol: SimpleMarkerSymbol): string {
-    const imageid = uuid();
+    const imageid = this.nextImageId();
     let width = 0;
     const images = ([1, 2, 3] as (1 | 2 | 3)[]).map((pixelRatio) => {
       const marker = drawSMS(symbol, pixelRatio);
@@ -177,7 +191,7 @@ export class ImageList {
    * @memberof ImageList
    */
   addEsriSFS(symbol: SimpleFillSymbol) {
-    const imageId = uuid();
+    const imageId = this.nextImageId();
     const pattern = fillPatterns[symbol.style!];
     this.imageSets.push({
       id: imageId,
@@ -211,6 +225,9 @@ export class ImageList {
         if (imageSet instanceof Promise) {
           imageSet = await imageSet;
         }
+        if (typeof map.hasImage === "function" && map.hasImage(imageSet.id)) {
+          return;
+        }
         let imageData = imageSet.images[0];
         // MapBox GL does not allow adding images with multiple copies for each
         // pixelRatio. So we have to pick the one that matches the current
@@ -228,6 +245,9 @@ export class ImageList {
           imageData.height,
           imageData.dataURI
         );
+        if (typeof map.hasImage === "function" && map.hasImage(imageSet.id)) {
+          return;
+        }
         map.addImage(imageSet.id, image, {
           pixelRatio: imageData.pixelRatio,
         });
