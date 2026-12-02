@@ -13,6 +13,7 @@ import {
   parseAcrossReplicateOperations,
   parseFilterColumnLabels,
   effectiveDataTableVisualizationColumn,
+  resolveDataTableUnitLabel,
   resolveDataTableVisualizationSettings,
 } from "./dataTableQueryApi";
 import {
@@ -22,57 +23,36 @@ import {
 } from "./useDataTableColumnStats";
 import clsx from "clsx";
 
-function replicateUnitLabel(
-  t: (key: string) => string,
-  metadata: DataTableVisualizationMetadata
-): string {
-  if (
-    metadata.replicateLabel === "custom" &&
-    metadata.replicateLabelCustom &&
-    metadata.replicateLabelCustom.trim()
-  ) {
-    return metadata.replicateLabelCustom.trim();
-  }
-  switch (metadata.replicateLabel) {
-    case "transect":
-      return t("transect");
-    case "quadrat":
-      return t("quadrat");
-    case "station":
-      return t("station");
-    case "camera":
-      return t("camera");
-    case "sample":
-      return t("sample");
-    default:
-      return t("replicate");
-  }
-}
-
 export function DataTableVisualizationLabel({
   op,
   column,
   columnLabels,
+  unitLabel,
   className,
 }: {
   op: DataTableAggregation;
   column?: string;
   columnLabels?: Record<string, string>;
+  unitLabel?: string | null;
   className?: string;
 }) {
   const { t } = useTranslation("homepage");
-  if (op === "count" && !column) {
-    return <span className={className}>{t("Count")}</span>;
-  }
-  if (column) {
-    const label = dataTableFilterLabel(column, columnLabels);
-    return (
-      <span className={className}>
-        {t("{{op}} of {{column}}", { op, column: label })}
-      </span>
-    );
-  }
-  return <span className={className}>{op}</span>;
+  const baseLabel =
+    op === "count" && !column
+      ? t("Count")
+      : column
+        ? t("{{op}} of {{column}}", {
+            op,
+            column: dataTableFilterLabel(column, columnLabels),
+          })
+        : op;
+  return (
+    <span className={className}>
+      {unitLabel
+        ? t("{{label}} per {{unit}}", { label: baseLabel, unit: unitLabel })
+        : baseLabel}
+    </span>
+  );
 }
 
 /**
@@ -228,7 +208,7 @@ export default function DataTableVisualizationControls({
     : allowedOps.length > 0
       ? allowedOps
       : DATA_TABLE_AGGREGATIONS;
-  const unitLabel = replicateUnitLabel(t, metadata);
+  const unitLabel = resolveDataTableUnitLabel(t, metadata);
   const showColumn = resolved.op !== "count" || Boolean(effectiveColumn);
   const tableStableId = dataTable?.stableId;
 
@@ -333,8 +313,11 @@ export default function DataTableVisualizationControls({
             )}
           </>
         )}
-        {replicateMode ? (
-          <span>{t("per {{unit}}", { unit: unitLabel })}</span>
+        {unitLabel ? (
+          <span className="inline-flex items-center gap-x-1.5">
+            <span className="text-gray-400">{t("per")}</span>
+            <span className="font-medium text-gray-700">{unitLabel}</span>
+          </span>
         ) : null}
       </div>
       {allowedColumns.length === 0 && loading && (

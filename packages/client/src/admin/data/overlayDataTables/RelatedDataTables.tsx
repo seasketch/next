@@ -53,6 +53,7 @@ import DataTableSubjectSettings, {
 } from "./DataTableSubjectSettings";
 import DataTableCalculationMode, {
   CalculationModeChoice,
+  replicateLegendUnit,
 } from "./DataTableCalculationMode";
 import { replicateIdentifierChoices } from "./replicateIdentifierChoices";
 import { emptyReplicateWithin } from "./emptyReplicateWithin";
@@ -577,6 +578,8 @@ function MapDisplaySettings({
         acrossByColumn={acrossByColumn}
         onWithinChange={onWithinChange}
         onAcrossChange={onAcrossChange}
+        simplePreviewOp={selectedOps[0] || "mean"}
+        columnLabels={filterLabels}
       />
       {calculationMode === "simple" ? (
       <div className="space-y-3">
@@ -743,7 +746,11 @@ function DataTableSettingsModal({
     (table.additionalReplicateIdentifiers || []).filter(Boolean) as string[]
   );
   const [draftReplicateLabel, setDraftReplicateLabel] = useState(
-    table.replicateLabel || "replicate"
+    table.calculationMode !== "replicates" &&
+      table.replicateLabel === "custom" &&
+      !table.replicateLabelCustom?.trim()
+      ? "replicate"
+      : table.replicateLabel || "replicate"
   );
   const [draftReplicateLabelCustom, setDraftReplicateLabelCustom] = useState(
     table.replicateLabelCustom || ""
@@ -790,7 +797,13 @@ function DataTableSettingsModal({
     setDraftIdentifiers(
       (table.additionalReplicateIdentifiers || []).filter(Boolean) as string[]
     );
-    setDraftReplicateLabel(table.replicateLabel || "replicate");
+    setDraftReplicateLabel(
+      table.calculationMode !== "replicates" &&
+        table.replicateLabel === "custom" &&
+        !table.replicateLabelCustom?.trim()
+        ? "replicate"
+        : table.replicateLabel || "replicate"
+    );
     setDraftReplicateLabelCustom(table.replicateLabelCustom || "");
     setDraftWithin(parseWithinReplicateOperations(table.withinReplicateOperations));
     setDraftAcross(parseAcrossReplicateOperations(table.acrossReplicateOperations));
@@ -872,6 +885,28 @@ function DataTableSettingsModal({
   );
   const labelsDirty =
     JSON.stringify(savedFilterLabels) !== JSON.stringify(originalFilterLabels);
+  const originalMode: CalculationModeChoice =
+    table.calculationMode === "replicates" ? "replicates" : "simple";
+  const originalReplicateLabel =
+    originalMode !== "replicates" &&
+    table.replicateLabel === "custom" &&
+    !table.replicateLabelCustom?.trim()
+      ? "replicate"
+      : table.replicateLabel || "replicate";
+  const originalReplicateLabelCustom =
+    originalReplicateLabel === "custom"
+      ? table.replicateLabelCustom?.trim() || null
+      : null;
+  const normalizedReplicateLabel =
+    draftMode !== "replicates" &&
+    draftReplicateLabel === "custom" &&
+    !draftReplicateLabelCustom.trim()
+      ? "replicate"
+      : draftReplicateLabel || "replicate";
+  const normalizedReplicateLabelCustom =
+    normalizedReplicateLabel === "custom"
+      ? draftReplicateLabelCustom.trim() || null
+      : null;
   const displayDirty =
     JSON.stringify(draftColumns) !== JSON.stringify(originalColumns) ||
     JSON.stringify(draftOps) !== JSON.stringify(originalOps) ||
@@ -880,13 +915,13 @@ function DataTableSettingsModal({
     JSON.stringify(draftHiddenFilters) !==
       JSON.stringify(originalHiddenFilters) ||
     labelsDirty ||
-    draftMode !== (table.calculationMode === "replicates" ? "replicates" : "simple") ||
+    draftMode !== originalMode ||
     JSON.stringify(draftIdentifiers) !==
       JSON.stringify(
         (table.additionalReplicateIdentifiers || []).filter(Boolean)
       ) ||
-    draftReplicateLabel !== (table.replicateLabel || "replicate") ||
-    draftReplicateLabelCustom !== (table.replicateLabelCustom || "") ||
+    normalizedReplicateLabel !== originalReplicateLabel ||
+    normalizedReplicateLabelCustom !== originalReplicateLabelCustom ||
     JSON.stringify(draftWithin) !==
       JSON.stringify(parseWithinReplicateOperations(table.withinReplicateOperations)) ||
     JSON.stringify(draftAcross) !==
@@ -926,8 +961,8 @@ function DataTableSettingsModal({
           savedFilterLabels,
           draftMode,
           draftIdentifiers,
-          draftReplicateLabel,
-          draftReplicateLabelCustom.trim() || null,
+          normalizedReplicateLabel,
+          normalizedReplicateLabelCustom,
           draftWithin,
           draftAcross,
           draftSubject || null,
@@ -1094,7 +1129,11 @@ function DataTableSettingsModal({
               onEffortMarkers={setDraftMarkers}
               excluded={draftExcluded}
               onExcluded={setDraftExcluded}
-              replicateWord={draftReplicateLabel}
+              replicateWord={replicateLegendUnit(
+                t,
+                draftReplicateLabel,
+                draftReplicateLabelCustom
+              )}
               within={emptyReplicateWithin({
                 valueColumns: draftColumns,
                 withinByColumn: draftWithin,

@@ -9,6 +9,7 @@ import {
   DataTableAggregation,
   DataTableFeatureSeriesPoint,
   downsampleFeatureSeries,
+  resolveDataTableUnitLabel,
   shouldShowDataTableSeriesChart,
 } from "./dataTableQueryApi";
 import { DATA_TABLE_ACTIVE_COLOR } from "./dataTableMapStyle";
@@ -499,13 +500,17 @@ export default function DataTableValueTooltip({
       }[content.op]
     : content.op;
 
-  const title =
+  const unitLabel = resolveDataTableUnitLabel(t, content);
+  const baseTitle =
     content.op === "count" && !content.columnLabel
       ? opLabel
       : t("{{op}} of {{column}}", {
           op: opLabel,
           column: content.columnLabel,
         });
+  const title = unitLabel
+    ? t("{{title}} per {{unit}}", { title: baseTitle, unit: unitLabel })
+    : baseTitle;
 
   let valueText = content.formattedValue;
   if (content.status === "loading") {

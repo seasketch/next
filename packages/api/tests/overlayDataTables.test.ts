@@ -720,6 +720,108 @@ describe("overlay_data_tables", () => {
     );
   });
 
+  test("set_overlay_data_table_visualization_settings persists unit label fields in simple mode", async () => {
+    await projectTransaction(
+      pool,
+      "public",
+      async (conn, projectId, adminId) => {
+        await createSession(conn, adminId, true, false, projectId);
+        const { tocId } = await createDraftLayer(conn, projectId, adminId);
+        let tableId = 0;
+        await asPostgres(
+          conn,
+          async () => {
+            await conn.any(sql`
+              update table_of_contents_items
+              set enable_data_tables = true, data_table_join_column = 'id'
+              where id = ${tocId}`);
+            tableId = Number(
+              await conn.oneFirst(sql`
+              insert into overlay_data_tables (
+                table_of_contents_item_id, project_id, name, join_column, overlay_join_column,
+                row_count, created_by, parquet_remote, parquet_url, column_stats_remote
+              ) values (
+                ${tocId}, ${projectId}, 'human_use', 'site_id', 'id', 10, ${adminId},
+                'r2://bucket/a.parquet', 'https://uploads.seasketch.org/a.parquet', 'r2://bucket/a.json'
+              ) returning id`),
+            );
+          },
+          { userId: adminId, projectId },
+        );
+
+        // New simple-mode tables use the existing default ('replicate', null),
+        // which the client treats as "None (omit from legend)".
+        const initial = await conn.one(sql`
+          select calculation_mode, replicate_label, replicate_label_custom
+          from overlay_data_tables where id = ${tableId}`);
+        expect(initial.calculation_mode).toBe("simple");
+        expect(initial.replicate_label).toBe("replicate");
+        expect(initial.replicate_label_custom).toBeNull();
+
+        // Set a custom unit label in simple mode.
+        await conn.any(sql`
+          select set_overlay_data_table_visualization_settings(
+            ${tableId},
+            ${sql.array(["all_activity"], "text")},
+            ${sql.array(["mean"], "text")},
+            '{}'::text[],
+            '{}'::text[],
+            '{}'::jsonb,
+            'simple',
+            '{}'::text[],
+            'custom',
+            '  survey mile  '
+          )`);
+        const customRow = await conn.one(sql`
+          select calculation_mode, replicate_label, replicate_label_custom
+          from overlay_data_tables where id = ${tableId}`);
+        expect(customRow.calculation_mode).toBe("simple");
+        expect(customRow.replicate_label).toBe("custom");
+        expect(customRow.replicate_label_custom).toBe("survey mile");
+
+        // Preset unit label works in simple mode.
+        await conn.any(sql`
+          select set_overlay_data_table_visualization_settings(
+            ${tableId},
+            ${sql.array(["all_activity"], "text")},
+            ${sql.array(["mean"], "text")},
+            '{}'::text[],
+            '{}'::text[],
+            '{}'::jsonb,
+            'simple',
+            '{}'::text[],
+            'transect',
+            'ignored'
+          )`);
+        const presetRow = await conn.one(sql`
+          select replicate_label, replicate_label_custom
+          from overlay_data_tables where id = ${tableId}`);
+        expect(presetRow.replicate_label).toBe("transect");
+        expect(presetRow.replicate_label_custom).toBeNull();
+
+        // Resetting to 'replicate' clears custom text (treated as None in simple mode).
+        await conn.any(sql`
+          select set_overlay_data_table_visualization_settings(
+            ${tableId},
+            ${sql.array(["all_activity"], "text")},
+            ${sql.array(["mean"], "text")},
+            '{}'::text[],
+            '{}'::text[],
+            '{}'::jsonb,
+            'simple',
+            '{}'::text[],
+            'replicate',
+            null
+          )`);
+        const resetRow = await conn.one(sql`
+          select replicate_label, replicate_label_custom
+          from overlay_data_tables where id = ${tableId}`);
+        expect(resetRow.replicate_label).toBe("replicate");
+        expect(resetRow.replicate_label_custom).toBeNull();
+      },
+    );
+  });
+
   test("allows duplicate active table names per toc item", async () => {
     await projectTransaction(
       pool,

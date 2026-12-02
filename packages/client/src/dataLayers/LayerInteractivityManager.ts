@@ -109,6 +109,9 @@ export type DataTableInteractiveLayer = {
   columnLabel?: string;
   tableName?: string;
   layerTitle?: string;
+  calculationMode?: string | null;
+  replicateLabel?: string | null;
+  replicateLabelCustom?: string | null;
   getSeries?: (featureId: string) => {
     points: DataTableTooltipContent["series"];
     currentSteps: string[];
@@ -1354,6 +1357,9 @@ export default class LayerInteractivityManager extends EventEmitter {
       op: config.op,
       tableName: config.tableName,
       layerTitle: config.layerTitle,
+      calculationMode: config.calculationMode,
+      replicateLabel: config.replicateLabel,
+      replicateLabelCustom: config.replicateLabelCustom,
       siteLabel: String(feature.id),
       series: series?.points,
       currentSteps: series?.currentSteps,

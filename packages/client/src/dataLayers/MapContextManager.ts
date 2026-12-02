@@ -754,6 +754,9 @@ class MapContextManager extends EventEmitter {
     columnLabel: string;
     tableName?: string;
     layerTitle?: string;
+    calculationMode?: string | null;
+    replicateLabel?: string | null;
+    replicateLabelCustom?: string | null;
     getSeries?: (featureId: string) => {
       points: DataTableFeatureSeriesPoint[];
       currentSteps: string[];
@@ -769,6 +772,9 @@ class MapContextManager extends EventEmitter {
       columnLabel: string;
       tableName?: string;
       layerTitle?: string;
+      calculationMode?: string | null;
+      replicateLabel?: string | null;
+      replicateLabelCustom?: string | null;
       getSeries?: (featureId: string) => {
         points: DataTableFeatureSeriesPoint[];
         currentSteps: string[];
@@ -819,6 +825,9 @@ class MapContextManager extends EventEmitter {
           : "",
         tableName: activation.table.name || undefined,
         layerTitle: this.tocItems[tocStableId]?.label,
+        calculationMode: activation.table.calculationMode,
+        replicateLabel: activation.table.replicateLabel,
+        replicateLabelCustom: activation.table.replicateLabelCustom,
         getSeries: (featureId: string) =>
           this.dataTableQueryManager.getFeatureSeries(activation, featureId),
         getRangeLabel: () => this.dataTableQueryManager.getTooltipRangeLabel(),
@@ -5275,6 +5284,9 @@ export type DataTableTooltipContent = {
   formattedValue?: string;
   tableName?: string;
   layerTitle?: string;
+  calculationMode?: string | null;
+  replicateLabel?: string | null;
+  replicateLabelCustom?: string | null;
   siteLabel?: string;
   series?: DataTableFeatureSeriesPoint[];
   currentSteps?: string[];

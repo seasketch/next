@@ -36,6 +36,7 @@ import {
   parseFilterColumnLabels,
   replicateIdentityKey,
   resolveCalculationRowsSelection,
+  resolveDataTableUnitLabel,
   temporalSourceFilterColumns,
   whenBoundsForSteps,
   WHEN_END_COLUMN,
@@ -1061,15 +1062,16 @@ export default function DataTableCalculationRowsModal({
   const measureLabel = measureColumn
     ? dataTableFilterLabel(measureColumn, columnLabels)
     : undefined;
-  const statTitle = measureLabel
+  const unitLabel = table ? resolveDataTableUnitLabel(t, table) : null;
+  const baseStatTitle = measureLabel
     ? t("{{op}} of {{column}}", { op: opTitle, column: measureLabel })
     : opTitle;
+  const statTitle = unitLabel
+    ? t("{{title}} per {{unit}}", { title: baseStatTitle, unit: unitLabel })
+    : baseStatTitle;
 
   const truncated = Boolean(result && result.rowsMatched > result.rows.length);
-  const replicateWord: string =
-    (table?.replicateLabel === "custom" && table.replicateLabelCustom
-      ? table.replicateLabelCustom
-      : table?.replicateLabel) || t("replicate");
+  const replicateWord: string = unitLabel || t("replicate");
   const subjectFilterText = (settings?.query.contributionFilters || [])
     .map((filter) => describeFilter(t, filter, columnLabels))
     .join(", ");

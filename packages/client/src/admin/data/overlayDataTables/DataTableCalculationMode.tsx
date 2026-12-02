@@ -2,8 +2,10 @@ import { useTranslation } from "react-i18next";
 import {
   ACROSS_REPLICATE_OPS,
   DataTableAggregation,
+  dataTableFilterLabel,
   REPLICATE_LABEL_PRESETS,
   ReplicateLabelPreset,
+  resolveDataTableUnitLabel,
   WITHIN_REPLICATE_OPS,
   WithinReplicateOp,
 } from "../../../dataLayers/dataTableQueryApi";
@@ -35,8 +37,13 @@ export function replicateLegendUnit(
   label: string,
   custom: string
 ): string {
-  if (label === "custom" && custom.trim()) return custom.trim();
-  return presetLabel(t, label);
+  return (
+    resolveDataTableUnitLabel(t, {
+      calculationMode: "replicates",
+      replicateLabel: label,
+      replicateLabelCustom: custom,
+    }) || t("replicate")
+  );
 }
 
 export default function DataTableCalculationMode({
@@ -55,6 +62,8 @@ export default function DataTableCalculationMode({
   acrossByColumn,
   onWithinChange,
   onAcrossChange,
+  simplePreviewOp,
+  columnLabels,
 }: {
   mode: CalculationModeChoice;
   onModeChange: (mode: CalculationModeChoice) => void;
@@ -71,9 +80,21 @@ export default function DataTableCalculationMode({
   acrossByColumn: { [column: string]: DataTableAggregation[] };
   onWithinChange: (column: string, op: WithinReplicateOp) => void;
   onAcrossChange: (column: string, ops: DataTableAggregation[]) => void;
+  simplePreviewOp?: string;
+  columnLabels?: Record<string, string>;
 }) {
   const { t } = useTranslation("admin:data");
   const unit = replicateLegendUnit(t, label, customLabel);
+  const simpleUnit = resolveDataTableUnitLabel(t, {
+    calculationMode: "simple",
+    replicateLabel: label,
+    replicateLabelCustom: customLabel,
+  });
+  const selectValue = label || "replicate";
+  const previewOp = simplePreviewOp || "mean";
+  const previewColumn = dataColumns[0]
+    ? dataTableFilterLabel(dataColumns[0], columnLabels)
+    : t("count");
   const collapsed = identifierChoices.filter(
     (column) => !identifiers.includes(column)
   );
@@ -191,8 +212,9 @@ export default function DataTableCalculationMode({
               )}
             </p>
             <select
+              aria-label={t("Call a replicate a…")}
               className="w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
-              value={label}
+              value={selectValue}
               onChange={(event) => onLabelChange(event.target.value)}
             >
               {REPLICATE_LABEL_PRESETS.map((preset) => (
@@ -202,7 +224,7 @@ export default function DataTableCalculationMode({
               ))}
               <option value="custom">{t("Custom")}</option>
             </select>
-            {label === "custom" ? (
+            {selectValue === "custom" ? (
               <input
                 type="text"
                 maxLength={40}
@@ -306,7 +328,56 @@ export default function DataTableCalculationMode({
             )}
           </div>
         </div>
-      ) : null}
+      ) : (
+        <div className="space-y-2 rounded-md border border-gray-200 p-3">
+          <p className="text-sm font-medium text-gray-900">
+            {t("Call a replicate a…")}
+          </p>
+          <p className="text-xs text-gray-500">
+            {t(
+              "Optional. When set, this word appears in the map legend and tooltips, as in “Showing mean of count per survey mile”."
+            )}
+          </p>
+          <select
+            aria-label={t("Call a replicate a…")}
+            className="w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
+            value={selectValue}
+            onChange={(event) => onLabelChange(event.target.value)}
+          >
+            <option value="replicate">{t("None (omit from legend)")}</option>
+            {REPLICATE_LABEL_PRESETS.filter(
+              (preset) => preset !== "replicate"
+            ).map((preset) => (
+              <option key={preset} value={preset}>
+                {presetLabel(t, preset)}
+              </option>
+            ))}
+            <option value="custom">{t("Custom")}</option>
+          </select>
+          {selectValue === "custom" ? (
+            <input
+              type="text"
+              maxLength={40}
+              value={customLabel}
+              placeholder={t("e.g. survey mile")}
+              onChange={(event) => onCustomLabelChange(event.target.value)}
+              className="w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
+            />
+          ) : null}
+          <p className="text-xs text-gray-600">
+            {simpleUnit
+              ? t("Showing {{op}} of {{column}} per {{unit}}", {
+                  op: previewOp,
+                  column: previewColumn,
+                  unit: simpleUnit,
+                })
+              : t("Showing {{op}} of {{column}}", {
+                  op: previewOp,
+                  column: previewColumn,
+                })}
+          </p>
+        </div>
+      )}
     </div>
   );
 }
