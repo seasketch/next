@@ -213,7 +213,7 @@ function getJobForTable(tableId: number, jobs: DataTableJob[]) {
 function filterRoleLabel(
   t: (key: string) => string,
   column: string,
-  table: OverlayDataTableDetailsFragment,
+  table: Pick<OverlayDataTableDetailsFragment, "joinColumn">,
   dataColumns: string[],
   subjectColumn: string,
   detailColumns: string[]
@@ -224,6 +224,124 @@ function filterRoleLabel(
   if (subjectColumn && column === subjectColumn) return t("Chooses the subject");
   if (detailColumns.includes(column)) return t("Narrows observations");
   return t("Chooses replicates");
+}
+
+export function DataTableFiltersTable({
+  table,
+  filterableColumns,
+  dataColumns,
+  selectedRequiredFilters,
+  selectedHiddenFilters,
+  filterLabels,
+  onToggleRequired,
+  onToggleHidden,
+  onFilterLabelChange,
+}: {
+  table: Pick<
+    OverlayDataTableDetailsFragment,
+    "joinColumn" | "subjectColumn" | "observationDetailColumns"
+  >;
+  filterableColumns: string[];
+  dataColumns: string[];
+  selectedRequiredFilters: string[];
+  selectedHiddenFilters: string[];
+  filterLabels: Record<string, string>;
+  onToggleRequired: (column: string) => void;
+  onToggleHidden: (column: string) => void;
+  onFilterLabelChange: (column: string, label: string) => void;
+}) {
+  const { t } = useTranslation("admin:data");
+  return (
+    <div className="overflow-hidden rounded-md border border-gray-200">
+      <table className="w-full table-fixed text-left text-sm">
+        <thead className="bg-gray-50 text-xs font-medium text-gray-500">
+          <tr>
+            <th className="w-[29%] px-3 py-2">{t("Column")}</th>
+            <th className="w-[19%] px-2.5 py-2">{t("What filtering does")}</th>
+            <th className="w-[12%] px-1.5 py-2 text-center">
+              {t("Required")}
+            </th>
+            <th className="w-[11%] px-1.5 py-2 text-center">{t("Hidden")}</th>
+            <th className="px-3 py-2">{t("Label")}</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100 bg-white">
+          {filterableColumns.map((column: string) => {
+            const isDataColumn = dataColumns.includes(column);
+            const isRequired =
+              !isDataColumn && selectedRequiredFilters.includes(column);
+            const isHidden =
+              isDataColumn || selectedHiddenFilters.includes(column);
+            return (
+              <tr
+                key={column}
+                className={isHidden ? "bg-gray-50 text-gray-500" : ""}
+              >
+                <td className="px-3 py-2">
+                  {/* eslint-disable-next-line i18next/no-literal-string */}
+                  <span className="block whitespace-normal break-words font-mono text-xs leading-snug text-gray-800">
+                    {column}
+                  </span>
+                  {isDataColumn ? (
+                    <span className="block text-[11px] text-gray-400">
+                      {t("Used as a map value")}
+                    </span>
+                  ) : null}
+                </td>
+                <td className="px-2.5 py-2 text-xs text-gray-600 break-words">
+                  {filterRoleLabel(
+                    t,
+                    column,
+                    table,
+                    dataColumns,
+                    table.subjectColumn || "",
+                    (table.observationDetailColumns || []).filter(
+                      Boolean
+                    ) as string[]
+                  )}
+                </td>
+                <td className="px-1.5 py-2 text-center">
+                  {isDataColumn ? (
+                    <span className="text-xs text-gray-400">{t("n/a")}</span>
+                  ) : (
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                      checked={isRequired}
+                      disabled={isHidden}
+                      aria-label={t("Require {{column}}", { column })}
+                      onChange={() => onToggleRequired(column)}
+                    />
+                  )}
+                </td>
+                <td className="px-1.5 py-2 text-center">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 disabled:opacity-60"
+                    checked={isHidden}
+                    disabled={isDataColumn || isRequired}
+                    aria-label={t("Hide {{column}}", { column })}
+                    onChange={() => onToggleHidden(column)}
+                  />
+                </td>
+                <td className="px-3 py-2">
+                  <input
+                    type="text"
+                    value={filterLabels[column] || ""}
+                    placeholder={column}
+                    onChange={(event) =>
+                      onFilterLabelChange(column, event.target.value)
+                    }
+                    className="w-full rounded-md border border-gray-300 px-2 py-1 text-xs shadow-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+                  />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 /**
@@ -528,102 +646,17 @@ function MapDisplaySettings({
             {t("No filterable columns found.")}
           </p>
         ) : (
-          <div className="overflow-hidden rounded-md border border-gray-200">
-            <table className="min-w-full table-fixed text-left text-sm">
-              <thead className="bg-gray-50 text-xs font-medium text-gray-500">
-                  <tr>
-                    <th className="w-[22%] px-3 py-2">{t("Column")}</th>
-                    <th className="w-[22%] px-3 py-2">
-                      {t("What filtering does")}
-                    </th>
-                    <th className="w-[14%] px-3 py-2 text-center">
-                      {t("Required")}
-                    </th>
-                    <th className="w-[18%] px-3 py-2 text-center">
-                      {t("Hidden")}
-                    </th>
-                    <th className="px-3 py-2">{t("Label")}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 bg-white">
-                  {filterableColumns.map((column: string) => {
-                    const isDataColumn = dataColumns.includes(column);
-                    const isRequired =
-                      !isDataColumn &&
-                      selectedRequiredFilters.includes(column);
-                    const isHidden =
-                      isDataColumn || selectedHiddenFilters.includes(column);
-                    return (
-                      <tr
-                        key={column}
-                        className={isHidden ? "bg-gray-50 text-gray-500" : ""}
-                      >
-                        <td className="px-3 py-2">
-                          {/* eslint-disable-next-line i18next/no-literal-string */}
-                          <span className="block truncate font-mono text-xs text-gray-800">
-                            {column}
-                          </span>
-                          {isDataColumn ? (
-                            <span className="block text-[11px] text-gray-400">
-                              {t("Used as a map value")}
-                            </span>
-                          ) : null}
-                        </td>
-                        <td className="px-3 py-2 text-xs text-gray-600">
-                          {filterRoleLabel(
-                            t,
-                            column,
-                            table,
-                            dataColumns,
-                            table.subjectColumn || "",
-                            (table.observationDetailColumns || []).filter(
-                              Boolean
-                            ) as string[]
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-center">
-                          {isDataColumn ? (
-                            <span className="text-xs text-gray-400">
-                              {t("n/a")}
-                            </span>
-                          ) : (
-                            <input
-                              type="checkbox"
-                              className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                              checked={isRequired}
-                              disabled={isHidden}
-                              aria-label={t("Require {{column}}", { column })}
-                              onChange={() => toggleRequiredFilter(column)}
-                            />
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-center">
-                          <input
-                            type="checkbox"
-                            className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 disabled:opacity-60"
-                            checked={isHidden}
-                            disabled={isDataColumn || isRequired}
-                            aria-label={t("Hide {{column}}", { column })}
-                            onChange={() => toggleHiddenFilter(column)}
-                          />
-                        </td>
-                        <td className="px-3 py-2">
-                          <input
-                            type="text"
-                            value={filterLabels[column] || ""}
-                            placeholder={column}
-                            onChange={(event) =>
-                              setFilterLabel(column, event.target.value)
-                            }
-                            className="w-full rounded-md border border-gray-300 px-2 py-1 text-xs shadow-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-          </div>
+          <DataTableFiltersTable
+            table={table}
+            filterableColumns={filterableColumns}
+            dataColumns={dataColumns}
+            selectedRequiredFilters={selectedRequiredFilters}
+            selectedHiddenFilters={selectedHiddenFilters}
+            filterLabels={filterLabels}
+            onToggleRequired={toggleRequiredFilter}
+            onToggleHidden={toggleHiddenFilter}
+            onFilterLabelChange={setFilterLabel}
+          />
         )}
       </div>
     </div>
