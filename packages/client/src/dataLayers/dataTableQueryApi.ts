@@ -96,6 +96,8 @@ export const ACROSS_REPLICATE_OPS: DataTableAggregation[] = [
   "max",
 ];
 
+export const REPLICATE_LABEL_NONE = "none" as const;
+
 export const REPLICATE_LABEL_PRESETS = [
   "replicate",
   "transect",
@@ -107,6 +109,50 @@ export const REPLICATE_LABEL_PRESETS = [
 export type ReplicateLabelPreset = (typeof REPLICATE_LABEL_PRESETS)[number];
 
 export type CalculationMode = "simple" | "replicates";
+
+/**
+ * Resolve the display unit word (e.g. "transect", "survey mile") shown in
+ * "per <unit>" labels.
+ *
+ * - In `replicates` mode, always returns a unit (defaulting to "replicate").
+ * - In `simple` ("Each row is already a summary") mode, returns `null` when
+ *   unset (`"none"`, missing, or `"custom"` with blank text) so existing and
+ *   unconfigured summary tables omit the "per <unit>" suffix.
+ */
+export function resolveDataTableUnitLabel(
+  t: (key: string) => string,
+  config: {
+    calculationMode?: string | null;
+    replicateLabel?: string | null;
+    replicateLabelCustom?: string | null;
+  }
+): string | null {
+  const replicateMode = config.calculationMode === "replicates";
+  const label = config.replicateLabel;
+  if (label === "custom") {
+    const custom = config.replicateLabelCustom?.trim();
+    if (custom) {
+      return custom;
+    }
+    return replicateMode ? t("replicate") : null;
+  }
+  switch (label) {
+    case "transect":
+      return t("transect");
+    case "quadrat":
+      return t("quadrat");
+    case "station":
+      return t("station");
+    case "camera":
+      return t("camera");
+    case "sample":
+      return t("sample");
+    case "replicate":
+      return t("replicate");
+    default:
+      return replicateMode ? t("replicate") : null;
+  }
+}
 
 export function isWithinReplicateOp(value: unknown): value is WithinReplicateOp {
   return (

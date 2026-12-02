@@ -2,7 +2,80 @@
 import { describe, expect, it } from "@jest/globals";
 import { render, screen } from "@testing-library/react";
 import DataTableVisualizationControls from "./DataTableVisualizationControls";
+import { resolveDataTableUnitLabel } from "./dataTableQueryApi";
 import { MapOverlayContext } from "./MapContextManager";
+
+const identityT = (key: string) => key;
+
+describe("resolveDataTableUnitLabel", () => {
+  it("returns null in simple mode when unset, none, or blank custom", () => {
+    expect(resolveDataTableUnitLabel(identityT, {})).toBeNull();
+    expect(
+      resolveDataTableUnitLabel(identityT, {
+        calculationMode: "simple",
+        replicateLabel: "none",
+      })
+    ).toBeNull();
+    expect(
+      resolveDataTableUnitLabel(identityT, {
+        calculationMode: "simple",
+        replicateLabel: "custom",
+        replicateLabelCustom: "   ",
+      })
+    ).toBeNull();
+  });
+
+  it("returns preset or trimmed custom label in simple mode when configured", () => {
+    expect(
+      resolveDataTableUnitLabel(identityT, {
+        calculationMode: "simple",
+        replicateLabel: "custom",
+        replicateLabelCustom: "  survey mile  ",
+      })
+    ).toBe("survey mile");
+    expect(
+      resolveDataTableUnitLabel(identityT, {
+        calculationMode: "simple",
+        replicateLabel: "transect",
+      })
+    ).toBe("transect");
+    expect(
+      resolveDataTableUnitLabel(identityT, {
+        calculationMode: "simple",
+        replicateLabel: "replicate",
+      })
+    ).toBe("replicate");
+  });
+
+  it("always resolves a unit in replicates mode, falling back to replicate", () => {
+    expect(
+      resolveDataTableUnitLabel(identityT, {
+        calculationMode: "replicates",
+        replicateLabel: "none",
+      })
+    ).toBe("replicate");
+    expect(
+      resolveDataTableUnitLabel(identityT, {
+        calculationMode: "replicates",
+        replicateLabel: "custom",
+        replicateLabelCustom: "  ",
+      })
+    ).toBe("replicate");
+    expect(
+      resolveDataTableUnitLabel(identityT, {
+        calculationMode: "replicates",
+        replicateLabel: "custom",
+        replicateLabelCustom: "quadrat drop",
+      })
+    ).toBe("quadrat drop");
+    expect(
+      resolveDataTableUnitLabel(identityT, {
+        calculationMode: "replicates",
+        replicateLabel: "station",
+      })
+    ).toBe("station");
+  });
+});
 
 describe("DataTableVisualizationControls labels", () => {
   it("shows the custom label on the column trigger", () => {
@@ -69,5 +142,144 @@ describe("DataTableVisualizationControls labels", () => {
     );
     expect(screen.getByText("Amount")).toBeTruthy();
     expect(screen.queryByText("Latitude")).toBeNull();
+  });
+
+  it("omits 'per' in simple mode when replicateLabel is none or unset", () => {
+    render(
+      <MapOverlayContext.Provider
+        value={{
+          layerStatesByTocStaticId: {
+            sites: {
+              visible: true,
+              loading: false,
+              dataTable: {
+                stableId: "human_use",
+                column: "all_activity",
+                op: "mean",
+              },
+            },
+          },
+          styleHash: "",
+        }}
+      >
+        <DataTableVisualizationControls
+          layerId="sites"
+          metadata={{
+            calculationMode: "simple",
+            replicateLabel: "none",
+            visualizationColumns: ["all_activity"],
+            visualizationOps: ["mean"],
+            filterColumnLabels: { all_activity: "All Activity" },
+          }}
+        />
+      </MapOverlayContext.Provider>
+    );
+    expect(screen.getByText("All Activity")).toBeTruthy();
+    expect(screen.queryByText("per")).toBeNull();
+    expect(screen.queryByText("replicate")).toBeNull();
+  });
+
+  it("shows 'per <custom>' in simple mode when a custom label is set", () => {
+    render(
+      <MapOverlayContext.Provider
+        value={{
+          layerStatesByTocStaticId: {
+            sites: {
+              visible: true,
+              loading: false,
+              dataTable: {
+                stableId: "human_use",
+                column: "all_activity",
+                op: "mean",
+              },
+            },
+          },
+          styleHash: "",
+        }}
+      >
+        <DataTableVisualizationControls
+          layerId="sites"
+          metadata={{
+            calculationMode: "simple",
+            replicateLabel: "custom",
+            replicateLabelCustom: "survey mile",
+            visualizationColumns: ["all_activity"],
+            visualizationOps: ["mean"],
+            filterColumnLabels: { all_activity: "All Activity" },
+          }}
+        />
+      </MapOverlayContext.Provider>
+    );
+    expect(screen.getByText("mean")).toBeTruthy();
+    expect(screen.getByText("All Activity")).toBeTruthy();
+    expect(screen.getByText("per")).toBeTruthy();
+    expect(screen.getByText("survey mile")).toBeTruthy();
+  });
+
+  it("shows 'per <preset>' in simple mode when a preset label is set", () => {
+    render(
+      <MapOverlayContext.Provider
+        value={{
+          layerStatesByTocStaticId: {
+            sites: {
+              visible: true,
+              loading: false,
+              dataTable: {
+                stableId: "human_use",
+                column: "all_activity",
+                op: "mean",
+              },
+            },
+          },
+          styleHash: "",
+        }}
+      >
+        <DataTableVisualizationControls
+          layerId="sites"
+          metadata={{
+            calculationMode: "simple",
+            replicateLabel: "transect",
+            visualizationColumns: ["all_activity"],
+            visualizationOps: ["mean"],
+            filterColumnLabels: { all_activity: "All Activity" },
+          }}
+        />
+      </MapOverlayContext.Provider>
+    );
+    expect(screen.getByText("per")).toBeTruthy();
+    expect(screen.getByText("transect")).toBeTruthy();
+  });
+
+  it("shows 'per <unit>' in replicates mode as before", () => {
+    render(
+      <MapOverlayContext.Provider
+        value={{
+          layerStatesByTocStaticId: {
+            sites: {
+              visible: true,
+              loading: false,
+              dataTable: {
+                stableId: "fish",
+                column: "count",
+                op: "mean",
+              },
+            },
+          },
+          styleHash: "",
+        }}
+      >
+        <DataTableVisualizationControls
+          layerId="sites"
+          metadata={{
+            calculationMode: "replicates",
+            replicateLabel: "quadrat",
+            visualizationColumns: ["count"],
+            acrossReplicateOperations: { count: ["mean"] },
+          }}
+        />
+      </MapOverlayContext.Provider>
+    );
+    expect(screen.getByText("per")).toBeTruthy();
+    expect(screen.getByText("quadrat")).toBeTruthy();
   });
 });

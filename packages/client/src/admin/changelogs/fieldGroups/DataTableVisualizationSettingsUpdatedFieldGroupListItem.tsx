@@ -43,6 +43,19 @@ function formatLabels(value: unknown, noneLabel: string) {
   return keys.map((column) => `${column}: ${labels[column]}`).join(", ");
 }
 
+function formatReplicateLabel(entry: Summary, noneLabel: string) {
+  const mode = valueText(entry.calculationMode) || "simple";
+  const label = valueText(entry.replicateLabel).trim();
+  const custom = valueText(entry.replicateLabelCustom).trim();
+  if (label === "custom") {
+    return custom || (mode === "replicates" ? "replicate" : noneLabel);
+  }
+  if (!label || label === "none") {
+    return mode === "replicates" ? "replicate" : noneLabel;
+  }
+  return label;
+}
+
 function SettingsDetails({
   from,
   to,
@@ -55,6 +68,7 @@ function SettingsDetails({
   allCalculationsLabel,
   noneLabel,
   modeLabel,
+  unitLabel,
 }: {
   from: Summary;
   to: Summary;
@@ -67,6 +81,7 @@ function SettingsDetails({
   allCalculationsLabel: string;
   noneLabel: string;
   modeLabel: string;
+  unitLabel: string;
 }) {
   const rows = [
     {
@@ -83,6 +98,11 @@ function SettingsDetails({
       label: modeLabel,
       before: valueText(from.calculationMode) || "simple",
       after: valueText(to.calculationMode) || "simple",
+    },
+    {
+      label: unitLabel,
+      before: formatReplicateLabel(from, noneLabel),
+      after: formatReplicateLabel(to, noneLabel),
     },
     {
       label: requiredFiltersLabel,
@@ -192,6 +212,7 @@ export default function DataTableVisualizationSettingsUpdatedFieldGroupListItem(
       allCalculationsLabel={allCalculationsLabel}
       noneLabel={noneLabel}
       modeLabel={t("Calculation mode")}
+      unitLabel={t("Unit label")}
     />
   );
 

@@ -709,13 +709,139 @@ describe("overlay_data_tables", () => {
 
         const row = await conn.one(sql`
           select visualization_columns, visualization_ops, required_filter_columns,
-            hidden_filter_columns, filter_column_labels
+            hidden_filter_columns, filter_column_labels, calculation_mode,
+            replicate_label, replicate_label_custom
           from overlay_data_tables where id = ${tableId}`);
         expect(row.visualization_columns).toEqual(["count"]);
         expect(row.visualization_ops).toEqual(["mean"]);
         expect(row.required_filter_columns).toEqual(["year"]);
         expect(row.hidden_filter_columns).toEqual(["region"]);
         expect(row.filter_column_labels).toEqual({ year: "Year" });
+        expect(row.calculation_mode).toBe("simple");
+        expect(row.replicate_label).toBe("none");
+        expect(row.replicate_label_custom).toBeNull();
+      },
+    );
+  });
+
+  test("set_overlay_data_table_visualization_settings supports optional unit label in simple mode", async () => {
+    await projectTransaction(
+      pool,
+      "public",
+      async (conn, projectId, adminId) => {
+        await createSession(conn, adminId, true, false, projectId);
+        const { tocId } = await createDraftLayer(conn, projectId, adminId);
+        let tableId = 0;
+        await asPostgres(
+          conn,
+          async () => {
+            await conn.any(sql`
+              update table_of_contents_items
+              set enable_data_tables = true, data_table_join_column = 'id'
+              where id = ${tocId}`);
+            tableId = Number(
+              await conn.oneFirst(sql`
+              insert into overlay_data_tables (
+                table_of_contents_item_id, project_id, name, join_column, overlay_join_column,
+                row_count, created_by, parquet_remote, parquet_url, column_stats_remote
+              ) values (
+                ${tocId}, ${projectId}, 'human_use', 'site_id', 'id', 10, ${adminId},
+                'r2://bucket/a.parquet', 'https://uploads.seasketch.org/a.parquet', 'r2://bucket/a.json'
+              ) returning id`),
+            );
+          },
+          { userId: adminId, projectId },
+        );
+
+        // New simple-mode tables default to replicate_label = 'none'.
+        const initial = await conn.one(sql`
+          select calculation_mode, replicate_label, replicate_label_custom
+          from overlay_data_tables where id = ${tableId}`);
+        expect(initial.calculation_mode).toBe("simple");
+        expect(initial.replicate_label).toBe("none");
+        expect(initial.replicate_label_custom).toBeNull();
+
+        // Set a custom unit label in simple mode.
+        await conn.any(sql`
+          select set_overlay_data_table_visualization_settings(
+            ${tableId},
+            ${sql.array(["all_activity"], "text")},
+            ${sql.array(["mean"], "text")},
+            '{}'::text[],
+            '{}'::text[],
+            '{}'::jsonb,
+            'simple',
+            '{}'::text[],
+            'custom',
+            '  survey mile  '
+          )`);
+        const customRow = await conn.one(sql`
+          select calculation_mode, replicate_label, replicate_label_custom
+          from overlay_data_tables where id = ${tableId}`);
+        expect(customRow.calculation_mode).toBe("simple");
+        expect(customRow.replicate_label).toBe("custom");
+        expect(customRow.replicate_label_custom).toBe("survey mile");
+
+        // Blank custom text in simple mode normalizes back to 'none'.
+        await conn.any(sql`
+          select set_overlay_data_table_visualization_settings(
+            ${tableId},
+            ${sql.array(["all_activity"], "text")},
+            ${sql.array(["mean"], "text")},
+            '{}'::text[],
+            '{}'::text[],
+            '{}'::jsonb,
+            'simple',
+            '{}'::text[],
+            'custom',
+            '   '
+          )`);
+        const blankCustomRow = await conn.one(sql`
+          select replicate_label, replicate_label_custom
+          from overlay_data_tables where id = ${tableId}`);
+        expect(blankCustomRow.replicate_label).toBe("none");
+        expect(blankCustomRow.replicate_label_custom).toBeNull();
+
+        // Preset unit label works in simple mode.
+        await conn.any(sql`
+          select set_overlay_data_table_visualization_settings(
+            ${tableId},
+            ${sql.array(["all_activity"], "text")},
+            ${sql.array(["mean"], "text")},
+            '{}'::text[],
+            '{}'::text[],
+            '{}'::jsonb,
+            'simple',
+            '{}'::text[],
+            'transect',
+            'ignored'
+          )`);
+        const presetRow = await conn.one(sql`
+          select replicate_label, replicate_label_custom
+          from overlay_data_tables where id = ${tableId}`);
+        expect(presetRow.replicate_label).toBe("transect");
+        expect(presetRow.replicate_label_custom).toBeNull();
+
+        // Replicates mode coerces 'none' (or omitted) to 'replicate'.
+        await conn.any(sql`
+          select set_overlay_data_table_visualization_settings(
+            ${tableId},
+            ${sql.array(["all_activity"], "text")},
+            ${sql.array(["mean"], "text")},
+            '{}'::text[],
+            '{}'::text[],
+            '{}'::jsonb,
+            'replicates',
+            '{}'::text[],
+            'none',
+            null
+          )`);
+        const replicateRow = await conn.one(sql`
+          select calculation_mode, replicate_label, replicate_label_custom
+          from overlay_data_tables where id = ${tableId}`);
+        expect(replicateRow.calculation_mode).toBe("replicates");
+        expect(replicateRow.replicate_label).toBe("replicate");
+        expect(replicateRow.replicate_label_custom).toBeNull();
       },
     );
   });
