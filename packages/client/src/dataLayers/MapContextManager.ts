@@ -20,7 +20,12 @@ import {
   LAYER_LINK_MAP_HEIGHT,
   LAYER_LINK_MAP_WIDTH,
 } from "./layerLinkBounds";
-import { stripEphemeralLayers } from "./stripBookmarkStyle";
+import {
+  BookmarkCustomSourceInput,
+  dehydrateBookmarkStyle,
+  isQueryParametersMap,
+  stripEphemeralLayers,
+} from "./stripBookmarkStyle";
 import { mapViewOmissions } from "./mapViewBookmark";
 import { Feature, Polygon } from "geojson";
 import {
@@ -3914,11 +3919,19 @@ class MapContextManager extends EventEmitter {
     }
     const canvas = this.map.getCanvas();
     const sidebarState = currentSidebarState();
-    const style = this.map.getStyle();
 
     const clientGeneratedThumbnail = skipThumbnail
       ? undefined
       : await this.getMapThumbnail(sidebarState);
+    const clonedStyle = JSON.parse(JSON.stringify(this.map.getStyle()));
+    const strippedStyle = stripEphemeralLayers(clonedStyle, [], {
+      keepSketches: true,
+    });
+    const style = dehydrateBookmarkStyle(
+      strippedStyle,
+      this.collectBookmarkCustomSources(),
+      (sketchId) => sketchGeoJSONUrl(sketchId, this.sketchTimestamps.get(sketchId))
+    ) as Style;
     const selectedId = this.basemapState?.selectedBasemap;
     const dataTableStates = buildDataTableStatesFromLayers(
       this.overlayStates.getState()
@@ -3962,15 +3975,19 @@ class MapContextManager extends EventEmitter {
       (layer) => layer.id.indexOf("gl-draw") === 0
     );
     const { sketchLayerIds } = await this.getComputedStyle();
-    const style = stripEphemeralLayers(
+    const styleForThumbnail = stripEphemeralLayers(
       JSON.parse(JSON.stringify(liveStyle)),
       sketchLayerIds
     );
     const sketches = this.sketchesOnTheMap();
     const clientGeneratedThumbnail = (await this.getMapThumbnail(
       captured.sidebarState,
-      style as Style
+      styleForThumbnail as Style
     )) as string | undefined;
+    const style = dehydrateBookmarkStyle(
+      styleForThumbnail,
+      this.collectBookmarkCustomSources()
+    );
     const layerNames: { [id: string]: string } = {};
     for (const id of captured.visibleDataLayers) {
       const label = this.tocItems[id]?.label;
@@ -4069,16 +4086,41 @@ class MapContextManager extends EventEmitter {
           pitch: 0,
         };
     const title = this.tocItems[stableId]?.label || stableId;
+    const targetLayer = this.layers[stableId];
+    const targetSource = targetLayer
+      ? this.clientDataSources[targetLayer.dataSourceId]
+      : undefined;
     const { style, sketchLayerIds } = await this.withLayerLinkCapture(
       stableId,
-      () => this.getComputedStyle()
+      async () => {
+        if (targetSource && isCustomSourceType(targetSource.type)) {
+          if (!this.customSources[targetSource.id]) {
+            this.customSources[targetSource.id] = {
+              listenersAdded: false,
+              visible: true,
+              lastUsedTimestamp: new Date().getTime(),
+              customSource: createCustomSource(
+                targetSource,
+                this.arcgisRequestManager,
+                this.overlayStates.prefixedSourceId(targetSource.id)
+              ),
+            };
+          }
+          await this.customSources[targetSource.id].customSource.prepare();
+        }
+        return this.getComputedStyle();
+      }
     );
     const stripped = stripEphemeralLayers(
       JSON.parse(JSON.stringify(style)),
       sketchLayerIds
     );
+    const dehydrated = dehydrateBookmarkStyle(
+      stripped,
+      this.collectBookmarkCustomSources()
+    );
     return {
-      style: stripped,
+      style: dehydrated,
       selectedBasemap: selectedId,
       basemapOptionalLayerStates:
         this.basemapState?.basemapOptionalLayerStates || {},
@@ -4091,6 +4133,54 @@ class MapContextManager extends EventEmitter {
       layerNames: { [stableId]: title },
       boundsAvailable,
     };
+  }
+
+  /**
+   * Collect hydration definitions for active ArcGIS FeatureServer and Dynamic
+   * MapServer custom sources so bookmark styles do not inline viewport vectors.
+   */
+  private collectBookmarkCustomSources(): BookmarkCustomSourceInput[] {
+    const defs: BookmarkCustomSourceInput[] = [];
+    for (const id of Object.keys(this.customSources)) {
+      const entry = this.customSources[Number(id)];
+      const source = this.clientDataSources[Number(id)];
+      if (!entry || !source || !source.url) {
+        continue;
+      }
+      const sourceId = this.overlayStates.prefixedSourceId(id);
+      const queryParameters = isQueryParametersMap(source.queryParameters)
+        ? source.queryParameters
+        : undefined;
+      if (source.type === DataSourceTypes.ArcgisVector) {
+        const featureSource = entry.customSource as ArcGISFeatureLayerSource;
+        const configuredStrategy =
+          source.arcgisFetchStrategy === ArcgisFeatureLayerFetchStrategy.Raw
+            ? "raw"
+            : source.arcgisFetchStrategy ===
+              ArcgisFeatureLayerFetchStrategy.Tiled
+            ? "tiled"
+            : "auto";
+        const fetchStrategy =
+          featureSource.options?.fetchStrategy || configuredStrategy;
+        defs.push({
+          sourceId,
+          type: "arcgis-vector",
+          url: source.url,
+          fetchStrategy,
+          queryParameters,
+        });
+      } else if (source.type === DataSourceTypes.ArcgisDynamicMapserver) {
+        defs.push({
+          sourceId,
+          type: "arcgis-dynamic-mapserver",
+          url: source.url,
+          supportHighDpiDisplays: Boolean(source.useDevicePixelRatio),
+          queryParameters,
+          sublayers: entry.sublayers,
+        });
+      }
+    }
+    return defs;
   }
 
   /**

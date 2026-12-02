@@ -265,7 +265,7 @@
     "worker-loader": "^2.0.0"
   },
   "scripts": {
-    "build": "npm run css:build && NODE_OPTIONS='--openssl-legacy-provider --max-old-space-size=4096' craco build",
+    "build": "npm --prefix ../mapbox-gl-esri-sources run build:bundle --silent && npm run css:build && NODE_OPTIONS='--openssl-legacy-provider --max-old-space-size=4096' craco build",
     "analyze": "source-map-explorer 'build/static/js/*.js'",
     "analyze:serviceWorker": "source-map-explorer 'build/service-worker.js'",
     "test": "node --test cloudflare/sharePreview.test.js && NODE_OPTIONS=--openssl-legacy-provider craco test --watchAll=false",
@@ -278,7 +278,7 @@
     "graphql:validate:live": "node graphql-validate/validate.js",
     "graphql:validate:live:ci": "bash graphql-validate/test-ci-locally.sh",
     "dev": "npm start",
-    "start": "NODE_OPTIONS=--openssl-legacy-provider craco start",
+    "start": "npm --prefix ../mapbox-gl-esri-sources run build:bundle --silent && NODE_OPTIONS=--openssl-legacy-provider craco start",
     "storybook": "NODE_OPTIONS=--openssl-legacy-provider start-storybook -p 6006 -s public",
     "build-storybook": "build-storybook -s public",
     "lint": "NODE_ENV=production npx eslint . --quiet --cache --cache-location node_modules/.cache/eslint",

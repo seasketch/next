@@ -7,12 +7,17 @@
   <title>SeaSketch screenshot tool</title>
   <script src="https://api.mapbox.com/mapbox-gl-js/v3.4.0/mapbox-gl.js"></script>
   <link href="https://api.mapbox.com/mapbox-gl-js/v3.4.0/mapbox-gl.css" rel="stylesheet" />
+  <script src="/screenshot-esri-sources.js"></script>
 </head>
 
 <body style="width: 100%; height: 100%; padding: 0px; margin: 0px">
   <noscript>You need to enable JavaScript to run this app.</noscript>
   <div style="width: 100%; height: 100%" id="map"></div>
   <script>
+    const CUSTOM_SOURCES_METADATA_KEY = "seasketch:customSources";
+    const CUSTOM_SOURCE_TIMEOUT_MS = 45000;
+    const IDLE_SETTLE_TIMEOUT_MS = 8000;
+
     const params = new URLSearchParams(window.location.search);
     if (!params.get("mt")) {
       throw new Error("No mapbox token (?mt) specified");
@@ -55,8 +60,138 @@
       });
     }
 
+    function readCustomSources(style) {
+      if (!style || typeof style !== "object") {
+        return [];
+      }
+      const metadata = style.metadata;
+      if (!metadata || typeof metadata !== "object") {
+        return [];
+      }
+      const list = metadata[CUSTOM_SOURCES_METADATA_KEY];
+      if (!Array.isArray(list)) {
+        return [];
+      }
+      return list.filter(
+        (entry) =>
+          entry &&
+          typeof entry === "object" &&
+          typeof entry.sourceId === "string" &&
+          typeof entry.url === "string" &&
+          (entry.type === "arcgis-vector" ||
+            entry.type === "arcgis-dynamic-mapserver")
+      );
+    }
+
+    function waitForMapIdle(map, timeoutMs) {
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(finish, timeoutMs);
+        map.once("idle", finish);
+        map.triggerRepaint();
+      });
+    }
+
+    async function hydrateCustomSources(map, customSources) {
+      if (!customSources.length) {
+        return;
+      }
+      const esriLib = window.MapBoxGLEsriSources;
+      if (!esriLib) {
+        console.error("MapBoxGLEsriSources bundle is not available");
+        return;
+      }
+      const requestManager = new esriLib.ArcGISRESTServiceRequestManager();
+      const activeSources = [];
+
+      await Promise.allSettled(
+        customSources.map(async (def) => {
+          try {
+            if (def.type === "arcgis-vector") {
+              const src = new esriLib.ArcGISFeatureLayerSource(requestManager, {
+                url: def.url,
+                sourceId: def.sourceId,
+                fetchStrategy: def.fetchStrategy || "auto",
+                queryParameters: def.queryParameters || undefined,
+                outFields: def.outFields !== undefined ? def.outFields : "*",
+              });
+              await src.prepare();
+              const styleData = await src.getGLStyleLayers();
+              if (styleData && styleData.imageList) {
+                await styleData.imageList.addToMap(map);
+              }
+              if (def.fetchStrategy === "raw") {
+                const glSource = await src.getGLSource();
+                const mapSource = map.getSource(def.sourceId);
+                if (mapSource && typeof mapSource.setData === "function") {
+                  mapSource.setData(glSource.data);
+                }
+              }
+              src.addEventListeners(map);
+              activeSources.push(src);
+            } else if (def.type === "arcgis-dynamic-mapserver") {
+              const src = new esriLib.ArcGISDynamicMapService(requestManager, {
+                url: def.url,
+                sourceId: def.sourceId,
+                supportHighDpiDisplays: Boolean(def.supportHighDpiDisplays),
+                queryParameters: def.queryParameters || {},
+              });
+              await src.prepare();
+              src.addEventListeners(map);
+              if (Array.isArray(def.sublayers)) {
+                src.updateLayers(def.sublayers);
+              }
+              if (typeof src.refresh === "function") {
+                src.refresh();
+              }
+              activeSources.push(src);
+            }
+          } catch (err) {
+            console.error(
+              "Failed to initialize custom source",
+              def.sourceId,
+              err
+            );
+          }
+        })
+      );
+
+      if (!activeSources.length) {
+        return;
+      }
+
+      const deadline = Date.now() + CUSTOM_SOURCE_TIMEOUT_MS;
+      while (
+        activeSources.some((src) => src.loading) &&
+        Date.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      await waitForMapIdle(map, IDLE_SETTLE_TIMEOUT_MS);
+    }
+
+    function markLoaded() {
+      if (document.getElementById("loaded")) {
+        return;
+      }
+      console.log("setting loaded ###############");
+      const div = document.createElement("div");
+      div.setAttribute("id", "loaded");
+      div.setAttribute(
+        "style",
+        "position: absolute; width: 0px; height: 0px;"
+      );
+      document.body.appendChild(div);
+    }
+
     window.showBookmark = async (data) => {
-      console.log('show bookmark', data);
+      console.log("show bookmark", data);
       mapboxgl.accessToken = params.get("mt");
       const spriteImages = data.spriteImages || [];
       const bestImages = {};
@@ -75,15 +210,17 @@
         }
       }
 
+      const customSources = readCustomSources(data.style);
+
       const map = new mapboxgl.Map({
-        container: "map", // container ID
-        style: data.style, // style URL
-        center: [-74.5, 40], // starting position [lng, lat]
-        zoom: 9, // starting zoom
+        container: "map",
+        style: data.style,
+        center: [-74.5, 40],
+        zoom: 9,
         ...data.cameraOptions,
         transformRequest: (url, resourceType) => {
           if (/seasketch:\/\/sprites\//.test(url)) {
-            console.log('transformRequest', url);
+            console.log("transformRequest", url);
             const { host, protocol } = window.location;
             // Forward requests to the same origin, which will be routed to the
             // s3 bucket via cloudfront
@@ -92,7 +229,7 @@
             };
           }
           if (token && /\/sketches\/\d+\.geojson.json/.test(url)) {
-            console.log('transformRequest', url);
+            console.log("transformRequest", url);
             const Url = new URL(url);
             Url.searchParams.set("reporting_access_token", token);
             return {
@@ -111,33 +248,40 @@
           return { url };
         },
       });
-      for (const spriteImage of Object.values(bestImages)) {
-        const el = document.getElementById(spriteImage.spriteId);
-        try {
-          console.log('loading image', spriteImage.spriteId,
-            spriteImage.url,
-            spriteImage.pixelRatio);
-          await loadImage(
-            spriteImage.spriteId,
-            spriteImage.url,
-            spriteImage.pixelRatio,
-            map
-          );
-        } catch (e) {
-          console.error(e);
-        }
-      }
-      map.on("load", () => {
-        console.log("setting loaded ###############");
-        const div = document.createElement("div");
-        div.setAttribute("id", "loaded");
-        div.setAttribute(
-          "style",
-          "position: absolute; width: 0px; height: 0px;"
-        );
-        document.body.appendChild(div);
+
+      const mapLoaded = new Promise((resolve) => {
+        map.once("load", resolve);
       });
-    }
+
+      (async () => {
+        for (const spriteImage of Object.values(bestImages)) {
+          try {
+            console.log(
+              "loading image",
+              spriteImage.spriteId,
+              spriteImage.url,
+              spriteImage.pixelRatio
+            );
+            await loadImage(
+              spriteImage.spriteId,
+              spriteImage.url,
+              spriteImage.pixelRatio,
+              map
+            );
+          } catch (e) {
+            console.error(e);
+          }
+        }
+        await mapLoaded;
+        if (customSources.length > 0) {
+          await hydrateCustomSources(map, customSources);
+        }
+        markLoaded();
+      })().catch((err) => {
+        console.error("Failed while rendering bookmark", err);
+        markLoaded();
+      });
+    };
 
     const url = params.get("bookmarkUrl");
     if (url) {
@@ -146,8 +290,6 @@
         window.showBookmark(data);
       });
     }
-
-
   </script>
 </body>
 

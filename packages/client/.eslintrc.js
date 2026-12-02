@@ -21,6 +21,7 @@ module.exports = {
     "build/*",
     "cypress/*",
     "src/workers/worker.sql-wasm.js",
+    "public/screenshot-esri-sources.js",
     "bin/",
   ],
   rules: {

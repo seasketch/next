@@ -10,6 +10,7 @@
 
 # production
 /build
+/public/screenshot-esri-sources.js
 
 # misc
 .DS_Store
