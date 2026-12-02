@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Cross2Icon } from "@radix-ui/react-icons";
 import {
   DATA_TABLE_COVERAGE_PROMPT,
   DATA_TABLE_COVERAGE_SCHEMA,
@@ -12,6 +13,34 @@ export function isTimeLikeColumnName(column: string): boolean {
   return /(?:^|_)(year|month|day|date|hour|minute|second)s?(?:$|_)/i.test(
     column
   );
+}
+
+/**
+ * Returns the mismatched column kind when an excluded-row value cannot ever
+ * match values stored in a typed parquet column, or null when valid/unknown.
+ */
+export function excludedValueTypeError(
+  value: string,
+  columnType?: string
+): "number" | "boolean" | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (columnType === "number") {
+    const n = Number(trimmed);
+    if (Number.isNaN(n) || !Number.isFinite(n)) {
+      return "number";
+    }
+  } else if (columnType === "boolean") {
+    if (
+      trimmed !== "true" &&
+      trimmed !== "false" &&
+      trimmed !== "1" &&
+      trimmed !== "0"
+    ) {
+      return "boolean";
+    }
+  }
+  return null;
 }
 
 export type CoverageModeChoice = "all_surveyed" | "rows_only" | "coverage_file";
@@ -40,6 +69,7 @@ export default function DataTableSubjectSettings({
   joinColumn,
   unavailableColumns = [],
   valueColumns = [],
+  columnTypes = {},
 }: {
   columns: string[];
   subjectColumn: string;
@@ -63,6 +93,8 @@ export default function DataTableSubjectSettings({
   unavailableColumns?: string[];
   /** Value columns the map calculates. Not details. */
   valueColumns?: string[];
+  /** Column name to column-stats type (e.g. "number", "string", "boolean"). */
+  columnTypes?: { [column: string]: string };
 }) {
   const { t } = useTranslation("admin:data");
   const [copied, setCopied] = useState<string | null>(null);
@@ -263,6 +295,7 @@ export default function DataTableSubjectSettings({
         )}
         column={subjectColumn || columns[0] || ""}
         values={effortMarkers}
+        blockedValues={Object.values(excluded).flat()}
         onChange={onEffortMarkers}
       />
 
@@ -277,6 +310,8 @@ export default function DataTableSubjectSettings({
         </p>
         <ExcludedEditor
           columns={columns}
+          columnTypes={columnTypes}
+          effortMarkers={effortMarkers}
           excluded={excluded}
           onChange={onExcluded}
         />
@@ -351,16 +386,41 @@ function ValueList({
   body,
   column,
   values,
+  blockedValues = [],
   onChange,
 }: {
   title: string;
   body: string;
   column: string;
   values: string[];
+  blockedValues?: string[];
   onChange: (values: string[]) => void;
 }) {
   const { t } = useTranslation("admin:data");
   const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const addDraft = () => {
+    const next = draft.trim();
+    if (!next) return;
+    if (blockedValues.includes(next)) {
+      setError(
+        t(
+          '"{{value}}" is already in "Rows to ignore". A value cannot be in both lists.',
+          { value: next }
+        )
+      );
+      return;
+    }
+    setError(null);
+    if (values.includes(next)) {
+      setDraft("");
+      return;
+    }
+    onChange([...values, next]);
+    setDraft("");
+  };
+
   return (
     <div className="space-y-2">
       <p className="text-sm font-medium text-gray-900">{title}</p>
@@ -372,57 +432,192 @@ function ValueList({
           <button
             key={value}
             type="button"
-            className="rounded-full bg-gray-100 px-2 py-0.5 font-mono text-xs"
+            className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 font-mono text-xs text-gray-800 hover:bg-gray-200"
+            title={t("Remove {{value}}", { value })}
+            aria-label={t("Remove {{value}}", { value })}
             onClick={() => onChange(values.filter((item) => item !== value))}
           >
-            {value}
+            <span>{value}</span>
+            <Cross2Icon className="h-3 w-3 text-gray-500" aria-hidden />
           </button>
         ))}
         <input
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            if (error) setError(null);
+          }}
           className="w-32 rounded-md border border-gray-300 px-2 py-1 text-xs"
           placeholder={t("Add")}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
             event.preventDefault();
-            const next = draft.trim();
-            if (!next || values.includes(next)) return;
-            onChange([...values, next]);
-            setDraft("");
+            addDraft();
           }}
         />
+        <button
+          type="button"
+          disabled={!draft.trim()}
+          onClick={addDraft}
+          className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {t("Add")}
+        </button>
       </div>
+      {error ? <p className="text-xs text-red-600">{error}</p> : null}
     </div>
   );
 }
 
 function ExcludedEditor({
   columns,
+  columnTypes,
+  effortMarkers,
   excluded,
   onChange,
 }: {
   columns: string[];
+  columnTypes: { [column: string]: string };
+  effortMarkers: string[];
   excluded: { [column: string]: string[] };
   onChange: (excluded: { [column: string]: string[] }) => void;
 }) {
   const { t } = useTranslation("admin:data");
-  const [column, setColumn] = useState(columns[0] || "");
+  const selectableColumns = useMemo(
+    () => columns.filter((name) => Boolean(name) && !isInternalWhenColumn(name)),
+    [columns]
+  );
+  const [column, setColumn] = useState(selectableColumns[0] || "");
   const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const selectedColumn = selectableColumns.includes(column)
+    ? column
+    : selectableColumns[0] || "";
+
+  const entries = Object.entries(excluded).filter(
+    ([, values]) => values.length > 0
+  );
+
+  const hasInvalidExisting = entries.some(([name, values]) =>
+    values.some((value) => excludedValueTypeError(value, columnTypes[name]) !== null)
+  );
+
+  const removeValue = (targetColumn: string, targetValue: string) => {
+    const remaining = (excluded[targetColumn] || []).filter(
+      (item) => item !== targetValue
+    );
+    const next = { ...excluded };
+    if (remaining.length > 0) {
+      next[targetColumn] = remaining;
+    } else {
+      delete next[targetColumn];
+    }
+    onChange(next);
+  };
+
+  const addDraft = () => {
+    const next = draft.trim();
+    if (!selectedColumn || !next) return;
+    const typeError = excludedValueTypeError(next, columnTypes[selectedColumn]);
+    if (typeError === "number") {
+      setError(
+        t(
+          '"{{value}}" is not a number. "{{column}}" is a numeric column — to treat text like NA as empty, use No-data values from the table menu.',
+          { value: next, column: selectedColumn }
+        )
+      );
+      return;
+    }
+    if (typeError === "boolean") {
+      setError(
+        t(
+          '"{{value}}" is not true or false for boolean column "{{column}}".',
+          { value: next, column: selectedColumn }
+        )
+      );
+      return;
+    }
+    if (effortMarkers.includes(next)) {
+      setError(
+        t(
+          '"{{value}}" is already in "Nothing seen" rows. A value cannot be in both lists.',
+          { value: next }
+        )
+      );
+      return;
+    }
+    setError(null);
+    const current = excluded[selectedColumn] || [];
+    if (current.includes(next)) {
+      setDraft("");
+      return;
+    }
+    onChange({ ...excluded, [selectedColumn]: [...current, next] });
+    setDraft("");
+  };
+
   return (
     <div className="space-y-2">
-      {Object.entries(excluded).map(([name, values]) => (
-        <p key={name} className="font-mono text-xs text-gray-800">
-          {name}: {values.join(", ")}
-        </p>
+      {entries.map(([name, values]) => (
+        <div key={name} className="flex flex-wrap items-center gap-1.5">
+          {/* eslint-disable-next-line i18next/no-literal-string */}
+          <span className="font-mono text-xs text-gray-700">{name}:</span>
+          {values.map((value) => {
+            const invalidKind = excludedValueTypeError(value, columnTypes[name]);
+            const removeLabel = t("Remove {{value}} from {{column}}", {
+              value,
+              column: name,
+            });
+            return (
+              <button
+                key={value}
+                type="button"
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-xs ${
+                  invalidKind
+                    ? "border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                    : "bg-gray-100 text-gray-800 hover:bg-gray-200"
+                }`}
+                title={
+                  invalidKind === "number"
+                    ? t(
+                        '"{{value}}" is not a number and will not match numeric column "{{column}}". Click to remove.',
+                        { value, column: name }
+                      )
+                    : invalidKind === "boolean"
+                      ? t(
+                          '"{{value}}" is not true or false and will not match boolean column "{{column}}". Click to remove.',
+                          { value, column: name }
+                        )
+                      : removeLabel
+                }
+                aria-label={removeLabel}
+                onClick={() => removeValue(name, value)}
+              >
+                <span>{value}</span>
+                <Cross2Icon className="h-3 w-3 opacity-60" aria-hidden />
+              </button>
+            );
+          })}
+        </div>
       ))}
-      <div className="flex flex-wrap gap-2">
+      {hasInvalidExisting ? (
+        <p className="text-xs text-amber-800">
+          {t(
+            "Highlighted values do not match their column type and have no effect. Click a value to remove it; to treat text like NA as empty in a numeric column, use No-data values from the table menu."
+          )}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
         <select
           className="rounded-md border border-gray-300 px-2 py-1 text-xs"
-          value={column}
-          onChange={(event) => setColumn(event.target.value)}
+          value={selectedColumn}
+          onChange={(event) => {
+            setColumn(event.target.value);
+            if (error) setError(null);
+          }}
         >
-          {columns.map((name) => (
+          {selectableColumns.map((name) => (
             <option key={name} value={name}>
               {name}
             </option>
@@ -430,21 +625,28 @@ function ExcludedEditor({
         </select>
         <input
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            if (error) setError(null);
+          }}
           className="w-40 rounded-md border border-gray-300 px-2 py-1 text-xs"
           placeholder={t("Add")}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
             event.preventDefault();
-            const next = draft.trim();
-            if (!column || !next) return;
-            const current = excluded[column] || [];
-            if (current.includes(next)) return;
-            onChange({ ...excluded, [column]: [...current, next] });
-            setDraft("");
+            addDraft();
           }}
         />
+        <button
+          type="button"
+          disabled={!selectedColumn || !draft.trim()}
+          onClick={addDraft}
+          className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {t("Add")}
+        </button>
       </div>
+      {error ? <p className="text-xs text-red-600">{error}</p> : null}
     </div>
   );
 }
