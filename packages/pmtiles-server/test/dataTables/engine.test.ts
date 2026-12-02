@@ -252,6 +252,27 @@ describe("validation", () => {
 
   it("rejects non-numeric values for numeric columns", async () => {
     await expect(run("q.year=abc")).rejects.toThrow(/Invalid numeric value/);
+    await expect(run("q.year=in.(abc)")).rejects.toThrow(
+      /Invalid numeric value/
+    );
+  });
+
+  it("treats non-numeric values in not.in on a numeric column as a no-op", async () => {
+    const baseline = await run("groupBy=site&op=count,sum&column=count");
+    const withNa = await run(
+      "groupBy=site&op=count,sum&column=count&q.count=not.in.(NA)"
+    );
+    expect(withNa.result.rowsMatched).toBe(baseline.result.rowsMatched);
+    expect(withNa.result.groups).toEqual(baseline.result.groups);
+    expect(withNa.plan.filters).toEqual([]);
+
+    const mixed = await run(
+      "op=max&column=count&q.count=not.in.(NA,13450)"
+    );
+    expect(mixed.result.groups![0].max).toBeLessThan(13450);
+    expect(mixed.plan.filters).toEqual([
+      { column: "count", op: "notIn", kind: "number", values: [13450] },
+    ]);
   });
 
   it("rejects numeric aggregations of string columns", async () => {
