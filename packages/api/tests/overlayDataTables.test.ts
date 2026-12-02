@@ -709,22 +709,18 @@ describe("overlay_data_tables", () => {
 
         const row = await conn.one(sql`
           select visualization_columns, visualization_ops, required_filter_columns,
-            hidden_filter_columns, filter_column_labels, calculation_mode,
-            replicate_label, replicate_label_custom
+            hidden_filter_columns, filter_column_labels
           from overlay_data_tables where id = ${tableId}`);
         expect(row.visualization_columns).toEqual(["count"]);
         expect(row.visualization_ops).toEqual(["mean"]);
         expect(row.required_filter_columns).toEqual(["year"]);
         expect(row.hidden_filter_columns).toEqual(["region"]);
         expect(row.filter_column_labels).toEqual({ year: "Year" });
-        expect(row.calculation_mode).toBe("simple");
-        expect(row.replicate_label).toBe("none");
-        expect(row.replicate_label_custom).toBeNull();
       },
     );
   });
 
-  test("set_overlay_data_table_visualization_settings supports optional unit label in simple mode", async () => {
+  test("set_overlay_data_table_visualization_settings persists unit label fields in simple mode", async () => {
     await projectTransaction(
       pool,
       "public",
@@ -753,12 +749,13 @@ describe("overlay_data_tables", () => {
           { userId: adminId, projectId },
         );
 
-        // New simple-mode tables default to replicate_label = 'none'.
+        // New simple-mode tables use the existing default ('replicate', null),
+        // which the client treats as "None (omit from legend)".
         const initial = await conn.one(sql`
           select calculation_mode, replicate_label, replicate_label_custom
           from overlay_data_tables where id = ${tableId}`);
         expect(initial.calculation_mode).toBe("simple");
-        expect(initial.replicate_label).toBe("none");
+        expect(initial.replicate_label).toBe("replicate");
         expect(initial.replicate_label_custom).toBeNull();
 
         // Set a custom unit label in simple mode.
@@ -782,26 +779,6 @@ describe("overlay_data_tables", () => {
         expect(customRow.replicate_label).toBe("custom");
         expect(customRow.replicate_label_custom).toBe("survey mile");
 
-        // Blank custom text in simple mode normalizes back to 'none'.
-        await conn.any(sql`
-          select set_overlay_data_table_visualization_settings(
-            ${tableId},
-            ${sql.array(["all_activity"], "text")},
-            ${sql.array(["mean"], "text")},
-            '{}'::text[],
-            '{}'::text[],
-            '{}'::jsonb,
-            'simple',
-            '{}'::text[],
-            'custom',
-            '   '
-          )`);
-        const blankCustomRow = await conn.one(sql`
-          select replicate_label, replicate_label_custom
-          from overlay_data_tables where id = ${tableId}`);
-        expect(blankCustomRow.replicate_label).toBe("none");
-        expect(blankCustomRow.replicate_label_custom).toBeNull();
-
         // Preset unit label works in simple mode.
         await conn.any(sql`
           select set_overlay_data_table_visualization_settings(
@@ -822,7 +799,7 @@ describe("overlay_data_tables", () => {
         expect(presetRow.replicate_label).toBe("transect");
         expect(presetRow.replicate_label_custom).toBeNull();
 
-        // Replicates mode coerces 'none' (or omitted) to 'replicate'.
+        // Resetting to 'replicate' clears custom text (treated as None in simple mode).
         await conn.any(sql`
           select set_overlay_data_table_visualization_settings(
             ${tableId},
@@ -831,17 +808,16 @@ describe("overlay_data_tables", () => {
             '{}'::text[],
             '{}'::text[],
             '{}'::jsonb,
-            'replicates',
+            'simple',
             '{}'::text[],
-            'none',
+            'replicate',
             null
           )`);
-        const replicateRow = await conn.one(sql`
-          select calculation_mode, replicate_label, replicate_label_custom
+        const resetRow = await conn.one(sql`
+          select replicate_label, replicate_label_custom
           from overlay_data_tables where id = ${tableId}`);
-        expect(replicateRow.calculation_mode).toBe("replicates");
-        expect(replicateRow.replicate_label).toBe("replicate");
-        expect(replicateRow.replicate_label_custom).toBeNull();
+        expect(resetRow.replicate_label).toBe("replicate");
+        expect(resetRow.replicate_label_custom).toBeNull();
       },
     );
   });

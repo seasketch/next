@@ -27,7 +27,7 @@ function renderMode(
     identifierChoices: ["transect"],
     identifiers: [],
     onIdentifiersChange: jest.fn(),
-    label: "none",
+    label: "replicate",
     customLabel: "",
     onLabelChange,
     onCustomLabelChange,
@@ -49,9 +49,9 @@ function renderMode(
 
 describe("DataTableCalculationMode", () => {
   it("shows optional 'Call a replicate a…' selector and preview in simple mode", () => {
-    const { onLabelChange } = renderMode({ label: "none" });
+    const { onLabelChange } = renderMode({ label: "replicate" });
     const select = screen.getByLabelText("Call a replicate a…") as HTMLSelectElement;
-    expect(select.value).toBe("none");
+    expect(select.value).toBe("replicate");
     expect(screen.getByText("None (omit from legend)")).toBeTruthy();
     expect(screen.getByText("Showing mean of All Activity")).toBeTruthy();
 
@@ -74,8 +74,8 @@ describe("DataTableCalculationMode", () => {
     expect(onCustomLabelChange).toHaveBeenCalledWith("hour");
   });
 
-  it("omits the 'None' option and defaults 'none' to 'replicate' in replicates mode", () => {
-    renderMode({ mode: "replicates", label: "none" });
+  it("omits the 'None' option and uses 'replicate' in replicates mode", () => {
+    renderMode({ mode: "replicates", label: "replicate" });
     const select = screen.getByLabelText("Call a replicate a…") as HTMLSelectElement;
     expect(select.value).toBe("replicate");
     expect(screen.queryByText("None (omit from legend)")).toBeNull();

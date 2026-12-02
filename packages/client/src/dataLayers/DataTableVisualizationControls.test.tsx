@@ -8,12 +8,12 @@ import { MapOverlayContext } from "./MapContextManager";
 const identityT = (key: string) => key;
 
 describe("resolveDataTableUnitLabel", () => {
-  it("returns null in simple mode when unset, none, or blank custom", () => {
+  it("returns null in simple mode when unset, default 'replicate', or blank custom", () => {
     expect(resolveDataTableUnitLabel(identityT, {})).toBeNull();
     expect(
       resolveDataTableUnitLabel(identityT, {
         calculationMode: "simple",
-        replicateLabel: "none",
+        replicateLabel: "replicate",
       })
     ).toBeNull();
     expect(
@@ -36,22 +36,23 @@ describe("resolveDataTableUnitLabel", () => {
     expect(
       resolveDataTableUnitLabel(identityT, {
         calculationMode: "simple",
-        replicateLabel: "transect",
+        replicateLabel: "custom",
+        replicateLabelCustom: "replicate",
       })
-    ).toBe("transect");
+    ).toBe("replicate");
     expect(
       resolveDataTableUnitLabel(identityT, {
         calculationMode: "simple",
-        replicateLabel: "replicate",
+        replicateLabel: "transect",
       })
-    ).toBe("replicate");
+    ).toBe("transect");
   });
 
   it("always resolves a unit in replicates mode, falling back to replicate", () => {
     expect(
       resolveDataTableUnitLabel(identityT, {
         calculationMode: "replicates",
-        replicateLabel: "none",
+        replicateLabel: "replicate",
       })
     ).toBe("replicate");
     expect(
@@ -144,7 +145,7 @@ describe("DataTableVisualizationControls labels", () => {
     expect(screen.queryByText("Latitude")).toBeNull();
   });
 
-  it("omits 'per' in simple mode when replicateLabel is none or unset", () => {
+  it("omits 'per' in simple mode when replicateLabel is the default 'replicate'", () => {
     render(
       <MapOverlayContext.Provider
         value={{
@@ -166,7 +167,7 @@ describe("DataTableVisualizationControls labels", () => {
           layerId="sites"
           metadata={{
             calculationMode: "simple",
-            replicateLabel: "none",
+            replicateLabel: "replicate",
             visualizationColumns: ["all_activity"],
             visualizationOps: ["mean"],
             filterColumnLabels: { all_activity: "All Activity" },

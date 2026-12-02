@@ -50,7 +50,7 @@ function formatReplicateLabel(entry: Summary, noneLabel: string) {
   if (label === "custom") {
     return custom || (mode === "replicates" ? "replicate" : noneLabel);
   }
-  if (!label || label === "none") {
+  if (!label || (mode !== "replicates" && label === "replicate")) {
     return mode === "replicates" ? "replicate" : noneLabel;
   }
   return label;

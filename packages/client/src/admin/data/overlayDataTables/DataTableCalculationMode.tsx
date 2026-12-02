@@ -3,7 +3,6 @@ import {
   ACROSS_REPLICATE_OPS,
   DataTableAggregation,
   dataTableFilterLabel,
-  REPLICATE_LABEL_NONE,
   REPLICATE_LABEL_PRESETS,
   ReplicateLabelPreset,
   resolveDataTableUnitLabel,
@@ -91,9 +90,7 @@ export default function DataTableCalculationMode({
     replicateLabel: label,
     replicateLabelCustom: customLabel,
   });
-  const simpleSelectValue = label || REPLICATE_LABEL_NONE;
-  const replicateSelectValue =
-    !label || label === REPLICATE_LABEL_NONE ? "replicate" : label;
+  const selectValue = label || "replicate";
   const previewOp = simplePreviewOp || "mean";
   const previewColumn = dataColumns[0]
     ? dataTableFilterLabel(dataColumns[0], columnLabels)
@@ -217,7 +214,7 @@ export default function DataTableCalculationMode({
             <select
               aria-label={t("Call a replicate a…")}
               className="w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
-              value={replicateSelectValue}
+              value={selectValue}
               onChange={(event) => onLabelChange(event.target.value)}
             >
               {REPLICATE_LABEL_PRESETS.map((preset) => (
@@ -227,7 +224,7 @@ export default function DataTableCalculationMode({
               ))}
               <option value="custom">{t("Custom")}</option>
             </select>
-            {replicateSelectValue === "custom" ? (
+            {selectValue === "custom" ? (
               <input
                 type="text"
                 maxLength={40}
@@ -344,20 +341,20 @@ export default function DataTableCalculationMode({
           <select
             aria-label={t("Call a replicate a…")}
             className="w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm"
-            value={simpleSelectValue}
+            value={selectValue}
             onChange={(event) => onLabelChange(event.target.value)}
           >
-            <option value={REPLICATE_LABEL_NONE}>
-              {t("None (omit from legend)")}
-            </option>
-            {REPLICATE_LABEL_PRESETS.map((preset) => (
+            <option value="replicate">{t("None (omit from legend)")}</option>
+            {REPLICATE_LABEL_PRESETS.filter(
+              (preset) => preset !== "replicate"
+            ).map((preset) => (
               <option key={preset} value={preset}>
                 {presetLabel(t, preset)}
               </option>
             ))}
             <option value="custom">{t("Custom")}</option>
           </select>
-          {simpleSelectValue === "custom" ? (
+          {selectValue === "custom" ? (
             <input
               type="text"
               maxLength={40}

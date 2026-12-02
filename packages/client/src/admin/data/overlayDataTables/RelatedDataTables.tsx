@@ -44,7 +44,6 @@ import {
   parseExcludedValues,
   parseFilterColumnLabels,
   parseWithinReplicateOperations,
-  REPLICATE_LABEL_NONE,
   temporalSourceFilterColumns,
   WithinReplicateOp,
 } from "../../../dataLayers/dataTableQueryApi";
@@ -705,10 +704,11 @@ function DataTableSettingsModal({
     (table.additionalReplicateIdentifiers || []).filter(Boolean) as string[]
   );
   const [draftReplicateLabel, setDraftReplicateLabel] = useState(
-    table.replicateLabel ||
-      (table.calculationMode === "replicates"
-        ? "replicate"
-        : REPLICATE_LABEL_NONE)
+    table.calculationMode !== "replicates" &&
+      table.replicateLabel === "custom" &&
+      !table.replicateLabelCustom?.trim()
+      ? "replicate"
+      : table.replicateLabel || "replicate"
   );
   const [draftReplicateLabelCustom, setDraftReplicateLabelCustom] = useState(
     table.replicateLabelCustom || ""
@@ -756,10 +756,11 @@ function DataTableSettingsModal({
       (table.additionalReplicateIdentifiers || []).filter(Boolean) as string[]
     );
     setDraftReplicateLabel(
-      table.replicateLabel ||
-        (table.calculationMode === "replicates"
-          ? "replicate"
-          : REPLICATE_LABEL_NONE)
+      table.calculationMode !== "replicates" &&
+        table.replicateLabel === "custom" &&
+        !table.replicateLabelCustom?.trim()
+        ? "replicate"
+        : table.replicateLabel || "replicate"
     );
     setDraftReplicateLabelCustom(table.replicateLabelCustom || "");
     setDraftWithin(parseWithinReplicateOperations(table.withinReplicateOperations));
@@ -845,20 +846,21 @@ function DataTableSettingsModal({
   const originalMode: CalculationModeChoice =
     table.calculationMode === "replicates" ? "replicates" : "simple";
   const originalReplicateLabel =
-    table.replicateLabel ||
-    (originalMode === "replicates" ? "replicate" : REPLICATE_LABEL_NONE);
+    originalMode !== "replicates" &&
+    table.replicateLabel === "custom" &&
+    !table.replicateLabelCustom?.trim()
+      ? "replicate"
+      : table.replicateLabel || "replicate";
   const originalReplicateLabelCustom =
     originalReplicateLabel === "custom"
       ? table.replicateLabelCustom?.trim() || null
       : null;
   const normalizedReplicateLabel =
-    draftMode === "replicates"
-      ? !draftReplicateLabel || draftReplicateLabel === REPLICATE_LABEL_NONE
-        ? "replicate"
-        : draftReplicateLabel
-      : draftReplicateLabel === "custom" && !draftReplicateLabelCustom.trim()
-        ? REPLICATE_LABEL_NONE
-        : draftReplicateLabel || REPLICATE_LABEL_NONE;
+    draftMode !== "replicates" &&
+    draftReplicateLabel === "custom" &&
+    !draftReplicateLabelCustom.trim()
+      ? "replicate"
+      : draftReplicateLabel || "replicate";
   const normalizedReplicateLabelCustom =
     normalizedReplicateLabel === "custom"
       ? draftReplicateLabelCustom.trim() || null

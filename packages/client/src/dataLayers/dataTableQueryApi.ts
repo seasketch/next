@@ -96,8 +96,6 @@ export const ACROSS_REPLICATE_OPS: DataTableAggregation[] = [
   "max",
 ];
 
-export const REPLICATE_LABEL_NONE = "none" as const;
-
 export const REPLICATE_LABEL_PRESETS = [
   "replicate",
   "transect",
@@ -115,9 +113,10 @@ export type CalculationMode = "simple" | "replicates";
  * "per <unit>" labels.
  *
  * - In `replicates` mode, always returns a unit (defaulting to "replicate").
- * - In `simple` ("Each row is already a summary") mode, returns `null` when
- *   unset (`"none"`, missing, or `"custom"` with blank text) so existing and
- *   unconfigured summary tables omit the "per <unit>" suffix.
+ * - In `simple` ("Each row is already a summary") mode, the existing DB
+ *   default (`replicateLabel === "replicate"`) and blank custom text resolve
+ *   to `null` so existing and unconfigured summary tables omit the
+ *   "per <unit>" suffix without requiring a schema migration.
  */
 export function resolveDataTableUnitLabel(
   t: (key: string) => string,
@@ -148,7 +147,7 @@ export function resolveDataTableUnitLabel(
     case "sample":
       return t("sample");
     case "replicate":
-      return t("replicate");
+      return replicateMode ? t("replicate") : null;
     default:
       return replicateMode ? t("replicate") : null;
   }

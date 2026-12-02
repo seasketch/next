@@ -16,7 +16,7 @@ jest.mock("react-i18next", () => ({
 }));
 
 describe("DataTableValueTooltip unit labels", () => {
-  it("omits 'per <unit>' in simple mode when replicateLabel is none or unset", () => {
+  it("omits 'per <unit>' in simple mode when replicateLabel is the default 'replicate'", () => {
     render(
       <DataTableValueTooltip
         content={{
@@ -27,7 +27,7 @@ describe("DataTableValueTooltip unit labels", () => {
           tableName: "Human Use",
           siteLabel: "SITE_A",
           calculationMode: "simple",
-          replicateLabel: "none",
+          replicateLabel: "replicate",
         }}
       />
     );
