@@ -198,7 +198,8 @@ export function compileFilters(
   filters: RawFilter[],
   columns: Map<string, ColumnInfo>
 ): CompiledFilter[] {
-  return filters.map((filter) => {
+  const compiledFilters: CompiledFilter[] = [];
+  for (const filter of filters) {
     const column = columns.get(filter.column);
     if (!column) {
       throw unknownColumnError(filter.column, columns);
@@ -221,10 +222,29 @@ export function compileFilters(
       compiled.value = coerceValue(filter.value, column);
     }
     if (filter.values !== undefined) {
-      compiled.values = filter.values.map((v) => coerceValue(v, column));
+      if (filter.op === "notIn") {
+        // Values that cannot exist in a typed column (for example, "NA" on a
+        // numeric column whose CSV NA tokens became NULL at ingest) can never
+        // match a cell, so excluding them is a no-op rather than an error.
+        const values: (string | number | boolean)[] = [];
+        for (const v of filter.values) {
+          try {
+            values.push(coerceValue(v, column));
+          } catch (err) {
+            if (!(err instanceof QueryError)) throw err;
+          }
+        }
+        if (values.length === 0) {
+          continue;
+        }
+        compiled.values = values;
+      } else {
+        compiled.values = filter.values.map((v) => coerceValue(v, column));
+      }
     }
-    return compiled;
-  });
+    compiledFilters.push(compiled);
+  }
+  return compiledFilters;
 }
 
 /**

@@ -14876,6 +14876,11 @@ input[type="checkbox"][indeterminate="true"]:checked {
   background-color:rgb(46 115 182 / var(--tw-bg-opacity, 1)) !important
 }
 
+.hover\:bg-amber-100:hover{
+  --tw-bg-opacity:1;
+  background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))
+}
+
 .hover\:bg-black:hover{
   --tw-bg-opacity:1;
   background-color:rgb(0 0 0 / var(--tw-bg-opacity, 1))

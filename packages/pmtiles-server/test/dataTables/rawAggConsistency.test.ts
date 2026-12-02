@@ -139,6 +139,8 @@ describe("raw rows and aggregates select identical row sets (PISCO fixture)", ()
     // agree on emptiness as well.
     "q.year=gte.2010&q.year=lte.2012&q.campus=HSU",
     "q.size=is.null&q.classcode=PYCHEL",
+    "q.count=not.in.(NA)&q.classcode=PYCHEL",
+    "q.count=not.in.(NA,1)&q.classcode=PYCHEL",
   ];
 
   for (const qs of CASES) {

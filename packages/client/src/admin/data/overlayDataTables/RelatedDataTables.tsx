@@ -707,6 +707,15 @@ function DataTableSettingsModal({
   const statsColumns = (columnStats?.columns || [])
     .map((column) => column.attribute)
     .filter((name): name is string => Boolean(name));
+  const statsColumnTypes = useMemo(() => {
+    const types: { [column: string]: string } = {};
+    for (const column of columnStats?.columns || []) {
+      if (column.attribute && column.type) {
+        types[column.attribute] = column.type;
+      }
+    }
+    return types;
+  }, [columnStats]);
   const [draftName, setDraftName] = useState(table.name);
   const [draftDescription, setDraftDescription] = useState(
     table.description || ""
@@ -1098,6 +1107,7 @@ function DataTableSettingsModal({
                 ...temporalSourceFilterColumns(table.temporal),
               ].filter((column): column is string => Boolean(column))}
               valueColumns={draftColumns}
+              columnTypes={statsColumnTypes}
             />
           ) : null}
           {draftMode === "replicates" &&

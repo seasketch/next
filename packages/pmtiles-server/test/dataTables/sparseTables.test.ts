@@ -90,6 +90,17 @@ describe("sparse replicates", () => {
     expect(group!.mean).toBeCloseTo(1.5, 6);
   });
 
+  it("ignores non-numeric excluded values like q.count=not.in.(NA) in replicate mode", async () => {
+    const expected = await run(
+      `${base}&v.classcode=SPUL&effortMarkers=NO_ORG&coverageMode=rows_only`
+    );
+    const withNa = await run(
+      `${base}&q.count=not.in.(NA)&v.classcode=SPUL&effortMarkers=NO_ORG&coverageMode=rows_only`
+    );
+    expect(withNa.groups).toEqual(expected.groups);
+    expect(withNa.rowsMatched).toBe(expected.rowsMatched);
+  });
+
   it("marks effort rows and non-contributing rows on the raw response", async () => {
     const result = await run(
       "subjectColumn=classcode&detailColumns=sex&effortMarkers=NO_ORG&v.classcode=SPUL&v.sex=MALE&q.site=GULL"
