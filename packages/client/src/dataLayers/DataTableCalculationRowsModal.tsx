@@ -46,6 +46,8 @@ import {
   calculationRowsExportFilename,
   calculationRowsToCsv,
   downloadCalculationRowsCsv,
+  formatCoverageInterval,
+  replicateStatusSentence,
 } from "./dataTableCalculationRowsExport";
 import { organismColumnFromTable } from "./orgQueryApi";
 import {
@@ -1371,7 +1373,13 @@ export default function DataTableCalculationRowsModal({
                       exportRows.push({
                         ...row,
                         __replicate: group.code,
-                        __status: t("counted"),
+                        __status:
+                          measureColumn &&
+                          finiteMeasure(row, measureColumn) === null
+                            ? t("ignored (null {{column}})", {
+                                column: measureLabel || measureColumn,
+                              })
+                            : t("counted"),
                       });
                     }
                     exportRows.push({
@@ -1603,6 +1611,7 @@ export default function DataTableCalculationRowsModal({
                           : ""
                       }
                       columnLabel={measureLabel || measureColumn || ""}
+                      replicateWord={replicateWord}
                       width={replicateColumnWidth}
                       highlighted={highlightedReplicate === item.group.code}
                       subjectText={subjectFilterText}
@@ -1748,6 +1757,7 @@ function ReplicateExpression({
   groups,
   result,
   denominator,
+  replicateWord,
   onFocusReplicate,
 }: {
   op: DataTableAggregation;
@@ -1755,9 +1765,20 @@ function ReplicateExpression({
   groups: { code: string; reduced: number | null; status: string }[];
   result: number | null;
   denominator: number | null;
+  replicateWord: string;
   onFocusReplicate?: (code: string) => void;
 }) {
   const { t } = useTranslation("homepage");
+  if (groups.length === 0) {
+    return (
+      <span className="text-gray-500">
+        {t("No {{unit}} values entered the calculation ({{result}}).", {
+          unit: replicateWord,
+          result: result === null ? t("No data") : formatLegendNumber(result),
+        })}
+      </span>
+    );
+  }
   const MAX_TERMS = 40;
   const shown = groups.length > MAX_TERMS ? groups.slice(0, 24) : groups;
   const hidden = groups.length - shown.length;
@@ -1877,73 +1898,6 @@ function describeFilter(
       };
       return `${label} ${symbols[filter.op] || filter.op} ${filter.value ?? ""}`;
     }
-  }
-}
-
-function formatCoverageInterval(
-  t: (key: string, options?: { [key: string]: unknown }) => string,
-  interval: { start: string; end: string | null } | null | undefined
-): string {
-  if (!interval) return "";
-  return interval.end
-    ? t("{{start}} to {{end}}", { start: interval.start, end: interval.end })
-    : t("from {{start}}", { start: interval.start });
-}
-
-/** Why a replicate with no rows on screen is, or is not, part of the number. */
-function replicateStatusSentence(
-  t: (key: string, options?: { [key: string]: unknown }) => string,
-  group: ReplicateMathGroup,
-  options: {
-    replicateWord: string;
-    subjectText: string;
-    withinLabel: string;
-    columnLabel: string;
-  }
-): string {
-  switch (group.status) {
-    case "zero":
-      return options.subjectText
-        ? t(
-            "Counts as 0. This {{unit}} was surveyed ({{rows}} rows passed the survey filters), and none of them matched {{subject}}.",
-            {
-              unit: options.replicateWord,
-              rows: group.rowCount,
-              subject: options.subjectText,
-            }
-          )
-        : t(
-            "Counts as 0. This {{unit}} was surveyed ({{rows}} rows), and none of them carried a {{column}} value.",
-            {
-              unit: options.replicateWord,
-              rows: group.rowCount,
-              column: options.columnLabel,
-            }
-          );
-    case "noValue":
-      return t(
-        "Left out. No rows matched, and there is no {{within}} of nothing. This {{unit}} is not in the denominator.",
-        { within: options.withinLabel.toLowerCase(), unit: options.replicateWord }
-      );
-    case "notSurveyed":
-      return group.coverageInterval
-        ? t(
-            "Left out. The coverage file says {{subject}} was surveyed here {{interval}}; this {{unit}} falls outside that.",
-            {
-              subject: options.subjectText,
-              interval: formatCoverageInterval(t, group.coverageInterval),
-              unit: options.replicateWord,
-            }
-          )
-        : t(
-            "Left out. The coverage file lists no period during which {{subject}} was surveyed here, so this {{unit}} is not surveyed.",
-            { subject: options.subjectText || "—", unit: options.replicateWord }
-          );
-    default:
-      return t(
-        "Counted. {{rows}} rows contributed, but none of them are on this page.",
-        { rows: group.contributingRows }
-      );
   }
 }
 
@@ -2137,9 +2091,11 @@ function ReplicatesTable({
                   </span>
                 ) : group.status === "noValue" ? (
                   <span className="ml-2 text-[11px] text-gray-500">
-                    {t("no {{within}} of nothing", {
-                      within: withinLabel.toLowerCase(),
-                    })}
+                    {group.reason === "nullValue"
+                      ? t("empty (null) {{column}}", { column: columnLabel })
+                      : t("no {{within}} of nothing", {
+                          within: withinLabel.toLowerCase(),
+                        })}
                   </span>
                 ) : group.status === "notSurveyed" ? (
                   <span className="ml-2 text-[11px] text-gray-500">
@@ -2185,6 +2141,7 @@ function ReplicateSubtotalLine({
   group,
   withinLabel,
   columnLabel,
+  replicateWord,
   width,
   highlighted,
   subjectText,
@@ -2192,11 +2149,44 @@ function ReplicateSubtotalLine({
   group: ReplicateMathGroup;
   withinLabel: string;
   columnLabel: string;
+  replicateWord: string;
   width: number;
   highlighted: boolean;
   subjectText: string;
 }) {
   const { t } = useTranslation("homepage");
+  if (group.status === "noValue" || group.status === "notSurveyed") {
+    const badge = statusBadge(t, group.status);
+    return (
+      <div
+        data-replicate-total={group.code}
+        className={clsx(
+          "flex scroll-mb-2 items-baseline gap-3 border-b border-gray-200 px-3 py-1.5 text-xs text-gray-600",
+          highlighted ? "replicate-flash" : "bg-gray-50"
+        )}
+      >
+        <span className="flex-none font-semibold text-gray-700" style={{ width }}>
+          {group.code}
+        </span>
+        <span
+          className={clsx(
+            "inline-flex flex-none items-center rounded-full border px-2 py-0.5 text-[11px] font-medium",
+            badge.className
+          )}
+        >
+          {badge.label}
+        </span>
+        <span className="min-w-0 truncate text-gray-500">
+          {replicateStatusSentence(t, group, {
+            replicateWord,
+            subjectText,
+            withinLabel,
+            columnLabel,
+          })}
+        </span>
+      </div>
+    );
+  }
   const partial = group.rowsShown < group.contributingRows;
   return (
     <div
@@ -2349,9 +2339,13 @@ function CalculationMathStrip({
                     within: withinLabel[math.within].toLowerCase(),
                     column: columnLabel,
                   })}{" "}
-              {t("Empty (null) {{column}} cells never add to a total.", {
-                column: columnLabel,
-              })}
+              {t(
+                "Empty (null) {{column}} cells are skipped; a {{unit}} whose matching rows all have null {{column}} has no value and is left out of the denominator.",
+                {
+                  column: columnLabel,
+                  unit: replicateWord,
+                }
+              )}
               {effortMarkers.length > 0
                 ? " " +
                   t(
@@ -2376,6 +2370,7 @@ function CalculationMathStrip({
             groups={entered}
             result={math.result}
             denominator={math.denominator}
+            replicateWord={replicateWord}
             onFocusReplicate={onFocusReplicate}
           />
         </div>
@@ -2392,6 +2387,8 @@ function CalculationMathStrip({
                   title={
                     group.status === "notSurveyed"
                       ? t("Not surveyed for this subject")
+                      : group.reason === "nullValue"
+                      ? t("Empty (null) {{column}}", { column: columnLabel })
                       : t("No {{within}} of nothing", {
                           within: withinLabel[math.within].toLowerCase(),
                         })

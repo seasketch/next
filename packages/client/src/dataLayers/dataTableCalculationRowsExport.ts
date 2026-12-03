@@ -1,9 +1,91 @@
 import Papa from "papaparse";
+import { DataTableAuditReplicateStatus } from "./dataTableQueryApi";
 
 export type CalculationRowsCsvColumn = {
   id: string;
   label: string;
 };
+
+export function formatCoverageInterval(
+  t: (key: string, options?: { [key: string]: unknown }) => string,
+  interval: { start: string; end: string | null } | null | undefined
+): string {
+  if (!interval) return "";
+  return interval.end
+    ? t("{{start}} to {{end}}", { start: interval.start, end: interval.end })
+    : t("from {{start}}", { start: interval.start });
+}
+
+/** Why a replicate is, or is not, part of the number. */
+export function replicateStatusSentence(
+  t: (key: string, options?: { [key: string]: unknown }) => string,
+  group: {
+    status: DataTableAuditReplicateStatus;
+    reason: string | null;
+    rowCount: number;
+    contributingRows: number;
+    coverageInterval?: { start: string; end: string | null } | null;
+  },
+  options: {
+    replicateWord: string;
+    subjectText: string;
+    withinLabel: string;
+    columnLabel: string;
+  }
+): string {
+  switch (group.status) {
+    case "zero":
+      return options.subjectText
+        ? t(
+            "Counts as 0. This {{unit}} was surveyed ({{rows}} rows passed the survey filters), and none of them matched {{subject}}.",
+            {
+              unit: options.replicateWord,
+              rows: group.rowCount,
+              subject: options.subjectText,
+            }
+          )
+        : t(
+            "Counts as 0. This {{unit}} was surveyed ({{rows}} rows), and none of them carried a {{column}} value.",
+            {
+              unit: options.replicateWord,
+              rows: group.rowCount,
+              column: options.columnLabel,
+            }
+          );
+    case "noValue":
+      return group.reason === "nullValue"
+        ? t(
+            "Left out. Matching rows had empty (null) {{column}}, so no observation value was recorded. This {{unit}} is not in the denominator.",
+            { column: options.columnLabel, unit: options.replicateWord }
+          )
+        : t(
+            "Left out. No rows matched, and there is no {{within}} of nothing. This {{unit}} is not in the denominator.",
+            {
+              within: options.withinLabel.toLowerCase(),
+              unit: options.replicateWord,
+            }
+          );
+    case "notSurveyed":
+      return group.coverageInterval
+        ? t(
+            "Left out. The coverage file says {{subject}} was surveyed here {{interval}}; this {{unit}} falls outside that.",
+            {
+              subject: options.subjectText,
+              interval: formatCoverageInterval(t, group.coverageInterval),
+              unit: options.replicateWord,
+            }
+          )
+        : t(
+            "Left out. The coverage file lists no period during which {{subject}} was surveyed here, so this {{unit}} is not surveyed.",
+            { subject: options.subjectText || "—", unit: options.replicateWord }
+          );
+    default:
+      return t(
+        "Counted. {{rows}} rows contributed, but none of them are on this page.",
+        { rows: group.contributingRows }
+      );
+  }
+}
 
 /**
  * CSV of the rows currently shown in the QA/QC table. Null and undefined

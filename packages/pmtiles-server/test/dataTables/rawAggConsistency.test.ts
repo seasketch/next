@@ -398,4 +398,46 @@ describe("raw-row output for the QA/QC rows modal", () => {
       parseQueryParams(new URLSearchParams("op=count&includeWhen=1"))
     ).toThrow(QueryError);
   });
+
+  it("keeps raw rowsMatched and replicate aggregates consistent when matching rows have null counts", async () => {
+    for (const site of ["CASPAR_3", "TEN_MILE_2"]) {
+      const surveyQs = `q.year=2015&q.site=${site}`;
+      const rawAll = await run(
+        piscoFile,
+        piscoMetadata,
+        `${surveyQs}&limit=10000`
+      );
+      const agg = await run(
+        piscoFile,
+        piscoMetadata,
+        `op=mean,sum,count&column=count&groupBy=site&replicateBy=zone,transect&within=sum` +
+          `&subjectColumn=classcode&v.classcode=STRPURAD&${surveyQs}&joinColumn=site&explain=1`
+      );
+      expect(agg.result.rowsMatched).toBe(rawAll.result.rowsMatched);
+
+      // Modal raw query promotes v.classcode=STRPURAD to q.classcode=STRPURAD.
+      const modalRaw = await run(
+        piscoFile,
+        piscoMetadata,
+        `${surveyQs}&q.classcode=STRPURAD&limit=10000`
+      );
+      const nonNullTotals = new Map<string, number>();
+      for (const row of modalRaw.result.rows as Row[]) {
+        if (typeof row.count === "number") {
+          const key = `${row.zone}|${row.transect}`;
+          nonNullTotals.set(key, (nonNullTotals.get(key) || 0) + row.count);
+        }
+      }
+      const group = agg.result.groups![0] as Row;
+      expect(group.count).toBe(nonNullTotals.size);
+      if (nonNullTotals.size === 0) {
+        expect(group.mean).toBeNull();
+        expect(group.sum).toBeNull();
+      } else {
+        const sum = [...nonNullTotals.values()].reduce((a, b) => a + b, 0);
+        expect(group.sum).toBe(sum);
+        expect(group.mean as number).toBeCloseTo(sum / nonNullTotals.size, 6);
+      }
+    }
+  });
 });
