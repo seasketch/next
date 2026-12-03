@@ -8,9 +8,10 @@
   "scripts": {
     "start": "http-server",
     "watch": "rollup -c rollup.config.js --watch",
-    "test": "jest",
+    "test": "vitest run",
     "docs": "rm -rf docs && npx typedoc",
-    "build": "tsc -b && rollup -c rollup.config.js"
+    "build": "tsc -b && npm run build:bundle",
+    "build:bundle": "node -e \"const fs=require('fs'),path=require('path');require('esbuild').buildSync({entryPoints:['dist/index.js'],bundle:true,platform:'browser',format:'iife',globalName:'MapBoxGLEsriSources',target:'es2020',minify:true,banner:{js:'/* eslint-disable */'},outfile:'dist/bundle.js'});fs.copyFileSync('dist/bundle.js',path.resolve(process.cwd(),'../client/public/screenshot-esri-sources.js'))\""
   },
   "repository": {
     "type": "git",

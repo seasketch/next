@@ -37,7 +37,13 @@ module.exports = {
         new WorkboxWebpackPlugin.InjectManifest({
           swSrc: path.resolve(__dirname, "src/service-worker.ts"),
           dontCacheBustURLsMatching: /\.[0-9a-f]{8}\./,
-          exclude: [/\.map$/, /asset-manifest\.json$/, /LICENSE/],
+          exclude: [
+            /\.map$/,
+            /asset-manifest\.json$/,
+            /LICENSE/,
+            /screenshot\.html$/,
+            /screenshot-esri-sources\.js$/,
+          ],
           additionalManifestEntries: [
             "/favicon.ico",
             "/fonts.css",

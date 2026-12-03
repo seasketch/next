@@ -66,6 +66,69 @@ export interface ArcGISFeatureLayerSourceOptions extends CustomGLSourceOptions {
    */
   autoFetchByteLimit?: number;
   cacheKey?: string;
+  /**
+   * Optional subset of attribute fields to request from the service instead of "*".
+   * The layer's OID field is automatically included so feature deduplication and
+   * pagination remain intact.
+   */
+  outFields?: string | string[];
+}
+
+export function resolveOutFieldsForLayer(
+  outFields: string | string[] | undefined,
+  layer?: {
+    objectIdField?: string;
+    fields?: { name: string; type: string }[];
+  }
+): string {
+  if (outFields === undefined || outFields === "*") {
+    return "*";
+  }
+  const requested = (
+    Array.isArray(outFields) ? outFields : outFields.split(",")
+  )
+    .map((f) => f.trim())
+    .filter((f) => f.length > 0);
+  if (requested.includes("*")) {
+    return "*";
+  }
+  const oidField =
+    layer?.objectIdField ||
+    layer?.fields?.find((f) => f.type === "esriFieldTypeOID")?.name;
+  if (layer?.fields && layer.fields.length > 0) {
+    const byLower: { [lower: string]: string } = {};
+    for (const f of layer.fields) {
+      byLower[f.name.toLowerCase()] = f.name;
+    }
+    const resolved: string[] = [];
+    const addCanonical = (candidate: string) => {
+      const canonical = byLower[candidate.toLowerCase()];
+      if (canonical && !resolved.includes(canonical)) {
+        resolved.push(canonical);
+      }
+    };
+    if (oidField) {
+      const canonicalOid = byLower[oidField.toLowerCase()] || oidField;
+      resolved.push(canonicalOid);
+    }
+    for (const req of requested) {
+      addCanonical(req);
+    }
+    return resolved.length > 0 ? resolved.join(",") : "*";
+  }
+  const fallback: string[] = [];
+  const pushUnique = (name: string) => {
+    if (
+      !fallback.some((existing) => existing.toLowerCase() === name.toLowerCase())
+    ) {
+      fallback.push(name);
+    }
+  };
+  pushUnique(oidField || "OBJECTID");
+  for (const req of requested) {
+    pushUnique(req);
+  }
+  return fallback.length > 0 ? fallback.join(",") : "*";
 }
 
 export function isFeatureLayerSource(
@@ -304,12 +367,18 @@ export default class ArcGISFeatureLayerSource
     }
   }
 
+  private getResolvedOutFields(): string {
+    const layer = this.layerMetadata?.layers.find((l) => l.id === this.layerId);
+    return resolveOutFieldsForLayer(this.options.outFields, layer);
+  }
+
   async getGLSource() {
     const { attribution } = await this.getComputedProperties();
+    const outFields = this.getResolvedOutFields();
     if (this.options.fetchStrategy === "raw") {
       return {
         type: "geojson",
-        data: urlForRawGeoJSONData(this.options.url, "*", 6),
+        data: urlForRawGeoJSONData(this.options.url, outFields, 6),
         attribution: attribution ? attribution : "",
       } as GeoJSONSourceRaw;
     } else {
@@ -387,10 +456,14 @@ export default class ArcGISFeatureLayerSource
       return;
     }
     try {
+      if (this.options.outFields !== undefined && !this.layerMetadata) {
+        await this.getMetadata();
+      }
+      const outFields = this.getResolvedOutFields();
       const data = await fetchFeatureCollection(
         this.options.url,
         6,
-        "*",
+        outFields,
         this.options.fetchStrategy === "raw"
           ? 120_000_000
           : this.options.autoFetchByteLimit ||
@@ -480,6 +553,10 @@ export default class ArcGISFeatureLayerSource
     }
     const { tiles, tolerance } =
       this.QuantizedVectorRequestManager.viewportDetails;
+    if (this.options.outFields !== undefined && !this.layerMetadata) {
+      await this.getMetadata();
+    }
+    const resolvedOutFields = this.getResolvedOutFields();
 
     const fc = {
       type: "FeatureCollection",
@@ -507,7 +584,7 @@ export default class ArcGISFeatureLayerSource
             const params = new URLSearchParams({
               f: this.tileFormat,
               geometry: JSON.stringify(extent),
-              outFields: "*",
+              outFields: resolvedOutFields,
               outSR: "4326",
               returnZ: "false",
               returnM: "false",
@@ -526,7 +603,13 @@ export default class ArcGISFeatureLayerSource
               geometryType: "esriGeometryEnvelope",
               inSR: "4326",
               ...this.options.queryParameters,
+              ...(this.options.outFields !== undefined
+                ? { outFields: resolvedOutFields }
+                : {}),
             });
+            const outFieldsParam = params.get("outFields") || "*";
+            const cacheKeySuffix =
+              outFieldsParam === "*" ? "" : `/${outFieldsParam}`;
             return fetchWithTTL(
               `${`${this.options.url}/query?${params.toString()}`}`,
               60 * 10,
@@ -534,7 +617,7 @@ export default class ArcGISFeatureLayerSource
               { signal: this.abortController?.signal },
               `${this.options.url}/query/tiled/${tilebelt.tileToQuadkey(
                 tile
-              )}/${params.get("f")}`
+              )}/${params.get("f")}${cacheKeySuffix}`
             )
               .then((response) =>
                 params.get("f") === "pbf"

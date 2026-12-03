@@ -584,6 +584,7 @@ export class ArcGISDynamicMapService
           const viewportBounds = bboxPolygon(viewPortBBox as BBox);
           if (!booleanIntersects(viewportBounds, serviceBounds)) {
             // Do nothing, viewport is outside service bounds
+            this._loading = false;
             return;
           }
         }
@@ -592,10 +593,12 @@ export class ArcGISDynamicMapService
         // @ts-ignore
         const currentUrl = source.url;
         if (currentUrl === url) {
+          this._loading = false;
           return;
         }
         // @ts-ignore Using a private member here
         if (source.url === url) {
+          this._loading = false;
           return;
         }
         source.updateImage({
@@ -603,10 +606,17 @@ export class ArcGISDynamicMapService
           coordinates,
         });
       } else {
-        // do nothing, source isn't added
+        this._loading = false;
       }
     }
   };
+
+  /**
+   * Immediately update the rendered export image for the current map viewport.
+   */
+  refresh() {
+    this.updateSource();
+  }
 
   private debouncedUpdateSource = () => {
     if (this.debounceTimeout) {
