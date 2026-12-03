@@ -15,7 +15,7 @@ interface DataTablesHandlerRequest {
 
 const client = new AWS.Lambda({
   region: process.env.AWS_REGION || "us-west-2",
-  httpOptions: { timeout: 60000 * 5.5 },
+  httpOptions: { timeout: 60000 * 15 },
 });
 
 export async function runDataTablesLambda(event: DataTablesHandlerRequest) {
@@ -77,11 +77,12 @@ export default async function processDataTableUpload(
        limit 1`,
       [jobId],
     );
-    // Organism enrichment batches Wikidata SPARQL and iNat id fetches.
-    // Leave 15 minutes for WoRMS per-id details on large class tables.
+    // Match DataTablesHandler Lambda's 15-minute execution timeout so large
+    // zero-populated CSV uploads, reindexing, and organism enrichment jobs
+    // are not marked timed out prematurely in project_background_jobs.
     const timeoutInterval = timeoutQ.rows[0]?.is_organism
       ? "15 minutes"
-      : "60 seconds";
+      : "15 minutes";
     await client.query(
       `update project_background_jobs set progress_message = 'processing', state = 'running', started_at = now(), timeout_at = timezone('utc', now()) + $2::interval where id = $1`,
       [jobId, timeoutInterval],

@@ -1,8 +1,14 @@
 import { dirSync } from "tmp";
 import * as path from "path";
-import { rewriteParquetClustered } from "./clusterParquet";
+import {
+  ClusterColumnHints,
+  SURVEY_EVENTS_SIDECAR_FILE,
+  rewriteParquetClustered,
+  writeSurveyEventsParquet,
+} from "./clusterParquet";
 import { copyFileSync, readFileSync, writeFileSync } from "fs";
 import {
+  ORGANISM_SIDECAR_FILES,
   isDataTableOrganismConfig,
   isDataTableTemporalConfig,
   isOrganismInfo,
@@ -18,6 +24,7 @@ import {
   getR2Object,
   getStagingObject,
   putObject,
+  siblingRemote,
   tryGetR2Object,
 } from "./remotes";
 import {
@@ -63,9 +70,12 @@ function clusterHintsFromTable(
     temporal?: unknown;
     additional_replicate_identifiers?: string[] | null;
     subject_column?: string | null;
+    visualization_columns?: string[] | null;
+    observation_detail_columns?: string[] | null;
   } | undefined,
   joinColumn: string,
-) {
+  organismCatalogPath?: string,
+): Omit<ClusterColumnHints, "columns"> {
   const temporal = configFromStoredTemporal(row?.temporal);
   return {
     joinColumn,
@@ -84,7 +94,59 @@ function clusterHintsFromTable(
     replicateColumns: Array.isArray(row?.additional_replicate_identifiers)
       ? row.additional_replicate_identifiers
       : undefined,
+    visualizationColumns: Array.isArray(row?.visualization_columns)
+      ? row.visualization_columns
+      : undefined,
+    detailColumns: Array.isArray(row?.observation_detail_columns)
+      ? row.observation_detail_columns
+      : undefined,
+    organismCatalogPath,
   };
+}
+
+async function tryDownloadOrganismCatalog(
+  sourceParquetRemote: string | null | undefined,
+  tmpDir: string,
+): Promise<string | undefined> {
+  if (!sourceParquetRemote) return undefined;
+  const catalogRemote = siblingRemote(
+    sourceParquetRemote,
+    ORGANISM_SIDECAR_FILES.catalog,
+  );
+  if (!catalogRemote) return undefined;
+  const localPath = path.join(tmpDir, "existing-organism-catalog.parquet");
+  const ok = await tryGetR2Object(catalogRemote, localPath);
+  return ok ? localPath : undefined;
+}
+
+async function writeAndUploadSurveyEvents(
+  parquetPath: string,
+  parquetTargetRemote: string,
+  tmpDir: string,
+  hints: Omit<ClusterColumnHints, "columns">,
+): Promise<void> {
+  const surveyEventsRemote = siblingRemote(
+    parquetTargetRemote,
+    SURVEY_EVENTS_SIDECAR_FILE,
+  );
+  if (!surveyEventsRemote) return;
+  const surveyEventsPath = path.join(tmpDir, SURVEY_EVENTS_SIDECAR_FILE);
+  const written = await writeSurveyEventsParquet(
+    parquetPath,
+    surveyEventsPath,
+    hints,
+  );
+  if (written) {
+    logDebug("survey-events sidecar written", {
+      rowCount: written.rowCount,
+      columnCount: written.columns.length,
+    });
+    await putObject(
+      surveyEventsPath,
+      surveyEventsRemote,
+      PARQUET_CONTENT_TYPE,
+    );
+  }
 }
 
 function defaultTableName(filename: string): string {
@@ -282,7 +344,9 @@ export default async function handleDataTableUpload(
       }
       const sourceQ = await pgClient.query(
         `select parquet_remote, column_stats_remote, source_parquet_remote,
-                join_column, required_filter_columns
+                join_column, required_filter_columns, temporal,
+                additional_replicate_identifiers, subject_column,
+                visualization_columns, observation_detail_columns
          from overlay_data_tables where id = $1`,
         [upload.reprocess_of_overlay_data_table_id],
       );
@@ -317,16 +381,21 @@ export default async function handleDataTableUpload(
         classCsvPath = path.join(tmpobj.name, "class.csv");
         await getStagingObject(classCsvPath, objectKey);
       }
+      const orgClusterHints = clusterHintsFromTable(
+        sourceQ.rows[0],
+        sourceQ.rows[0].join_column || joinColumn,
+      );
       const { organism } = await runOrganismEnrichment({
         parquetPath,
         parquetRemote: parquetTarget.remote,
         config: organismConfig,
-        joinColumn: sourceQ.rows[0].join_column || joinColumn,
-        requiredFilterColumns: Array.isArray(
-          sourceQ.rows[0].required_filter_columns
-        )
-          ? sourceQ.rows[0].required_filter_columns
-          : undefined,
+        joinColumn: orgClusterHints.joinColumn,
+        requiredFilterColumns: orgClusterHints.requiredFilterColumns,
+        subjectColumn: orgClusterHints.subjectColumn,
+        temporalColumns: orgClusterHints.temporalColumns,
+        replicateColumns: orgClusterHints.replicateColumns,
+        visualizationColumns: orgClusterHints.visualizationColumns,
+        detailColumns: orgClusterHints.detailColumns,
         classCsvPath,
         slug,
         sourceUuid,
@@ -388,19 +457,28 @@ export default async function handleDataTableUpload(
     if (isReprocess) {
       const sourceQ = await pgClient.query(
         `select name, join_column, overlay_join_column, parquet_remote,
-                source_parquet_remote, temporal, nodata_values,
+                source_parquet_remote, temporal, nodata_values, row_count,
                 required_filter_columns, organism,
-                additional_replicate_identifiers, subject_column
+                additional_replicate_identifiers, subject_column,
+                visualization_columns, observation_detail_columns
          from overlay_data_tables where id = $1`,
         [upload.reprocess_of_overlay_data_table_id],
       );
       if (!sourceQ.rows[0]?.parquet_remote) {
         throw new Error("Source data table parquet is missing");
       }
+      const existingCatalogPath = await tryDownloadOrganismCatalog(
+        sourceQ.rows[0].parquet_remote,
+        tmpobj.name,
+      );
       if (processingOptions.clusterOnly) {
         await updateProgress("running", "reindexing", 0.2);
         await getR2Object(sourceQ.rows[0].parquet_remote, parquetPath);
-        const clusterHints = clusterHintsFromTable(sourceQ.rows[0], joinColumn);
+        const clusterHints = clusterHintsFromTable(
+          sourceQ.rows[0],
+          joinColumn,
+          existingCatalogPath,
+        );
         await rewriteParquetClustered(parquetPath, clusterHints);
         const tableName =
           processingOptions.name ||
@@ -431,6 +509,12 @@ export default async function handleDataTableUpload(
           }
         }
         await copyOrganismSidecars(sourceQ.rows[0].parquet_remote, parquetTarget.remote);
+        await writeAndUploadSurveyEvents(
+          parquetPath,
+          parquetTarget.remote,
+          tmpobj.name,
+          clusterHints,
+        );
         const result = {
           uploadId,
           name: tableName,
@@ -465,7 +549,11 @@ export default async function handleDataTableUpload(
       copyFileSync(parquetPath, sourceParquetPath);
       let appliedNodata: DataTableNodataValue[] = nextNodata?.values ?? [];
       let rowCount = 0;
-      const clusterHints = clusterHintsFromTable(sourceQ.rows[0], joinColumn);
+      const clusterHints = clusterHintsFromTable(
+        sourceQ.rows[0],
+        joinColumn,
+        existingCatalogPath,
+      );
       if (nextNodata) {
         await updateProgress("running", "applying no-data values", 0.25);
         const nodataResult = await applyNodataValuesOnParquet(
@@ -539,6 +627,17 @@ export default async function handleDataTableUpload(
       await copyOrganismSidecars(
         sourceQ.rows[0].parquet_remote,
         parquetTarget.remote,
+      );
+      await writeAndUploadSurveyEvents(
+        parquetPath,
+        parquetTarget.remote,
+        tmpobj.name,
+        {
+          ...clusterHints,
+          temporalColumns: nextTemporal
+            ? sourceColumnNames(nextTemporal.sourceColumns)
+            : clusterHints.temporalColumns,
+        },
       );
       const result = {
         uploadId,
@@ -632,14 +731,29 @@ export default async function handleDataTableUpload(
     let appliedNodata: DataTableNodataValue[] = [];
     const sourceParquetPath = path.join(tmpobj.name, "source.parquet");
     copyFileSync(parquetPath, sourceParquetPath);
+    let uploadClusterHints: Omit<ClusterColumnHints, "columns"> = {
+      joinColumn,
+    };
     if (upload.replace_overlay_data_table_id) {
       const prevQ = await pgClient.query(
         `select temporal, nodata_values, parquet_remote,
-                required_filter_columns, organism
+                required_filter_columns, organism,
+                additional_replicate_identifiers, subject_column,
+                visualization_columns, observation_detail_columns
          from overlay_data_tables where id = $1`,
         [upload.replace_overlay_data_table_id],
       );
-      const replaceClusterHints = clusterHintsFromTable(prevQ.rows[0], joinColumn);
+      const prevCatalogPath = await tryDownloadOrganismCatalog(
+        prevQ.rows[0]?.parquet_remote,
+        tmpobj.name,
+      );
+      const replaceClusterHints = clusterHintsFromTable(
+        prevQ.rows[0],
+        joinColumn,
+        prevCatalogPath,
+      );
+      uploadClusterHints = replaceClusterHints;
+      let rewroteParquet = false;
       const prevNodata =
         jobNodata || configFromStoredNodata(prevQ.rows[0]?.nodata_values);
       if (prevNodata && prevNodata.values.length > 0) {
@@ -650,6 +764,7 @@ export default async function handleDataTableUpload(
           [joinColumn],
           replaceClusterHints,
         );
+        rewroteParquet = true;
         appliedNodata = nodataResult.values;
         logDebug("csv replace applied nodata values", {
           values: appliedNodata,
@@ -675,7 +790,12 @@ export default async function handleDataTableUpload(
               prevConfig,
               replaceClusterHints,
             );
+            rewroteParquet = true;
             derivedTemporal = derived.temporal;
+            uploadClusterHints = {
+              ...replaceClusterHints,
+              temporalColumns: sourceColumnNames(prevConfig.sourceColumns),
+            };
             logDebug("csv replace re-derived temporal columns", {
               parseableCount: derived.parseableCount,
               unparseableCount: derived.unparseableCount,
@@ -688,6 +808,9 @@ export default async function handleDataTableUpload(
             });
           }
         }
+      }
+      if (!rewroteParquet) {
+        await rewriteParquetClustered(parquetPath, replaceClusterHints);
       }
     }
 
@@ -746,6 +869,12 @@ export default async function handleDataTableUpload(
     await putObject(sourceParquetPath, sourceTarget.remote, PARQUET_CONTENT_TYPE);
     await putObject(parquetPath, parquetTarget.remote, PARQUET_CONTENT_TYPE);
     await putObject(statsPath, statsTarget.remote, JSON_CONTENT_TYPE);
+    await writeAndUploadSurveyEvents(
+      parquetPath,
+      parquetTarget.remote,
+      tmpobj.name,
+      uploadClusterHints,
+    );
     if (upload.replace_overlay_data_table_id) {
       const prevRemoteQ = await pgClient.query(
         `select parquet_remote from overlay_data_tables where id = $1`,

@@ -16,8 +16,7 @@ import {
 import { all, run, withDuckDb } from "./duckDb";
 import {
   ClusterColumnHints,
-  clusterColumns,
-  copyObservationsParquetSql,
+  copyObservationsClustered,
 } from "./clusterParquet";
 
 function escapePath(path: string): string {
@@ -285,11 +284,11 @@ export async function deriveWhenColumnsOnParquet(
       requiredFilterColumns: clusterHints?.requiredFilterColumns,
       temporalColumns: sourceColumnNames(config.sourceColumns),
       replicateColumns: clusterHints?.replicateColumns,
+      visualizationColumns: clusterHints?.visualizationColumns,
+      detailColumns: clusterHints?.detailColumns,
+      organismCatalogPath: clusterHints?.organismCatalogPath,
     };
-    await run(
-      conn,
-      copyObservationsParquetSql(parquetPath, clusterColumns(hints)),
-    );
+    await copyObservationsClustered(conn, parquetPath, hints);
 
     const defaultView =
       config.defaultViewResolution || nativeResolution;
