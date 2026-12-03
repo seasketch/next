@@ -6,7 +6,6 @@ import {
   piiRiskBadgeClass,
   piiRiskCategoryLabel,
   piiRiskDetected,
-  piiRiskPercent,
 } from "../piiGeostatsDisplay";
 import { getAttributeValues } from "./extensions/glStyleAutocomplete";
 import {
@@ -256,7 +255,7 @@ function AttributeCard({
   t: TFunction<"admin:data">;
 }) {
   const hasPii = piiRiskDetected(attribute.piiRisk);
-  const pct = piiRiskPercent(attribute.piiRisk);
+  const pct = Math.round((attribute.piiRisk ?? 0) * 100);
   const categoriesText =
     attribute.piiRiskCategories && attribute.piiRiskCategories.length > 0
       ? attribute.piiRiskCategories

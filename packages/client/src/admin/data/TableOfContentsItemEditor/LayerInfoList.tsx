@@ -30,7 +30,7 @@ import {
 import RasterInfoModal, { RasterInfoHistogram } from "../RasterInfoModal";
 import Spinner from "../../../components/Spinner";
 import CustomizeTilesModal from "../CustomizeTilesModal";
-import { piiRiskPercent, piiRiskToneClass } from "../piiGeostatsDisplay";
+import { piiRiskToneClass } from "../piiGeostatsDisplay";
 import useCurrentProjectMetadata from "../../../useCurrentProjectMetadata";
 import { withHostedAuthParams } from "../../../dataLayers/tilesAuth";
 
@@ -290,7 +290,7 @@ export default function LayerInfoList({
                       />
                       <span>
                         {t("PII {{pct}}%", {
-                          pct: piiRiskPercent(columnStats.maxPiiRisk),
+                          pct: Math.round(columnStats.maxPiiRisk * 100),
                         })}
                       </span>
                     </span>

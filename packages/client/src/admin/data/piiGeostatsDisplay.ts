@@ -46,11 +46,6 @@ export function piiRiskDetected(piiRisk: number | undefined): boolean {
   return piiRisk !== undefined && piiRisk > 0;
 }
 
-/** Integer percentage (0–100) for displaying a 0–1 PII risk score. */
-export function piiRiskPercent(piiRisk: number | undefined): number {
-  return Math.round((piiRisk ?? 0) * 100);
-}
-
 /** Background + text only (e.g. layer-details segmented segment). */
 export function piiRiskToneClass(piiRisk: number | undefined): string {
   const r = piiRisk ?? 0;
