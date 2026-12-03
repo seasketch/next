@@ -26,6 +26,9 @@ export async function withDuckDb<T>(
   const spillDir = mkdtempSync(path.join(tmpdir(), "duckdb-spill-"));
   const instance = await DuckDBInstance.create(":memory:", {
     temp_directory: spillDir,
+    // Inside cgroup-limited containers (AWS Lambda 8 GB / K8s pods), DuckDB
+    // otherwise sizes its buffer pool from host RAM and OOMs before spilling.
+    memory_limit: process.env.DUCKDB_MEMORY_LIMIT || "2GB",
   });
   const conn = await instance.connect();
   try {

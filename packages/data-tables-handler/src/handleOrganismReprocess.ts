@@ -9,7 +9,12 @@ import {
   type DataTableOrganismConfig,
 } from "@seasketch/geostats-types";
 import { all, run, withDuckDb } from "./duckDb";
-import { rewriteParquetClustered } from "./clusterParquet";
+import {
+  ClusterColumnHints,
+  SURVEY_EVENTS_SIDECAR_FILE,
+  rewriteParquetClustered,
+  writeSurveyEventsParquet,
+} from "./clusterParquet";
 
 /** Survey coverage sidecar, read by the query worker beside data.parquet. */
 export const COVERAGE_SIDECAR_FILE = "coverage.json";
@@ -211,6 +216,11 @@ export async function runOrganismEnrichment(options: {
   tmpDir: string;
   joinColumn?: string | null;
   requiredFilterColumns?: string[] | null;
+  subjectColumn?: string | null;
+  temporalColumns?: string[] | null;
+  replicateColumns?: string[] | null;
+  visualizationColumns?: string[] | null;
+  detailColumns?: string[] | null;
   updateProgress: (
     state: "running",
     message: string,
@@ -346,15 +356,47 @@ export async function runOrganismEnrichment(options: {
   await putObject(previewPath, previewRemote, JSON_CONTENT_TYPE);
 
   await options.updateProgress("running", "clustering table", 0.92);
-  const cluster = await rewriteParquetClustered(options.parquetPath, {
+  const clusterHints: Omit<ClusterColumnHints, "columns"> = {
     organismColumn: options.config.column,
+    subjectColumn: options.subjectColumn || options.config.column,
     joinColumn: options.joinColumn,
     requiredFilterColumns: options.requiredFilterColumns,
-  });
+    temporalColumns: options.temporalColumns,
+    replicateColumns: options.replicateColumns,
+    visualizationColumns: options.visualizationColumns,
+    detailColumns: options.detailColumns,
+    organismCatalogPath: catalogPath,
+  };
+  const cluster = await rewriteParquetClustered(
+    options.parquetPath,
+    clusterHints
+  );
   // eslint-disable-next-line no-console
   console.log(
     `[data-tables-handler] clustered data.parquet by ${cluster.join(", ") || "(none)"}`
   );
+  const surveyEventsRemote = siblingRemote(
+    tableRemote,
+    SURVEY_EVENTS_SIDECAR_FILE
+  );
+  if (surveyEventsRemote) {
+    const surveyEventsPath = path.join(
+      options.tmpDir,
+      SURVEY_EVENTS_SIDECAR_FILE
+    );
+    const surveyEvents = await writeSurveyEventsParquet(
+      options.parquetPath,
+      surveyEventsPath,
+      clusterHints
+    );
+    if (surveyEvents) {
+      await putObject(
+        surveyEventsPath,
+        surveyEventsRemote,
+        PARQUET_CONTENT_TYPE
+      );
+    }
+  }
 
   return {
     organism: organismInfoFromConfig(

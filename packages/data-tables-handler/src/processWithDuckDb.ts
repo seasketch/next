@@ -14,11 +14,7 @@ import {
   nullstrOption,
 } from "./inferCsvColumnPlans";
 import { all, run, withDuckDb } from "./duckDb";
-import {
-  clusterColumns,
-  copyObservationsParquetSql,
-  quoteIdent,
-} from "./clusterParquet";
+import { copyObservationsClustered } from "./clusterParquet";
 
 function escapePath(path: string): string {
   return path.replace(/'/g, "''");
@@ -106,10 +102,7 @@ export async function processCsvWithDuckDb(
       columns: headers,
       joinColumn: options.joinColumn,
     };
-    await run(
-      conn,
-      copyObservationsParquetSql(parquetPath, clusterColumns(clusterHints)),
-    );
+    await copyObservationsClustered(conn, parquetPath, clusterHints);
 
     return { rowCount, headers };
   });
@@ -204,23 +197,20 @@ export async function filterParquetByJoinValues(
       );
       const beforeCount = beforeRows[0]?.count ?? 0;
 
+      await run(
+        conn,
+        `CREATE OR REPLACE TABLE observations AS
+         SELECT * FROM read_parquet('${escapePath(parquetPath)}')
+         WHERE CAST("${col}" AS VARCHAR) IN (${inList})`,
+      );
       const schema = await all<{ column_name: string }>(
         conn,
-        `SELECT column_name FROM (DESCRIBE SELECT * FROM read_parquet('${escapePath(parquetPath)}'))`,
+        `SELECT column_name FROM information_schema.columns WHERE table_name = 'observations' ORDER BY ordinal_position`,
       );
-      const cluster = clusterColumns({
+      await copyObservationsClustered(conn, filteredPath, {
         columns: schema.map((row) => row.column_name),
         joinColumn,
       });
-      const order = cluster.map(quoteIdent).join(", ");
-      const orderSql = order ? ` ORDER BY ${order}` : "";
-      await run(
-        conn,
-        `COPY (
-          SELECT * FROM read_parquet('${escapePath(parquetPath)}')
-          WHERE CAST("${col}" AS VARCHAR) IN (${inList})${orderSql}
-        ) TO '${escapePath(filteredPath)}' (FORMAT PARQUET, ROW_GROUP_SIZE 122880)`,
-      );
 
       const afterRows = await all<{ count: number }>(
         conn,

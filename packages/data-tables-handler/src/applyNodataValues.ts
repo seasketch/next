@@ -7,8 +7,7 @@ import { WHEN_END_COLUMN, WHEN_START_COLUMN } from "@seasketch/geostats-types";
 import { all, run, withDuckDb } from "./duckDb";
 import {
   ClusterColumnHints,
-  clusterColumns,
-  copyObservationsParquetSql,
+  copyObservationsClustered,
 } from "./clusterParquet";
 
 function escapePath(path: string): string {
@@ -121,11 +120,11 @@ export async function applyNodataValuesOnParquet(
       requiredFilterColumns: clusterHints?.requiredFilterColumns,
       temporalColumns: clusterHints?.temporalColumns,
       replicateColumns: clusterHints?.replicateColumns,
+      visualizationColumns: clusterHints?.visualizationColumns,
+      detailColumns: clusterHints?.detailColumns,
+      organismCatalogPath: clusterHints?.organismCatalogPath,
     };
-    await run(
-      conn,
-      copyObservationsParquetSql(parquetPath, clusterColumns(hints)),
-    );
+    await copyObservationsClustered(conn, parquetPath, hints);
     return {
       rowCount: counts[0]?.total ?? 0,
       values: sentinels,

@@ -247,6 +247,22 @@ export function compileFilters(
   return compiledFilters;
 }
 
+const compiledValueSets = new WeakMap<
+  CompiledFilter,
+  ReadonlySet<string | number | boolean>
+>();
+
+function filterValueSet(
+  filter: CompiledFilter
+): ReadonlySet<string | number | boolean> {
+  let set = compiledValueSets.get(filter);
+  if (!set) {
+    set = new Set(filter.values ?? []);
+    compiledValueSets.set(filter, set);
+  }
+  return set;
+}
+
 /**
  * Normalizes a runtime or statistics value into something directly comparable
  * with compiled filter values (number | string | boolean), or null.
@@ -266,11 +282,11 @@ export function matchesCompiledFilter(
     case "neq":
       return value !== null && value !== filter.value;
     case "in":
-      return value !== null && filter.values!.includes(value);
+      return value !== null && filterValueSet(filter).has(value);
     case "notIn":
       // Rows to ignore name specific values. A blank cell is not one of
       // them, so it stays.
-      return value === null || !filter.values!.includes(value);
+      return value === null || !filterValueSet(filter).has(value);
     case "gt":
       return value !== null && value > filter.value!;
     case "gte":
@@ -409,7 +425,7 @@ function rowGroupMayMatch(
         return !(
           nullCount === 0 &&
           min === max &&
-          filter.values!.includes(min)
+          filterValueSet(filter).has(min)
         );
       }
       return !(

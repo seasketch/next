@@ -4,6 +4,7 @@ import { ByteBudgetCache, createBlockReader } from "./blockReader";
 /** Raw parquet bytes, keyed by file version. Persists for the isolate lifetime. */
 const BLOCK_MEMORY_BUDGET = 32 * 1024 * 1024;
 const blockMemory = new ByteBudgetCache(BLOCK_MEMORY_BUDGET);
+const blockInflight = new Map<string, Promise<ArrayBuffer>>();
 
 interface FileStat {
   byteLength: number;
@@ -66,6 +67,7 @@ export async function openR2File(
     byteLength,
     cacheId: `${key}@${etag}`,
     memory: blockMemory,
+    inflight: blockInflight,
     fetchRange: async (start, end) => {
       const body = await bucket.get(key, {
         range: { offset: start, length: end - start },
