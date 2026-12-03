@@ -2,6 +2,11 @@ name = "esri-feature-layer-to-geojson"
 main = "src/index.ts"
 compatibility_date = "2024-01-29"
 
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
 
 # Variable bindings. These are arbitrary, plaintext strings (similar to environment variables)
 # Note: Use secrets to store sensitive data.
@@ -10,5 +15,8 @@ compatibility_date = "2024-01-29"
 # 5MB before we start streaming the response
 STREAMING_RESPONSE_BYTES_THRESHOLD = 5242880
 STREAMING_RESPONSE_PAGES_THRESHOLD = 3
-SEASKETCH_UPLOADS_BUCKET = "seasketchdatauploadsstack-datauploadsc425e6ec-19dy2qeadbihs"
-SEASKETCH_UPLOADS_REGION = "us-west-2"
+
+[[r2_buckets]]
+binding = "SPATIAL_UPLOADS_BUCKET"
+bucket_name = "ssn-spatial-uploads-tmp"
+preview_bucket_name = "ssn-spatial-uploads-tmp-local"

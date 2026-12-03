@@ -1,35 +1,14 @@
 import { fetchFeatures, getLayerName } from "./fetchFeatures";
 import { FeatureCollectionBuffer } from "./featureCollectionBuffer";
 import { Deferred } from "./Deferred";
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { Upload } from "@aws-sdk/lib-storage";
+import { uploadStreamToR2 } from "./r2Upload";
 
-interface Env {
-  STREAMING_RESPONSE_BYTES_THRESHOLD: number;
-  STREAMING_RESPONSE_PAGES_THRESHOLD: number;
-  SEASKETCH_UPLOADS_ACCESS_KEY_ID: string;
-  SEASKETCH_UPLOADS_SECRET_ACCESS_KEY: string;
-  SEASKETCH_UPLOADS_BUCKET: string;
-  SEASKETCH_UPLOADS_REGION: string;
-}
-
-let client: S3Client;
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-    // return with cache if possible
-    // const cachedResponse = await caches.default.match(request);
-    // if (cachedResponse) {
-    //   return cachedResponse;
-    // }
-    if (!client) {
-      client = new S3Client({
-        region: env.SEASKETCH_UPLOADS_REGION,
-        credentials: {
-          accessKeyId: env.SEASKETCH_UPLOADS_ACCESS_KEY_ID,
-          secretAccessKey: env.SEASKETCH_UPLOADS_SECRET_ACCESS_KEY,
-        },
-      });
-    }
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<Response> {
     if (request.method !== "GET") {
       return new Response("Only GET requests are supported", {
         status: 405,
@@ -44,6 +23,7 @@ export default {
     }
     const includeAttachments = params.get("includeAttachments") === "true";
     const store = params.get("store") === "true";
+
     // Exclude requests from unauthorized origins
     const referer = request.headers.get("referer");
     if (referer) {
@@ -57,16 +37,113 @@ export default {
         });
       }
     }
-    // fetch the layer name from service metadata and use it as the filename.
+
+    // Fetch the layer name from service metadata and use it as the filename.
     let layerName = params.get("download");
     if (!layerName) {
       try {
         layerName = await getLayerName(location);
-      } catch (e: any) {
-        return new Response(e.toString(), {
+      } catch (e: unknown) {
+        return new Response(e instanceof Error ? e.toString() : String(e), {
           status: 500,
         });
       }
+    }
+
+    if (store) {
+      const safeLayerName = layerName.replace(/[/\\]+/g, "-");
+      const key = `${crypto.randomUUID()}/${safeLayerName}.geojson.json`;
+      const { readable, writable } = new TransformStream<
+        Uint8Array,
+        Uint8Array
+      >();
+      const writer = writable.getWriter();
+      const encoder = new TextEncoder();
+      let fetchError: unknown = null;
+
+      const uploadPromise = uploadStreamToR2(
+        env.SPATIAL_UPLOADS_BUCKET,
+        key,
+        readable,
+        { contentType: "application/json" }
+      );
+
+      const producerPromise = (async () => {
+        try {
+          await writer.write(
+            encoder.encode(`{"type":"FeatureCollection","features":[`)
+          );
+          let hasWrittenFeature = false;
+          const pages = fetchFeatures(location, { includeAttachments });
+          while (true) {
+            let next: IteratorResult<{
+              features: unknown[];
+              pagesFetched: number;
+            }>;
+            try {
+              next = await pages.next();
+            } catch (e) {
+              fetchError = e;
+              throw e;
+            }
+            if (next.done) {
+              break;
+            }
+            const page = next.value;
+            if (page.features.length > 0) {
+              const prefix = hasWrittenFeature ? "," : "";
+              const body = JSON.stringify(page.features).slice(1, -1);
+              await writer.write(encoder.encode(prefix + body));
+              hasWrittenFeature = true;
+            }
+          }
+          await writer.write(encoder.encode(`]}`));
+          await writer.close();
+        } catch (e) {
+          await writer.abort(e).catch(() => {});
+          throw e;
+        }
+      })();
+
+      const [producerResult, uploadResult] = await Promise.allSettled([
+        producerPromise,
+        uploadPromise,
+      ]);
+
+      if (
+        producerResult.status === "rejected" ||
+        uploadResult.status === "rejected"
+      ) {
+        const failure =
+          fetchError ??
+          (uploadResult.status === "rejected"
+            ? uploadResult.reason
+            : producerResult.status === "rejected"
+              ? producerResult.reason
+              : new Error("Unknown export failure"));
+        const errorMessage =
+          failure instanceof Error && failure.message
+            ? failure.message
+            : "Failed to complete retrieval of features from ArcGIS server.";
+        console.error(
+          JSON.stringify({
+            message: "esri feature layer export to R2 failed",
+            location,
+            key,
+            error: errorMessage,
+          })
+        );
+        return new Response(errorMessage, {
+          status: fetchError ? 400 : 500,
+        });
+      }
+
+      return new Response(JSON.stringify({ key }), {
+        headers: {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+        },
+      });
     }
 
     const headers = {
@@ -77,7 +154,10 @@ export default {
     };
 
     // Setup streams and buffers for handling paged feature data
-    const { readable, writable } = new TransformStream();
+    const { readable, writable } = new TransformStream<
+      Uint8Array,
+      Uint8Array
+    >();
     const writer = writable.getWriter();
     // The collection will buffer features in memory until the thresholds are
     // met, while also streaming data to the TransformStream.
@@ -87,39 +167,7 @@ export default {
       env.STREAMING_RESPONSE_PAGES_THRESHOLD
     );
 
-    let upload: Promise<Response> | undefined;
-    if (store) {
-      const Key = `${crypto.randomUUID()}/${layerName}.geojson.json`;
-      const command = new PutObjectCommand({
-        Bucket: env.SEASKETCH_UPLOADS_BUCKET,
-        Key,
-        Body: readable,
-      });
-      upload = new Upload({
-        client,
-        params: {
-          Bucket: env.SEASKETCH_UPLOADS_BUCKET,
-          Key,
-          Body: readable,
-        },
-      })
-        .done()
-        .then((result) => {
-          return new Response(
-            JSON.stringify({
-              key: Key,
-            }),
-            {
-              headers: {
-                "content-type": "application/json",
-                "cache-control": "public, max-age=10800",
-              },
-            }
-          );
-        });
-    }
-
-    // Represent the response as a deffered promise so that the function can
+    // Represent the response as a deferred promise so that the function can
     // return the response only after it is determined whether to return a
     // streaming response or to buffer the entire feature collection in memory
     // first.
@@ -135,11 +183,7 @@ export default {
             includeAttachments,
           })) {
             // If thresholds are met, immediately return a streaming response
-            if (
-              !deferred.isResolved &&
-              collection.overStreamingThreshold() &&
-              !upload
-            ) {
+            if (!deferred.isResolved && collection.overStreamingThreshold()) {
               deferred.resolve!(
                 new Response(readable, {
                   headers,
@@ -151,12 +195,14 @@ export default {
           // After paging through all features, if a streaming response has not
           // been returned yet, resolve a response with the entire feature
           // collection buffered in memory.
-          if (!deferred.isResolved && !upload) {
+          if (!deferred.isResolved) {
+            const body = collection.toJSON();
+            const byteLength = collection.encoder.encode(body).byteLength;
             return deferred.resolve!(
-              new Response(collection.toJSON(), {
+              new Response(body, {
                 headers: {
                   ...headers,
-                  "content-length": collection.contentLength.toString(),
+                  "content-length": byteLength.toString(),
                   "x-seasketch-pages": collection.pagesFetched.toString(),
                 },
               })
@@ -167,39 +213,41 @@ export default {
             collection.finish();
             return writer.close();
           }
-        } catch (e: any) {
+        } catch (e: unknown) {
           let errorMessage =
             "Failed to complete retrieval of features from ArcGIS server. ";
-          if (e && "message" in e) {
-            errorMessage = e.message.toString();
+          if (e instanceof Error && e.message) {
+            errorMessage = e.message;
           }
           if (!deferred.isResolved) {
-            // can return a more helpful error message here
             deferred.resolve!(
               new Response(errorMessage, {
                 status: 400,
               })
             );
           } else {
-            throw new Error(errorMessage);
+            await writer.abort(e).catch(() => {});
+            console.error(
+              JSON.stringify({
+                message: "esri feature layer streaming response failed",
+                location,
+                error: errorMessage,
+              })
+            );
           }
         }
       })()
     );
 
-    if (upload) {
-      const response = await upload;
-      caches.default.put(request, response.clone());
-      return response;
-    } else {
-      // Only return a response after the deferred promise has been resolved.
-      // This may be a streaming response, in which case the waitUntil call
-      // will keep the worker open until the streaming response is complete.
-      // Or, it may be a buffered response, in which case the worker will
-      // close after the response is returned.
-      const response = await deferred.promise;
-      caches.default.put(request, response.clone());
-      return response;
+    // Only return a response after the deferred promise has been resolved.
+    // This may be a streaming response, in which case the waitUntil call
+    // will keep the worker open until the streaming response is complete.
+    // Or, it may be a buffered response, in which case the worker will
+    // close after the response is returned.
+    const response = await deferred.promise;
+    if (response.ok) {
+      ctx.waitUntil(caches.default.put(request, response.clone()));
     }
+    return response;
   },
-};
+} satisfies ExportedHandler<Env>;
