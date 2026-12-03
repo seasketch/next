@@ -41,7 +41,18 @@ export interface ReplicateBucket {
   replicateValues: unknown[];
   scope: { [column: string]: string };
   rowCount: number;
+  /**
+   * True when at least one registered row in this replicate carried a numeric
+   * value in `column` or matched `effortMarkers` (or when `column` is unset).
+   */
+  hasObservedRow?: boolean;
   valueCount: number;
+  /** Non-effort rows matching all contribution filters whose `column` value was null. */
+  nullValueCount?: number;
+  /** Non-effort rows matching subject filters with a numeric `column` value. */
+  subjectValueCount?: number;
+  /** Non-effort rows matching subject filters whose `column` value was null. */
+  subjectNullCount?: number;
   sum: number;
   min: number | null;
   max: number | null;
@@ -84,7 +95,11 @@ export function ensureReplicate(
       replicateValues,
       scope,
       rowCount: 0,
+      hasObservedRow: true,
       valueCount: 0,
+      nullValueCount: 0,
+      subjectValueCount: 0,
+      subjectNullCount: 0,
       sum: 0,
       min: null,
       max: null,
@@ -100,6 +115,10 @@ export function addReplicateValue(bucket: ReplicateBucket, value: number) {
   bucket.sum += value;
   if (bucket.min === null || value < bucket.min) bucket.min = value;
   if (bucket.max === null || value > bucket.max) bucket.max = value;
+}
+
+export function addReplicateNullValue(bucket: ReplicateBucket) {
+  bucket.nullValueCount = (bucket.nullValueCount ?? 0) + 1;
 }
 
 export type ExcludedBy = "subject" | "detail" | "effort" | null;
@@ -363,18 +382,19 @@ export function finalizeReplicates(options: {
 
   for (const bucket of options.replicates.values()) {
     const reducedValue = reduced(options.within, bucket);
+    // An explicit null in the measure column means no observation value was
+    // recorded (e.g. taxon not sampled or protocol not followed), not an absent
+    // observation to zero-fill. Leave the replicate out of the denominator
+    // whenever matching rows (or the entire replicate) carried only null values.
+    const hasNullOnlyObservation =
+      options.hasColumn &&
+      ((bucket.nullValueCount ?? 0) > 0 ||
+        ((bucket.subjectNullCount ?? 0) > 0 &&
+          (bucket.subjectValueCount ?? 0) === 0) ||
+        bucket.hasObservedRow === false);
     const resolved =
-      reducedValue === null
-        ? resolveEmptyReplicate({
-            within: options.within,
-            coverageMode: options.coverageMode,
-            subject,
-            scope: bucket.scope,
-            whenStart: bucket.whenStart,
-            whenEnd: bucket.whenEnd,
-            coverage: options.coverage,
-          })
-        : {
+      reducedValue !== null
+        ? {
             status: "counted" as const,
             value: reducedValue,
             reason: null,
@@ -392,7 +412,23 @@ export function finalizeReplicates(options: {
                     bucket.whenEnd
                   ).interval
                 : null,
-          };
+          }
+        : hasNullOnlyObservation
+        ? {
+            status: "noValue" as const,
+            value: null,
+            reason: "nullValue",
+            coverageInterval: null,
+          }
+        : resolveEmptyReplicate({
+            within: options.within,
+            coverageMode: options.coverageMode,
+            subject,
+            scope: bucket.scope,
+            whenStart: bucket.whenStart,
+            whenEnd: bucket.whenEnd,
+            coverage: options.coverage,
+          });
 
     if (options.explain) {
       const key: { [column: string]: unknown } = {};

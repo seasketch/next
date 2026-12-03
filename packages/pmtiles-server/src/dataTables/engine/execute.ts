@@ -28,6 +28,7 @@ import {
 import type { CoverageIndex } from "@seasketch/geostats-types";
 import {
   ExplainedReplicate,
+  addReplicateNullValue,
   addReplicateValue,
   contributionExclusion,
   finalizeReplicates,
@@ -145,6 +146,7 @@ type RosterEntry = {
   replicateValues: unknown[];
   scope: { [column: string]: string };
   rowCount: number;
+  hasObservedRow: boolean;
 };
 type ReplicateRoster = {
   entries: Map<string, RosterEntry>;
@@ -156,6 +158,11 @@ const rosterCache = new ByteBudgetCache<ReplicateRoster>(ROSTER_BUDGET);
 
 export const SURVEY_EVENTS_SIDECAR_FILE = "survey-events.parquet";
 export const SURVEY_ROW_COUNT_COLUMN = "_survey_row_count";
+export const SURVEY_OBS_PREFIX = "_survey_obs_";
+
+export function surveyObservedColumn(column: string): string {
+  return `${SURVEY_OBS_PREFIX}${column}`;
+}
 
 export interface SurveyEventsSource {
   file: AsyncBuffer;
@@ -693,8 +700,24 @@ async function executeReplicateQuery(
     );
   }
 
+  const markers = new Set(query.effortMarkers);
+  const checkEffort = markers.size > 0;
+  // A nothing-seen value names a subject placeholder such as NO_ORG. The
+  // same word in a detail column ("Not recorded" as a shell type) describes
+  // a real observation, so only the subject column is checked.
+  const effortColumns = checkEffort
+    ? [query.subjectColumn].filter(
+        (name): name is string => Boolean(name) && plan.columns.has(name!)
+      )
+    : [];
+
   const keyColumns = [...query.groupBy, ...query.replicateBy];
-  const rosterKey = cacheKey
+  const needsExactObservedRow =
+    aggColumn !== null && (within !== "mean" || query.explain);
+  const planGuaranteesObserved =
+    !aggColumn ||
+    spansGuaranteeNumericAgg(metadata, plan.spans, aggColumn, aggKind);
+  const baseRosterKey = cacheKey
     ? [
         cacheKey,
         keyColumns.join(","),
@@ -703,8 +726,20 @@ async function executeReplicateQuery(
         plan.when ? `${plan.when.startSec}-${plan.when.endSec}` : "",
       ].join("|")
     : null;
+  const exactRosterKey = baseRosterKey
+    ? planGuaranteesObserved
+      ? `${baseRosterKey}|obs:all`
+      : `${baseRosterKey}|obs:${aggColumn}|${effortColumns.join(",")}|${query.effortMarkers.join(",")}`
+    : null;
+  const unneededRosterKey =
+    baseRosterKey && !needsExactObservedRow
+      ? `${baseRosterKey}|obs:unneeded`
+      : null;
 
-  let roster = rosterKey ? rosterCache.get(rosterKey) : undefined;
+  let roster = exactRosterKey ? rosterCache.get(exactRosterKey) : undefined;
+  if (!roster && unneededRosterKey) {
+    roster = rosterCache.get(unneededRosterKey);
+  }
   let rowsScanned = 0;
   if (!roster) {
     const sidecar =
@@ -713,16 +748,21 @@ async function executeReplicateQuery(
         : options.loadSurveyEvents
         ? await options.loadSurveyEvents()
         : null;
-    if (
-      sidecar &&
-      canUseSurveyEventsSidecar({
-        sidecarMetadata: sidecar.metadata,
-        plan,
-        keyColumns,
-        scopeColumns,
-        hasWhenColumns,
-      })
-    ) {
+    const sidecarMode = sidecar
+      ? resolveSurveyEventsSidecar({
+          sidecarMetadata: sidecar.metadata,
+          plan,
+          keyColumns,
+          scopeColumns,
+          hasWhenColumns,
+          aggColumn,
+          checkEffort,
+          planGuaranteesObserved,
+          needsExactObservedRow,
+        })
+      : null;
+    let cacheUnderKey = exactRosterKey;
+    if (sidecar && sidecarMode) {
       const surveyColumns = columnsFromMetadata(sidecar.metadata);
       const surveyPruned = await pruneRowGroups(
         sidecar.metadata,
@@ -744,22 +784,38 @@ async function executeReplicateQuery(
         cacheKey ? `${cacheKey}#survey` : undefined
       );
       roster = await registerReplicates({
+        metadata: sidecar.metadata,
         plan: surveyPlan,
         readColumn: surveyReadColumn,
         keyColumns,
         groupByCount: query.groupBy.length,
         scopeColumns,
         hasWhenColumns,
+        aggColumn: null,
+        aggKind: undefined,
+        effortColumns: [],
+        markers,
         weightColumn: SURVEY_ROW_COUNT_COLUMN,
+        observedBooleanColumn: sidecarMode.observedBooleanColumn,
+        forceObserved: !sidecarMode.observedBooleanColumn,
       });
+      cacheUnderKey = sidecarMode.isExactObserved
+        ? exactRosterKey
+        : unneededRosterKey;
     } else {
       roster = await registerReplicates({
+        metadata,
         plan,
         readColumn,
         keyColumns,
         groupByCount: query.groupBy.length,
         scopeColumns,
         hasWhenColumns,
+        aggColumn,
+        aggKind,
+        effortColumns,
+        markers,
+        forceObserved: planGuaranteesObserved,
       });
     }
     rowsScanned += roster.rowsScanned;
@@ -768,8 +824,8 @@ async function executeReplicateQuery(
         `replicateBy produced ${roster.entries.size} replicates (max ${MAX_LIMIT}). Add filters or fewer replicate columns.`
       );
     }
-    if (rosterKey) {
-      rosterCache.set(rosterKey, roster, estimateRosterBytes(roster));
+    if (cacheUnderKey) {
+      rosterCache.set(cacheUnderKey, roster, estimateRosterBytes(roster));
     }
   }
 
@@ -782,133 +838,296 @@ async function executeReplicateQuery(
       replicateValues: entry.replicateValues,
       scope: entry.scope,
       rowCount: entry.rowCount,
+      hasObservedRow: entry.hasObservedRow,
       valueCount: 0,
+      nullValueCount: 0,
+      subjectValueCount: 0,
+      subjectNullCount: 0,
       sum: 0,
       min: null,
       max: null,
     });
   }
 
-  // Value pass. Contribution filters plus safe non-null / non-zero value
-  // constraints join the survey filters so both row-group pruning and
-  // matchIndexesInSpan skip zero-only / null-only spans before decoding keys.
-  const skipZeroValues =
-    within === "sum" &&
-    (query.coverageMode ?? "all_surveyed") !== "coverage_file" &&
-    !query.explain &&
-    aggKind === "number";
-  const aggPruneFilters: CompiledFilter[] = [];
-  if (aggColumn && (aggKind === "number" || aggKind === "timestamp")) {
-    aggPruneFilters.push({
-      column: aggColumn,
-      op: "notNull",
-      kind: aggKind,
-    });
-    if (skipZeroValues) {
-      aggPruneFilters.push({
-        column: aggColumn,
-        op: "neq",
-        kind: "number",
-        value: 0,
-      });
-    }
-  }
-  const valueFilters = [
-    ...plan.filters,
-    ...plan.contributionFilters,
-    ...aggPruneFilters,
-  ];
-  const pruned =
-    valueFilters.length > plan.filters.length
-      ? await pruneRowGroups(metadata, valueFilters, plan.when, file)
-      : { spans: plan.spans, scanned: plan.rowGroupsScanned };
-  const valuePlan: QueryPlan = {
-    ...plan,
-    filters: valueFilters,
-    spans: pruned.spans,
-  };
-  const markers = new Set(query.effortMarkers);
-  const checkEffort = markers.size > 0;
-  // A nothing-seen value names a subject placeholder such as NO_ORG. The
-  // same word in a detail column ("Not recorded" as a shell type) describes
-  // a real observation, so only the subject column is checked.
-  const effortColumns = checkEffort
-    ? [query.subjectColumn].filter(
-        (name): name is string => Boolean(name) && plan.columns.has(name!)
-      )
-    : [];
-
   if (aggColumn) {
-    for (const span of decodeSpans(valuePlan.spans)) {
-      const spanRows = span.rowEnd - span.rowStart;
-      rowsScanned += spanRows;
-      const { matched, loaded } = await matchIndexesInSpan(
-        span,
-        valuePlan,
-        readColumn
-      );
-      if (matched && matched.length === 0) continue;
+    const skipZeroValues =
+      within === "sum" &&
+      (query.coverageMode ?? "all_surveyed") !== "coverage_file" &&
+      !query.explain &&
+      aggKind === "number";
+    const ignoreNullAggRows =
+      planGuaranteesObserved || (within === "mean" && !query.explain);
 
-      const needed = new Set<string>([...keyColumns, aggColumn]);
-      for (const name of effortColumns) needed.add(name);
-      if (hasWhenColumns) {
-        needed.add(WHEN_START_COLUMN);
-        needed.add(WHEN_END_COLUMN);
+    if (ignoreNullAggRows) {
+      // Null cells in aggColumn either do not exist in the candidate row groups
+      // or cannot affect within=mean (when !explain). Push contribution filters
+      // plus non-null / non-zero constraints into row-group pruning and
+      // matchIndexesInSpan so pure-zero and pure-null spans are skipped early.
+      const aggPruneFilters: CompiledFilter[] = [];
+      if (aggKind === "number" || aggKind === "timestamp") {
+        aggPruneFilters.push({
+          column: aggColumn,
+          op: "notNull",
+          kind: aggKind,
+        });
+        if (skipZeroValues) {
+          aggPruneFilters.push({
+            column: aggColumn,
+            op: "neq",
+            kind: "number",
+            value: 0,
+          });
+        }
       }
-      const columnData = new Map<string, unknown[]>(loaded);
-      await Promise.all(
-        [...needed]
-          .filter((name) => !columnData.has(name))
-          .map(async (name) => {
-            columnData.set(name, await readColumn(name, span));
-          })
-      );
-      const keyData = keyColumns.map((name) => columnData.get(name)!);
-      const aggData = columnData.get(aggColumn)!;
-      const whenStartData = hasWhenColumns
-        ? columnData.get(WHEN_START_COLUMN)!
-        : null;
-      const whenEndData = hasWhenColumns
-        ? columnData.get(WHEN_END_COLUMN)!
-        : null;
-      const effortData = effortColumns.map((name) => columnData.get(name)!);
-      const indexCount = matched ? matched.length : spanRows;
-      const parts: string[] = [];
-      let prevBucket: ReplicateBucket | undefined;
-      let prevI = -1;
+      const valueFilters = [
+        ...plan.filters,
+        ...plan.contributionFilters,
+        ...aggPruneFilters,
+      ];
+      const pruned =
+        valueFilters.length > plan.filters.length
+          ? await pruneRowGroups(metadata, valueFilters, plan.when, file)
+          : { spans: plan.spans, scanned: plan.rowGroupsScanned };
+      const valuePlan: QueryPlan = {
+        ...plan,
+        filters: valueFilters,
+        spans: pruned.spans,
+      };
 
-      for (let k = 0; k < indexCount; k++) {
-        const i = matched ? matched[k] : k;
-        if (checkEffort) {
-          let excluded = false;
-          for (const data of effortData) {
-            if (isEffortMarkerValue(data[i], markers)) {
-              excluded = true;
-              break;
+      for (const span of decodeSpans(valuePlan.spans)) {
+        const spanRows = span.rowEnd - span.rowStart;
+        rowsScanned += spanRows;
+        const { matched, loaded } = await matchIndexesInSpan(
+          span,
+          valuePlan,
+          readColumn
+        );
+        if (matched && matched.length === 0) continue;
+
+        const needed = new Set<string>([...keyColumns, aggColumn]);
+        for (const name of effortColumns) needed.add(name);
+        if (hasWhenColumns) {
+          needed.add(WHEN_START_COLUMN);
+          needed.add(WHEN_END_COLUMN);
+        }
+        const columnData = new Map<string, unknown[]>(loaded);
+        await Promise.all(
+          [...needed]
+            .filter((name) => !columnData.has(name))
+            .map(async (name) => {
+              columnData.set(name, await readColumn(name, span));
+            })
+        );
+        const keyData = keyColumns.map((name) => columnData.get(name)!);
+        const aggData = columnData.get(aggColumn)!;
+        const whenStartData = hasWhenColumns
+          ? columnData.get(WHEN_START_COLUMN)!
+          : null;
+        const whenEndData = hasWhenColumns
+          ? columnData.get(WHEN_END_COLUMN)!
+          : null;
+        const effortData = effortColumns.map((name) => columnData.get(name)!);
+        const indexCount = matched ? matched.length : spanRows;
+        const parts: string[] = [];
+        let prevBucket: ReplicateBucket | undefined;
+        let prevI = -1;
+
+        for (let k = 0; k < indexCount; k++) {
+          const i = matched ? matched[k] : k;
+          if (checkEffort) {
+            let excluded = false;
+            for (const data of effortData) {
+              if (isEffortMarkerValue(data[i], markers)) {
+                excluded = true;
+                break;
+              }
+            }
+            if (excluded) continue;
+          }
+          const value = normalizeValue(aggData[i], aggKind || "string");
+          if (typeof value !== "number") continue;
+          if (skipZeroValues && value === 0) continue;
+          if (
+            prevI >= 0 &&
+            sameReplicateRow(whenStartData, whenEndData, keyData, prevI, i)
+          ) {
+            if (prevBucket) addReplicateValue(prevBucket, value);
+            continue;
+          }
+          const key = replicateRowKey(
+            parts,
+            whenStartData,
+            whenEndData,
+            keyData,
+            i
+          );
+          prevBucket = buckets.get(key);
+          prevI = i;
+          if (prevBucket) addReplicateValue(prevBucket, value);
+        }
+      }
+    } else {
+      // Null-aware value pass: subject filters prune row groups, while detail
+      // filters run per row when both subject and detail filters are active so
+      // subject rows with a null measure value are still observed.
+      const subjectFilters = query.subjectColumn
+        ? plan.contributionFilters.filter(
+            (filter) => filter.column === query.subjectColumn
+          )
+        : [];
+      const detailFilters = query.subjectColumn
+        ? plan.contributionFilters.filter(
+            (filter) => filter.column !== query.subjectColumn
+          )
+        : [];
+      const splitSubjectDetail =
+        query.subjectColumn !== null &&
+        subjectFilters.length > 0 &&
+        detailFilters.length > 0;
+      const pruningContribution = splitSubjectDetail
+        ? subjectFilters
+        : plan.contributionFilters;
+      const perRowDetail = splitSubjectDetail ? detailFilters : [];
+      const valueFilters = [...plan.filters, ...pruningContribution];
+      const pruned =
+        valueFilters.length > plan.filters.length
+          ? await pruneRowGroups(metadata, valueFilters, plan.when, file)
+          : { spans: plan.spans, scanned: plan.rowGroupsScanned };
+
+      const primarySpans: Span[] = [];
+      const pureZeroSpans: Span[] = [];
+      for (const span of pruned.spans) {
+        if (
+          skipZeroValues &&
+          spanIsPureZeroNumericAgg(metadata, span, aggColumn)
+        ) {
+          pureZeroSpans.push(span);
+        } else {
+          primarySpans.push(span);
+        }
+      }
+
+      const runNullAwareSpans = async (spansToScan: Span[]) => {
+        const spanPlan: QueryPlan = {
+          ...plan,
+          filters: valueFilters,
+          spans: spansToScan,
+        };
+        for (const span of decodeSpans(spanPlan.spans)) {
+          const spanRows = span.rowEnd - span.rowStart;
+          rowsScanned += spanRows;
+          const { matched, loaded } = await matchIndexesInSpan(
+            span,
+            spanPlan,
+            readColumn
+          );
+          if (matched && matched.length === 0) continue;
+
+          const needed = new Set<string>([...keyColumns, aggColumn]);
+          for (const filter of perRowDetail) needed.add(filter.column);
+          for (const name of effortColumns) needed.add(name);
+          if (hasWhenColumns) {
+            needed.add(WHEN_START_COLUMN);
+            needed.add(WHEN_END_COLUMN);
+          }
+          const columnData = new Map<string, unknown[]>(loaded);
+          await Promise.all(
+            [...needed]
+              .filter((name) => !columnData.has(name))
+              .map(async (name) => {
+                columnData.set(name, await readColumn(name, span));
+              })
+          );
+          const keyData = keyColumns.map((name) => columnData.get(name)!);
+          const aggData = columnData.get(aggColumn)!;
+          const whenStartData = hasWhenColumns
+            ? columnData.get(WHEN_START_COLUMN)!
+            : null;
+          const whenEndData = hasWhenColumns
+            ? columnData.get(WHEN_END_COLUMN)!
+            : null;
+          const detailData = perRowDetail.map(
+            (filter) => [filter, columnData.get(filter.column)!] as const
+          );
+          const effortData = effortColumns.map(
+            (name) => columnData.get(name)!
+          );
+          const indexCount = matched ? matched.length : spanRows;
+          const parts: string[] = [];
+          let prevBucket: ReplicateBucket | undefined;
+          let prevI = -1;
+
+          for (let k = 0; k < indexCount; k++) {
+            const i = matched ? matched[k] : k;
+            if (checkEffort) {
+              let excluded = false;
+              for (const data of effortData) {
+                if (isEffortMarkerValue(data[i], markers)) {
+                  excluded = true;
+                  break;
+                }
+              }
+              if (excluded) continue;
+            }
+            let bucket: ReplicateBucket | undefined;
+            if (
+              prevI >= 0 &&
+              sameReplicateRow(whenStartData, whenEndData, keyData, prevI, i)
+            ) {
+              bucket = prevBucket;
+            } else {
+              const key = replicateRowKey(
+                parts,
+                whenStartData,
+                whenEndData,
+                keyData,
+                i
+              );
+              bucket = buckets.get(key);
+              prevBucket = bucket;
+              prevI = i;
+            }
+            if (!bucket) continue;
+            let passesDetail = true;
+            for (const [filter, data] of detailData) {
+              if (!matchesCompiledFilter(data[i], filter)) {
+                passesDetail = false;
+                break;
+              }
+            }
+            const value = normalizeValue(aggData[i], aggKind || "string");
+            if (typeof value === "number") {
+              bucket.subjectValueCount = (bucket.subjectValueCount ?? 0) + 1;
+              if (passesDetail) {
+                addReplicateValue(bucket, value);
+              }
+            } else {
+              bucket.subjectNullCount = (bucket.subjectNullCount ?? 0) + 1;
+              if (passesDetail) {
+                addReplicateNullValue(bucket);
+              }
             }
           }
-          if (excluded) continue;
         }
-        const value = normalizeValue(aggData[i], aggKind || "string");
-        if (typeof value !== "number") continue;
-        if (skipZeroValues && value === 0) continue;
-        if (
-          prevI >= 0 &&
-          sameReplicateRow(whenStartData, whenEndData, keyData, prevI, i)
-        ) {
-          if (prevBucket) addReplicateValue(prevBucket, value);
-          continue;
+      };
+
+      await runNullAwareSpans(primarySpans);
+      if (pureZeroSpans.length > 0) {
+        let hasUnresolvedNullBucket = false;
+        for (const bucket of buckets.values()) {
+          if (
+            bucket.valueCount === 0 &&
+            ((bucket.nullValueCount ?? 0) > 0 ||
+              ((bucket.subjectNullCount ?? 0) > 0 &&
+                (bucket.subjectValueCount ?? 0) === 0))
+          ) {
+            hasUnresolvedNullBucket = true;
+            break;
+          }
         }
-        const key = replicateRowKey(
-          parts,
-          whenStartData,
-          whenEndData,
-          keyData,
-          i
-        );
-        prevBucket = buckets.get(key);
-        prevI = i;
-        if (prevBucket) addReplicateValue(prevBucket, value);
+        if (hasUnresolvedNullBucket) {
+          await runNullAwareSpans(pureZeroSpans);
+        }
       }
     }
   }
@@ -956,18 +1175,34 @@ async function executeReplicateQuery(
   };
 }
 
-function canUseSurveyEventsSidecar(options: {
+function resolveSurveyEventsSidecar(options: {
   sidecarMetadata: FileMetaData;
   plan: QueryPlan;
   keyColumns: string[];
   scopeColumns: string[];
   hasWhenColumns: boolean;
-}): boolean {
-  const { sidecarMetadata, plan, keyColumns, scopeColumns, hasWhenColumns } =
-    options;
+  aggColumn: string | null;
+  checkEffort: boolean;
+  planGuaranteesObserved: boolean;
+  needsExactObservedRow: boolean;
+}): {
+  observedBooleanColumn: string | undefined;
+  isExactObserved: boolean;
+} | null {
+  const {
+    sidecarMetadata,
+    plan,
+    keyColumns,
+    scopeColumns,
+    hasWhenColumns,
+    aggColumn,
+    checkEffort,
+    planGuaranteesObserved,
+    needsExactObservedRow,
+  } = options;
   const sidecarColumns = columnsFromMetadata(sidecarMetadata);
   if (sidecarColumns.get(SURVEY_ROW_COUNT_COLUMN)?.kind !== "number") {
-    return false;
+    return null;
   }
   const required = new Set<string>([
     ...keyColumns,
@@ -982,10 +1217,22 @@ function canUseSurveyEventsSidecar(options: {
     const sidecarCol = sidecarColumns.get(name);
     const dataCol = plan.columns.get(name);
     if (!sidecarCol || !dataCol || sidecarCol.kind !== dataCol.kind) {
-      return false;
+      return null;
     }
   }
-  return true;
+  if (planGuaranteesObserved) {
+    return { observedBooleanColumn: undefined, isExactObserved: true };
+  }
+  if (!checkEffort && aggColumn) {
+    const obsColName = surveyObservedColumn(aggColumn);
+    if (sidecarColumns.get(obsColName)?.kind === "boolean") {
+      return { observedBooleanColumn: obsColName, isExactObserved: true };
+    }
+  }
+  if (!needsExactObservedRow) {
+    return { observedBooleanColumn: undefined, isExactObserved: false };
+  }
+  return null;
 }
 
 function sameReplicateRow(
@@ -1070,23 +1317,119 @@ class KeyPartInterner {
 
 type TrieNode = Map<number, TrieNode | RosterEntry>;
 
+function spanGuaranteesNumericAgg(
+  metadata: FileMetaData,
+  span: Span,
+  aggColumn: string,
+  aggKind: ColumnKind | undefined
+): boolean {
+  if (aggKind !== "number" && aggKind !== "timestamp") return false;
+  let rgStart = 0;
+  for (const rg of metadata.row_groups) {
+    const rgEnd = rgStart + Number(rg.num_rows);
+    if (span.rowEnd <= rgStart) break;
+    if (span.rowStart < rgEnd) {
+      const chunk = rg.columns.find(
+        (c) => c.meta_data?.path_in_schema.join(".") === aggColumn
+      );
+      const stats = chunk?.meta_data?.statistics;
+      if (
+        !stats ||
+        stats.null_count === undefined ||
+        Number(stats.null_count) !== 0
+      ) {
+        return false;
+      }
+      if (
+        stats.max_value !== undefined &&
+        typeof normalizeValue(stats.max_value, aggKind) !== "number"
+      ) {
+        return false;
+      }
+    }
+    rgStart = rgEnd;
+  }
+  return true;
+}
+
+function spansGuaranteeNumericAgg(
+  metadata: FileMetaData,
+  spans: Span[],
+  aggColumn: string,
+  aggKind: ColumnKind | undefined
+): boolean {
+  for (const span of spans) {
+    if (!spanGuaranteesNumericAgg(metadata, span, aggColumn, aggKind)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function spanIsPureZeroNumericAgg(
+  metadata: FileMetaData,
+  span: Span,
+  aggColumn: string
+): boolean {
+  let rgStart = 0;
+  for (const rg of metadata.row_groups) {
+    const rgEnd = rgStart + Number(rg.num_rows);
+    if (span.rowEnd <= rgStart) break;
+    if (span.rowStart < rgEnd) {
+      const chunk = rg.columns.find(
+        (c) => c.meta_data?.path_in_schema.join(".") === aggColumn
+      );
+      const stats = chunk?.meta_data?.statistics;
+      if (
+        !stats ||
+        stats.null_count === undefined ||
+        Number(stats.null_count) !== 0
+      ) {
+        return false;
+      }
+      if (
+        normalizeValue(stats.min_value, "number") !== 0 ||
+        normalizeValue(stats.max_value, "number") !== 0
+      ) {
+        return false;
+      }
+    }
+    rgStart = rgEnd;
+  }
+  return true;
+}
+
 async function registerReplicates(options: {
+  metadata: FileMetaData;
   plan: QueryPlan;
   readColumn: ReadColumn;
   keyColumns: string[];
   groupByCount: number;
   scopeColumns: string[];
   hasWhenColumns: boolean;
+  aggColumn: string | null;
+  aggKind: ColumnKind | undefined;
+  effortColumns: string[];
+  markers: ReadonlySet<string>;
   weightColumn?: string;
+  observedBooleanColumn?: string;
+  forceObserved?: boolean;
 }): Promise<ReplicateRoster> {
   const {
+    metadata,
     plan,
     readColumn,
     keyColumns,
     groupByCount,
     scopeColumns,
     hasWhenColumns,
+    aggColumn,
+    aggKind,
+    effortColumns,
+    markers,
     weightColumn,
+    observedBooleanColumn,
+    forceObserved,
   } = options;
   const entries = new Map<string, RosterEntry>();
   let rowsScanned = 0;
@@ -1120,6 +1463,9 @@ async function registerReplicates(options: {
     if (weightColumn) {
       needed.add(weightColumn);
     }
+    if (observedBooleanColumn) {
+      needed.add(observedBooleanColumn);
+    }
     const columnData = new Map<string, unknown[]>(loaded);
     await Promise.all(
       [...needed]
@@ -1137,7 +1483,17 @@ async function registerReplicates(options: {
       ? columnData.get(WHEN_END_COLUMN)!
       : null;
     const weightData = weightColumn ? columnData.get(weightColumn)! : null;
+    const obsBoolData = observedBooleanColumn
+      ? columnData.get(observedBooleanColumn)!
+      : null;
     const indexCount = matched ? matched.length : spanRows;
+    const guaranteedObserved =
+      Boolean(forceObserved) ||
+      !aggColumn ||
+      (!obsBoolData &&
+        spanGuaranteesNumericAgg(metadata, span, aggColumn, aggKind));
+    const pendingIndices: number[] = [];
+    const pendingEntries: RosterEntry[] = [];
 
     for (let k = 0; k < indexCount; k++) {
       const i = matched ? matched[k] : k;
@@ -1150,7 +1506,8 @@ async function registerReplicates(options: {
       const eId = whenEndData ? endInterner.encode(whenEndData[i]) : 0;
       rowIds[0] = sId;
       rowIds[1] = eId;
-      let sameAsPrev = prevEntry !== null && sId === prevIds[0] && eId === prevIds[1];
+      let sameAsPrev =
+        prevEntry !== null && sId === prevIds[0] && eId === prevIds[1];
       for (let c = 0; c < keyCount; c++) {
         const id = keyInterners[c].encode(keyData[c][i]);
         rowIds[2 + c] = id;
@@ -1160,6 +1517,14 @@ async function registerReplicates(options: {
       }
       if (sameAsPrev) {
         prevEntry!.rowCount += weight;
+        if (obsBoolData) {
+          if (obsBoolData[i]) prevEntry!.hasObservedRow = true;
+        } else if (guaranteedObserved) {
+          prevEntry!.hasObservedRow = true;
+        } else if (!prevEntry!.hasObservedRow) {
+          pendingIndices.push(i);
+          pendingEntries.push(prevEntry!);
+        }
         continue;
       }
 
@@ -1176,8 +1541,17 @@ async function registerReplicates(options: {
       }
       const leafId = rowIds[lastSlot];
       let entry = node.get(leafId) as RosterEntry | undefined;
+      const initialObserved = obsBoolData
+        ? Boolean(obsBoolData[i])
+        : guaranteedObserved;
       if (!entry) {
-        const key = replicateRowKey(parts, whenStartData, whenEndData, keyData, i);
+        const key = replicateRowKey(
+          parts,
+          whenStartData,
+          whenEndData,
+          keyData,
+          i
+        );
         const start = whenStartData
           ? normalizeValue(whenStartData[i], "number")
           : null;
@@ -1197,13 +1571,59 @@ async function registerReplicates(options: {
           replicateValues: values.slice(groupByCount),
           scope,
           rowCount: 0,
+          hasObservedRow: initialObserved,
         };
         node.set(leafId, entry);
         entries.set(key, entry);
+      } else if (initialObserved) {
+        entry.hasObservedRow = true;
       }
       entry.rowCount += weight;
       prevEntry = entry;
       prevIds.set(rowIds);
+      if (!obsBoolData && !entry.hasObservedRow) {
+        pendingIndices.push(i);
+        pendingEntries.push(entry);
+      }
+    }
+
+    if (aggColumn && pendingIndices.length > 0) {
+      const aggData =
+        columnData.get(aggColumn) ?? (await readColumn(aggColumn, span));
+      const stillUnobservedIndices: number[] = [];
+      const stillUnobservedEntries: RosterEntry[] = [];
+      for (let p = 0; p < pendingIndices.length; p++) {
+        const entry = pendingEntries[p];
+        if (entry.hasObservedRow) continue;
+        const idx = pendingIndices[p];
+        if (
+          typeof normalizeValue(aggData[idx], aggKind || "string") === "number"
+        ) {
+          entry.hasObservedRow = true;
+        } else {
+          stillUnobservedIndices.push(idx);
+          stillUnobservedEntries.push(entry);
+        }
+      }
+      if (stillUnobservedIndices.length > 0 && effortColumns.length > 0) {
+        const effortData = await Promise.all(
+          effortColumns.map(
+            async (name) =>
+              columnData.get(name) ?? (await readColumn(name, span))
+          )
+        );
+        for (let p = 0; p < stillUnobservedIndices.length; p++) {
+          const entry = stillUnobservedEntries[p];
+          if (entry.hasObservedRow) continue;
+          const idx = stillUnobservedIndices[p];
+          for (const data of effortData) {
+            if (isEffortMarkerValue(data[idx], markers)) {
+              entry.hasObservedRow = true;
+              break;
+            }
+          }
+        }
+      }
     }
   }
   return { entries, rowsScanned, rowsMatched };

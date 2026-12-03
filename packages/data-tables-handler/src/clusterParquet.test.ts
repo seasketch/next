@@ -8,6 +8,7 @@ import {
   clusterColumns,
   copyObservationsParquetSql,
   rewriteParquetClustered,
+  surveyObservedColumn,
   writeSurveyEventsParquet,
 } from "./clusterParquet";
 import { all, run, withDuckDb } from "./duckDb";
@@ -231,13 +232,23 @@ describe("rewriteParquetClustered and writeSurveyEventsParquet", () => {
       assert.ok(!sidecar.columns.includes("notes"));
 
       const sumCheck = await withDuckDb((conn) =>
-        all<{ total: number }>(
+        all<{
+          total: number;
+          obs_count_passes: number;
+          obs_tl_passes: number;
+        }>(
           conn,
-          `SELECT SUM("${SURVEY_ROW_COUNT_COLUMN}")::INTEGER AS total
+          `SELECT
+             SUM("${SURVEY_ROW_COUNT_COLUMN}")::INTEGER AS total,
+             COUNT(*) FILTER (WHERE "${surveyObservedColumn("count")}")::INTEGER AS obs_count_passes,
+             COUNT(*) FILTER (WHERE "${surveyObservedColumn("fish_tl")}")::INTEGER AS obs_tl_passes
            FROM read_parquet('${surveyPath.replace(/'/g, "''")}')`
         )
       );
       assert.equal(sumCheck[0]?.total, 5000);
+      assert.equal(sumCheck[0]?.obs_count_passes, 500);
+      // Only passes at S0 and S1 (2 out of 5 sites = 200 passes) observed fish_tl
+      assert.equal(sumCheck[0]?.obs_tl_passes, 200);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

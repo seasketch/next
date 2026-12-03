@@ -5,16 +5,16 @@
   "scripts": {
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
-    "start": "wrangler dev"
+    "start": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "cf-typegen": "wrangler types",
+    "test": "node --experimental-strip-types --test test/*.test.ts test/*.test.mjs"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20250607.0",
     "typescript": "5.8.3",
     "wrangler": "^4.112.0"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1151.0",
-    "@aws-sdk/lib-storage": "^3.1151.0",
     "@types/geojson": "^7946.0.14"
   }
 }

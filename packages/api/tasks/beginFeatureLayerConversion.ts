@@ -68,6 +68,55 @@ setCanvasToDataURLPolyfill((canvas) => {
   return url;
 });
 
+const DEFAULT_ARCGIS_EXPORT_URL = "https://arcgis-export.seasketch.org";
+
+export function buildArcgisExportUrl(
+  location: string,
+  baseUrl = process.env.ARCGIS_EXPORT_URL || DEFAULT_ARCGIS_EXPORT_URL
+): string {
+  const url = new URL(baseUrl);
+  url.searchParams.set("store", "true");
+  url.searchParams.set("location", location);
+  url.searchParams.set("includeAttachments", "true");
+  return url.toString();
+}
+
+export async function requestFeatureLayerExportKey(
+  location: string,
+  fetchFn: typeof fetch = fetch,
+  baseUrl = process.env.ARCGIS_EXPORT_URL || DEFAULT_ARCGIS_EXPORT_URL
+): Promise<string> {
+  const exportUrl = buildArcgisExportUrl(location, baseUrl);
+  const response = await fetchFn(exportUrl);
+  const bodyText = await response.text();
+  if (!response.ok) {
+    throw new Error(
+      `Export service returned HTTP ${response.status}: ${
+        bodyText || response.statusText
+      }`
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    throw new Error(
+      `Export service returned non-JSON response: ${bodyText.slice(0, 500)}`
+    );
+  }
+  const key =
+    parsed &&
+    typeof parsed === "object" &&
+    "key" in parsed &&
+    typeof (parsed as { key?: unknown }).key === "string"
+      ? (parsed as { key: string }).key
+      : "";
+  if (!key.length) {
+    throw new Error("Response from export service did not contain object key");
+  }
+  return key;
+}
+
 const s3 = new S3.default({
   region: process.env.S3_REGION,
   accessKeyId: process.env.AWS_ACCESS_KEY_ID,
@@ -205,16 +254,7 @@ export default async function beginFeatureLayerConversion(
     );
 
     try {
-      const request = await fetch(
-        `https://arcgis-export.seasketch.org/?store=true&location=${location}&includeAttachments=true`
-      );
-
-      const response = await request.json();
-      const objectKey = response.key;
-
-      if (!objectKey?.length) {
-        handleError("Response from export service did not contain object key");
-      }
+      const objectKey = await requestFeatureLayerExportKey(location);
 
       let metadata = urlQuery.rows[0].metadata;
       const metadataResponse = await fetch(

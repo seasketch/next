@@ -21,7 +21,12 @@ const WHEN_END = "_when_end";
 
 export const SURVEY_EVENTS_SIDECAR_FILE = "survey-events.parquet";
 export const SURVEY_ROW_COUNT_COLUMN = "_survey_row_count";
+export const SURVEY_OBS_PREFIX = "_survey_obs_";
 export const DEFAULT_ROW_GROUP_SIZE = 122880;
+
+export function surveyObservedColumn(name: string): string {
+  return `${SURVEY_OBS_PREFIX}${name}`;
+}
 
 export type ClusterColumnHints = {
   columns: string[];
@@ -59,6 +64,10 @@ function isNumericDuckDbType(dataType: string): boolean {
   return /^(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|UHUGEINT|FLOAT|DOUBLE|REAL|DECIMAL)/i.test(
     dataType.trim()
   );
+}
+
+function isTemporalDuckDbType(dataType: string): boolean {
+  return /^(DATE|TIMESTAMP)/i.test(dataType.trim());
 }
 
 export function clusterColumns(hints: ClusterColumnHints): string[] {
@@ -100,15 +109,19 @@ export function copyObservationsParquetSql(
   cluster: string[],
   options?: {
     nonZeroColumns?: string[];
+    rareNullZeroColumns?: string[];
     rowGroupSize?: number;
   }
 ): string {
   const rowGroupSize = options?.rowGroupSize ?? DEFAULT_ROW_GROUP_SIZE;
   const orderParts: string[] = [];
+  const rareNullSet = new Set(options?.rareNullZeroColumns || []);
   const nonZeroCols = options?.nonZeroColumns || [];
   if (nonZeroCols.length > 0) {
-    const predicates = nonZeroCols.map(
-      (col) => `(${quoteIdent(col)} IS NOT NULL AND ${quoteIdent(col)} <> 0)`
+    const predicates = nonZeroCols.map((col) =>
+      rareNullSet.has(col)
+        ? `(${quoteIdent(col)} IS NULL OR ${quoteIdent(col)} <> 0)`
+        : `(${quoteIdent(col)} IS NOT NULL AND ${quoteIdent(col)} <> 0)`
     );
     orderParts.push(
       `CASE WHEN ${predicates.join(" OR ")} THEN 0 ELSE 1 END`
@@ -124,15 +137,15 @@ export function copyObservationsParquetSql(
   return `COPY (${select}) TO '${escapePath(parquetPath)}' (FORMAT PARQUET, ROW_GROUP_SIZE ${rowGroupSize})`;
 }
 
-/**
- * Detects numeric observation value columns that are predominantly zero or null
- * (pre-zero-populated counts/biomass and sparse length/detail measurements),
- * excluding survey-key and date-like columns.
- */
-export async function detectZeroPopulatedValueColumns(
+type PartitionColumnsClassification = {
+  nonZeroColumns: string[];
+  rareNullZeroColumns: string[];
+};
+
+async function classifyPartitionColumns(
   conn: DuckDBConnection,
   hints: ClusterColumnHints
-): Promise<string[]> {
+): Promise<PartitionColumnsClassification> {
   const schema = await all<{ column_name: string; column_type: string }>(
     conn,
     `DESCRIBE SELECT * FROM observations`
@@ -166,6 +179,7 @@ export async function detectZeroPopulatedValueColumns(
     .filter((col) => {
       if (!isNumericDuckDbType(col.column_type)) return false;
       if (excluded.has(col.column_name)) return false;
+      if (col.column_name.startsWith(SURVEY_OBS_PREFIX)) return false;
       if (
         isTimeLikeColumnName(col.column_name) &&
         !configuredValues.has(col.column_name) &&
@@ -177,7 +191,9 @@ export async function detectZeroPopulatedValueColumns(
     })
     .map((col) => col.column_name);
 
-  if (numericCandidates.length === 0) return [];
+  if (numericCandidates.length === 0) {
+    return { nonZeroColumns: [], rareNullZeroColumns: [] };
+  }
 
   const statExprs = numericCandidates.flatMap((name, idx) => {
     const q = quoteIdent(name);
@@ -192,33 +208,56 @@ export async function detectZeroPopulatedValueColumns(
   );
   const stats = statsRows[0];
   const totalRows = Number(stats?.total_rows ?? 0);
-  if (totalRows <= 0) return [];
+  if (totalRows <= 0) {
+    return { nonZeroColumns: [], rareNullZeroColumns: [] };
+  }
 
   const hasZeroPopulatedColumn = numericCandidates.some((_, idx) => {
     const exactZero = Number(stats[`z_${idx}`] ?? 0);
     return exactZero >= totalRows * 0.5;
   });
 
-  const selected: string[] = [];
+  const nonZeroColumns: string[] = [];
+  const rareNullZeroColumns: string[] = [];
   numericCandidates.forEach((name, idx) => {
     const exactZero = Number(stats[`z_${idx}`] ?? 0);
     const zeroOrNull = Number(stats[`zn_${idx}`] ?? 0);
+    const nullCount = zeroOrNull - exactZero;
     const isConfigured =
       configuredValues.has(name) || configuredDetails.has(name);
     if (exactZero >= totalRows * 0.5) {
-      selected.push(name);
+      nonZeroColumns.push(name);
+      // When a zero-populated column also carries rare NULLs ("not sampled"),
+      // keep those NULL rows in partition 0 so trailing zero row groups stay
+      // pure numeric zeros (min=0, max=0, null_count=0).
+      if (nullCount > 0 && nullCount <= totalRows * 0.1) {
+        rareNullZeroColumns.push(name);
+      }
     } else if (isConfigured && zeroOrNull >= totalRows * 0.5) {
-      selected.push(name);
+      nonZeroColumns.push(name);
     } else if (
       hasZeroPopulatedColumn &&
       configuredValues.size === 0 &&
       zeroOrNull >= totalRows * 0.85
     ) {
-      selected.push(name);
+      nonZeroColumns.push(name);
     }
   });
 
-  return selected;
+  return { nonZeroColumns, rareNullZeroColumns };
+}
+
+/**
+ * Detects numeric observation value columns that are predominantly zero or null
+ * (pre-zero-populated counts/biomass and sparse length/detail measurements),
+ * excluding survey-key and date-like columns.
+ */
+export async function detectZeroPopulatedValueColumns(
+  conn: DuckDBConnection,
+  hints: ClusterColumnHints
+): Promise<string[]> {
+  const { nonZeroColumns } = await classifyPartitionColumns(conn, hints);
+  return nonZeroColumns;
 }
 
 async function prepareTaxonomyClusterTable(
@@ -274,7 +313,9 @@ export async function copyObservationsClustered(
 ): Promise<string[]> {
   const rowGroupSize = options?.rowGroupSize ?? DEFAULT_ROW_GROUP_SIZE;
   const cluster = clusterColumns(hints);
-  const nonZeroColumns = await detectZeroPopulatedValueColumns(conn, hints);
+  const { nonZeroColumns, rareNullZeroColumns } =
+    await classifyPartitionColumns(conn, hints);
+  const rareNullSet = new Set(rareNullZeroColumns);
   const subjectCol = hints.subjectColumn || hints.organismColumn || null;
   const hasTaxa = await prepareTaxonomyClusterTable(
     conn,
@@ -287,6 +328,7 @@ export async function copyObservationsClustered(
       conn,
       copyObservationsParquetSql(parquetPath, cluster, {
         nonZeroColumns,
+        rareNullZeroColumns,
         rowGroupSize,
       })
     );
@@ -295,8 +337,10 @@ export async function copyObservationsClustered(
 
   const orderParts: string[] = [];
   if (nonZeroColumns.length > 0) {
-    const predicates = nonZeroColumns.map(
-      (col) => `(o.${quoteIdent(col)} IS NOT NULL AND o.${quoteIdent(col)} <> 0)`
+    const predicates = nonZeroColumns.map((col) =>
+      rareNullSet.has(col)
+        ? `(o.${quoteIdent(col)} IS NULL OR o.${quoteIdent(col)} <> 0)`
+        : `(o.${quoteIdent(col)} IS NOT NULL AND o.${quoteIdent(col)} <> 0)`
     );
     orderParts.push(
       `CASE WHEN ${predicates.join(" OR ")} THEN 0 ELSE 1 END`
@@ -502,13 +546,35 @@ export async function writeSurveyEventsParquet(
     );
     if (selectedColumns.length === 0) return null;
 
+    const selectedSet = new Set(selectedColumns);
+    const allColumnSet = new Set(allColumns);
+    const obsExprs: string[] = [];
+    for (const col of schema) {
+      if (selectedSet.has(col.column_name)) continue;
+      if (col.column_name === SURVEY_ROW_COUNT_COLUMN) continue;
+      if (col.column_name.startsWith(SURVEY_OBS_PREFIX)) continue;
+      if (
+        !isNumericDuckDbType(col.column_type) &&
+        !isTemporalDuckDbType(col.column_type)
+      ) {
+        continue;
+      }
+      const obsName = surveyObservedColumn(col.column_name);
+      if (allColumnSet.has(obsName)) continue;
+      obsExprs.push(
+        `(COUNT(${quoteIdent(col.column_name)}) > 0) AS ${quoteIdent(obsName)}`
+      );
+    }
+
     const proj = selectedColumns.map(quoteIdent).join(", ");
+    const extraAggs =
+      obsExprs.length > 0 ? `, ${obsExprs.join(", ")}` : "";
     await run(
       conn,
       `CREATE OR REPLACE TEMP TABLE _survey_events AS
-       SELECT ${proj}, COUNT(*)::INTEGER AS ${quoteIdent(SURVEY_ROW_COUNT_COLUMN)}
+       SELECT ${proj}, COUNT(*)::INTEGER AS ${quoteIdent(SURVEY_ROW_COUNT_COLUMN)}${extraAggs}
        FROM read_parquet('${escapePath(parquetPath)}')
-       GROUP BY ALL`
+       GROUP BY ${proj}`
     );
     const eventCounts = await all<{ count: number }>(
       conn,

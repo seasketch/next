@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import fs from "fs";
 import { AsyncBuffer, FileMetaData, parquetMetadataAsync } from "hyparquet";
+import { parquetWriteBuffer } from "hyparquet-writer";
 import {
   buildCoverageIndex,
   isDataTableCoverage,
@@ -266,5 +267,328 @@ describe("monthly replicates stay separate under a yearly step", () => {
     const group = result.groups![0];
     expect(group.count).toBe(12);
     expect(group.mean).toBeCloseTo((1 + 12) / 2, 6);
+  });
+});
+
+describe("null measure values in replicate mode", () => {
+  let nullFile: AsyncBuffer;
+  let nullMeta: FileMetaData;
+
+  beforeAll(async () => {
+    const t2014Start = BigInt(Math.floor(Date.UTC(2014, 5, 29) / 1000));
+    const t2014End = BigInt(Math.floor(Date.UTC(2014, 5, 30) / 1000));
+    // Rows model pre-expanded and sparse monitoring edge cases:
+    // - TRINIDAD_4 (transects 1 & 2): pre-expanded table where CUCMIN has
+    //   numeric counts (10, 0) and LAMREC has count=null (not sampled / NA).
+    // - MIXED (transect 1): SPUL FEMALE count=5 and SPUL MALE count=null.
+    //   MIXED (transect 2): SPUL FEMALE count=4 and SPUL MALE count=2.
+    // - ALL_NULL (transect 1): single non-effort row { KELP, count=null }.
+    // - EFFORT_NULL (transect 1): single effort-marker row { NO_ORG, count=null }.
+    const rows: Array<{
+      site: string;
+      campus: string;
+      zone: string;
+      transect: string;
+      classcode: string;
+      sex: string | null;
+      count: number | null;
+    }> = [
+      {
+        site: "TRINIDAD_4",
+        campus: "CPH",
+        zone: "MID",
+        transect: "1",
+        classcode: "CUCMIN",
+        sex: null,
+        count: 10,
+      },
+      {
+        site: "TRINIDAD_4",
+        campus: "CPH",
+        zone: "MID",
+        transect: "1",
+        classcode: "LAMREC",
+        sex: null,
+        count: null,
+      },
+      {
+        site: "TRINIDAD_4",
+        campus: "CPH",
+        zone: "OUTER",
+        transect: "2",
+        classcode: "CUCMIN",
+        sex: null,
+        count: 0,
+      },
+      {
+        site: "TRINIDAD_4",
+        campus: "CPH",
+        zone: "OUTER",
+        transect: "2",
+        classcode: "LAMREC",
+        sex: null,
+        count: null,
+      },
+      {
+        site: "MIXED",
+        campus: "UCSB",
+        zone: "MID",
+        transect: "1",
+        classcode: "SPUL",
+        sex: "FEMALE",
+        count: 5,
+      },
+      {
+        site: "MIXED",
+        campus: "UCSB",
+        zone: "MID",
+        transect: "1",
+        classcode: "SPUL",
+        sex: "MALE",
+        count: null,
+      },
+      {
+        site: "MIXED",
+        campus: "UCSB",
+        zone: "MID",
+        transect: "2",
+        classcode: "SPUL",
+        sex: "FEMALE",
+        count: 4,
+      },
+      {
+        site: "MIXED",
+        campus: "UCSB",
+        zone: "MID",
+        transect: "2",
+        classcode: "SPUL",
+        sex: "MALE",
+        count: 2,
+      },
+      {
+        site: "ALL_NULL",
+        campus: "UCSB",
+        zone: "MID",
+        transect: "1",
+        classcode: "KELP",
+        sex: null,
+        count: null,
+      },
+      {
+        site: "EFFORT_NULL",
+        campus: "UCSB",
+        zone: "MID",
+        transect: "1",
+        classcode: "NO_ORG",
+        sex: null,
+        count: null,
+      },
+    ];
+    const buf = parquetWriteBuffer({
+      columnData: [
+        { name: "site", data: rows.map((r) => r.site), type: "STRING" },
+        { name: "campus", data: rows.map((r) => r.campus), type: "STRING" },
+        { name: "zone", data: rows.map((r) => r.zone), type: "STRING" },
+        { name: "transect", data: rows.map((r) => r.transect), type: "STRING" },
+        {
+          name: "classcode",
+          data: rows.map((r) => r.classcode),
+          type: "STRING",
+        },
+        { name: "sex", data: rows.map((r) => r.sex), type: "STRING" },
+        { name: "count", data: rows.map((r) => r.count), type: "DOUBLE" },
+        {
+          name: "_when_start",
+          data: rows.map(() => t2014Start),
+          type: "INT64",
+        },
+        {
+          name: "_when_end",
+          data: rows.map(() => t2014End),
+          type: "INT64",
+        },
+      ],
+    });
+    nullFile = {
+      byteLength: buf.byteLength,
+      slice: (start: number, end?: number) => buf.slice(start, end),
+    };
+    nullMeta = await parquetMetadataAsync(nullFile);
+  });
+
+  async function runNull(
+    qs: string,
+    coverage?: ReturnType<typeof buildCoverageIndex>,
+    cacheKey?: string
+  ) {
+    const query = parseQueryParams(new URLSearchParams(qs));
+    const plan = await planQuery(nullMeta, query, nullFile);
+    return executeQuery({
+      file: nullFile,
+      metadata: nullMeta,
+      query,
+      plan,
+      coverage,
+      cacheKey,
+    });
+  }
+
+  it("leaves out replicates whose matching subject rows have null count instead of zero-filling", async () => {
+    resetEngineCaches();
+    const lamrec = await runNull(
+      "op=mean,sum,min,max,count&column=count&groupBy=site&replicateBy=zone,transect&within=sum" +
+        "&subjectColumn=classcode&coverageMode=rows_only&q.site=TRINIDAD_4&v.classcode=LAMREC" +
+        "&joinColumn=site&explain=1",
+      undefined,
+      "null@1"
+    );
+    const group = lamrec.groups![0];
+    expect(group).toMatchObject({
+      site: "TRINIDAD_4",
+      mean: null,
+      sum: null,
+      min: null,
+      max: null,
+      count: 0,
+      replicatesSurveyed: 2,
+      replicatesZero: 0,
+      replicatesNoValue: 2,
+    });
+    expect(lamrec.replicates).toHaveLength(2);
+    for (const rep of lamrec.replicates!) {
+      expect(rep).toMatchObject({
+        status: "noValue",
+        reason: "nullValue",
+        value: null,
+        contributingRows: 0,
+      });
+    }
+
+    // Reusing the cached roster for a sampled species at the same site still
+    // counts true zeros (transect 2 has count=0 -> mean=(10+0)/2=5).
+    const cucmin = await runNull(
+      "op=mean,sum,count&column=count&groupBy=site&replicateBy=zone,transect&within=sum" +
+        "&subjectColumn=classcode&coverageMode=rows_only&q.site=TRINIDAD_4&v.classcode=CUCMIN",
+      undefined,
+      "null@1"
+    );
+    expect(cucmin.groups![0]).toMatchObject({
+      site: "TRINIDAD_4",
+      mean: 5,
+      sum: 10,
+      count: 2,
+      replicatesZero: 1,
+      replicatesNoValue: 0,
+    });
+  });
+
+  it("keeps null-only subject replicates left out even when a detail filter is added", async () => {
+    const result = await runNull(
+      "op=mean,count&column=count&groupBy=site&replicateBy=zone,transect&within=sum" +
+        "&subjectColumn=classcode&detailColumns=sex&q.site=TRINIDAD_4&v.classcode=LAMREC&v.sex=FEMALE"
+    );
+    expect(result.groups![0]).toMatchObject({
+      site: "TRINIDAD_4",
+      mean: null,
+      count: 0,
+      replicatesNoValue: 2,
+      replicatesZero: 0,
+    });
+  });
+
+  it("leaves out null-only replicates even inside a coverage_file window", async () => {
+    const coverage = buildCoverageIndex(
+      [
+        {
+          scope: { campus: "CPH" },
+          subject: { classcode: "LAMREC" },
+          start: "2010-01-01",
+          end: null,
+        },
+      ],
+      "classcode"
+    );
+    const result = await runNull(
+      "op=mean,count&column=count&groupBy=site&replicateBy=zone,transect&within=sum" +
+        "&subjectColumn=classcode&coverageMode=coverage_file&q.site=TRINIDAD_4&v.classcode=LAMREC",
+      coverage
+    );
+    expect(result.groups![0]).toMatchObject({
+      site: "TRINIDAD_4",
+      mean: null,
+      count: 0,
+      replicatesNoValue: 2,
+      replicatesZero: 0,
+      replicatesNotSurveyed: 0,
+    });
+  });
+
+  it("handles mixed numeric and null rows within a replicate across detail filters", async () => {
+    // Unfiltered by sex: transect 1 has [5, null] -> 5; transect 2 has [4, 2] -> 6; mean = 5.5
+    const allSex = await runNull(
+      "op=mean,sum,count&column=count&groupBy=site&replicateBy=zone,transect&within=sum" +
+        "&subjectColumn=classcode&detailColumns=sex&q.site=MIXED&v.classcode=SPUL"
+    );
+    expect(allSex.groups![0]).toMatchObject({
+      site: "MIXED",
+      mean: 5.5,
+      sum: 11,
+      count: 2,
+      replicatesNoValue: 0,
+    });
+
+    // Filtered to MALE: transect 1's MALE row has count=null -> left out; transect 2 has 2 -> mean=2 (n=1)
+    const males = await runNull(
+      "op=mean,sum,count&column=count&groupBy=site&replicateBy=zone,transect&within=sum" +
+        "&subjectColumn=classcode&detailColumns=sex&q.site=MIXED&v.classcode=SPUL&v.sex=MALE"
+    );
+    expect(males.groups![0]).toMatchObject({
+      site: "MIXED",
+      mean: 2,
+      sum: 2,
+      count: 1,
+      replicatesNoValue: 1,
+      replicatesZero: 0,
+    });
+
+    // Filtered to JUVENILE: SPUL had valid counts on both transects and 0 juveniles -> both zero (mean=0, n=2)
+    const juveniles = await runNull(
+      "op=mean,sum,count&column=count&groupBy=site&replicateBy=zone,transect&within=sum" +
+        "&subjectColumn=classcode&detailColumns=sex&q.site=MIXED&v.classcode=SPUL&v.sex=JUVENILE"
+    );
+    expect(juveniles.groups![0]).toMatchObject({
+      site: "MIXED",
+      mean: 0,
+      sum: 0,
+      count: 2,
+      replicatesNoValue: 0,
+      replicatesZero: 2,
+    });
+  });
+
+  it("does not treat a replicate with only null non-effort rows as zero for other subjects, while keeping NO_ORG effort markers as zero", async () => {
+    const nonEffortNull = await runNull(
+      "op=mean,count&column=count&groupBy=site&replicateBy=zone,transect&within=sum" +
+        "&subjectColumn=classcode&effortMarkers=NO_ORG&q.site=ALL_NULL&v.classcode=URCHIN"
+    );
+    expect(nonEffortNull.groups![0]).toMatchObject({
+      site: "ALL_NULL",
+      mean: null,
+      count: 0,
+      replicatesNoValue: 1,
+      replicatesZero: 0,
+    });
+
+    const effortMarkerNull = await runNull(
+      "op=mean,count&column=count&groupBy=site&replicateBy=zone,transect&within=sum" +
+        "&subjectColumn=classcode&effortMarkers=NO_ORG&q.site=EFFORT_NULL&v.classcode=URCHIN"
+    );
+    expect(effortMarkerNull.groups![0]).toMatchObject({
+      site: "EFFORT_NULL",
+      mean: 0,
+      count: 1,
+      replicatesNoValue: 0,
+      replicatesZero: 1,
+    });
   });
 });

@@ -289,7 +289,9 @@ export default function LayerInfoList({
                         aria-hidden
                       />
                       <span>
-                        {t("PII")} {columnStats.maxPiiRisk * 100}
+                        {t("PII {{pct}}%", {
+                          pct: Math.round(columnStats.maxPiiRisk * 100),
+                        })}
                       </span>
                     </span>
                     <button

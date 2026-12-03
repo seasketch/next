@@ -40,17 +40,22 @@ import { executeQuery } from "../../src/dataTables/engine/execute";
 
 const FISH = "test/dataTables/fixtures/fish-spul.parquet";
 const UPC = "test/dataTables/fixtures/upc-cover.parquet";
+const SWATH = "test/dataTables/fixtures/data.parquet";
 
 let fishFile: AsyncBuffer;
 let fishMeta: FileMetaData;
 let upcFile: AsyncBuffer;
 let upcMeta: FileMetaData;
+let swathFile: AsyncBuffer;
+let swathMeta: FileMetaData;
 
 beforeAll(async () => {
   fishFile = asyncBufferFromFile(FISH);
   fishMeta = await parquetMetadataAsync(fishFile);
   upcFile = asyncBufferFromFile(UPC);
   upcMeta = await parquetMetadataAsync(upcFile);
+  swathFile = asyncBufferFromFile(SWATH);
+  swathMeta = await parquetMetadataAsync(swathFile);
 });
 
 async function run(file: AsyncBuffer, metadata: FileMetaData, qs: string) {
@@ -203,5 +208,55 @@ describe("replicate mode", () => {
     );
     expect(plain.rowsMatched).toBe(flagged.rowsMatched);
     expect(plain.rows).toEqual(flagged.rows);
+  });
+
+  it("leaves out null-count benthic swath transects instead of counting NA as 0", async () => {
+    // STRPURAD in 2015: CASPAR_3 has 6 transects all with count=null (NA);
+    // TEN_MILE_2 has 2 numeric transects (510, 643) and 4 with count=null (NA).
+    const result = await run(
+      swathFile,
+      swathMeta,
+      "op=sum,mean,min,max,count&column=count&groupBy=site&replicateBy=zone,transect&within=sum" +
+        "&subjectColumn=classcode&v.classcode=STRPURAD&q.year=2015"
+    );
+    const bySite = new Map(
+      (result.groups || []).map((group) => [String(group.site), group])
+    );
+    expect(bySite.get("CASPAR_3")).toMatchObject({
+      site: "CASPAR_3",
+      sum: null,
+      mean: null,
+      min: null,
+      max: null,
+      count: 0,
+      replicatesSurveyed: 6,
+      replicatesZero: 0,
+      replicatesNoValue: 6,
+    });
+    expect(bySite.get("TEN_MILE_2")).toMatchObject({
+      site: "TEN_MILE_2",
+      sum: 1153,
+      mean: 576.5,
+      min: 510,
+      max: 643,
+      count: 2,
+      replicatesSurveyed: 6,
+      replicatesZero: 0,
+      replicatesNoValue: 4,
+    });
+  });
+
+  it("leaves out zero-fish (fish_tl=null) transects under within=max and within=min", async () => {
+    for (const within of ["max", "min"] as const) {
+      const result = await run(
+        fishFile,
+        fishMeta,
+        `op=mean,min,count&column=fish_tl&groupBy=site&replicateBy=zone,transect,level&within=${within}&${GULL_2024}`
+      );
+      const group = result.groups![0];
+      expect(group.replicatesNoValue).toBeGreaterThan(0);
+      expect(group.replicatesZero).toBe(0);
+      expect(group.min as number).toBeGreaterThan(0);
+    }
   });
 });

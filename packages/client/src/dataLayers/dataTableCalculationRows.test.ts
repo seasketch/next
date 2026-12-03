@@ -20,6 +20,7 @@ import {
 import {
   calculationRowsExportFilename,
   calculationRowsToCsv,
+  replicateStatusSentence,
 } from "./dataTableCalculationRowsExport";
 
 /**
@@ -525,5 +526,55 @@ describe("defaultHiddenCalculationColumns", () => {
         temporalSourceColumns: [],
       })
     ).toEqual(new Set());
+  });
+});
+
+describe("replicateStatusSentence", () => {
+  const t = (key: string, options?: { [key: string]: unknown }) =>
+    key.replace(/\{\{(\w+)\}\}/g, (_, name: string) =>
+      String(options?.[name] ?? "")
+    );
+
+  it("explains null measure values without claiming no rows matched", () => {
+    const sentence = replicateStatusSentence(
+      t,
+      {
+        status: "noValue",
+        reason: "nullValue",
+        rowCount: 111,
+        contributingRows: 0,
+        coverageInterval: null,
+      },
+      {
+        replicateWord: "transect",
+        subjectText: "Species Code = LAMREC",
+        withinLabel: "Sum",
+        columnLabel: "count",
+      }
+    );
+    expect(sentence).toContain("empty (null) count");
+    expect(sentence).toContain("not in the denominator");
+    expect(sentence).not.toContain("no sum of nothing");
+  });
+
+  it("keeps the mean-of-nothing explanation when no rows matched", () => {
+    const sentence = replicateStatusSentence(
+      t,
+      {
+        status: "noValue",
+        reason: "noValue",
+        rowCount: 12,
+        contributingRows: 0,
+        coverageInterval: null,
+      },
+      {
+        replicateWord: "transect",
+        subjectText: "Species Code = SPUL",
+        withinLabel: "Mean",
+        columnLabel: "fish_tl",
+      }
+    );
+    expect(sentence).toContain("no mean of nothing");
+    expect(sentence).toContain("not in the denominator");
   });
 });
