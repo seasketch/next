@@ -11,7 +11,7 @@
     "test": "vitest run",
     "docs": "rm -rf docs && npx typedoc",
     "build": "tsc -b && npm run build:bundle",
-    "build:bundle": "node -e \"const fs=require('fs'),path=require('path');require('esbuild').buildSync({entryPoints:['dist/index.js'],bundle:true,platform:'browser',format:'iife',globalName:'MapBoxGLEsriSources',target:'es2020',minify:true,banner:{js:'/* eslint-disable */'},outfile:'dist/bundle.js'});fs.copyFileSync('dist/bundle.js',path.resolve(process.cwd(),'../client/public/screenshot-esri-sources.js'))\""
+    "build:bundle": "node -e \"const fs=require('fs'),path=require('path');require('esbuild').buildSync({entryPoints:['dist/index.js'],bundle:true,platform:'browser',format:'iife',globalName:'MapBoxGLEsriSources',target:'es2020',minify:true,banner:{js:'/* eslint-disable */'},outfile:'dist/bundle.js'});const dest=path.resolve(process.cwd(),'../client/public/screenshot-esri-sources.js');if(fs.existsSync(path.dirname(dest)))fs.copyFileSync('dist/bundle.js',dest)\""
   },
   "repository": {
     "type": "git",
