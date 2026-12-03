@@ -1,5 +1,5 @@
-import { Feature, Geometry } from "geojson";
-import { PagedFeatures } from "./fetchFeatures";
+import type { Feature, Geometry } from "geojson";
+import type { PagedFeatures } from "./fetchFeatures";
 
 /**
  * FeatureCollectionWriter writes paged features to a stream, buffering JSON
@@ -20,6 +20,7 @@ export class FeatureCollectionBuffer {
   pagesFetched = 0;
   pageThreshold: number;
   private finished = false;
+  private hasWrittenFeature = false;
   stopBufferingJSON = false;
 
   /**
@@ -61,14 +62,17 @@ export class FeatureCollectionBuffer {
     if (this.finished) {
       throw new Error("Cannot write to finished FeatureCollectionWriter");
     }
-    if (page.pagesFetched !== 1) {
-      this.write(",");
+    if (page.features.length > 0) {
+      if (this.hasWrittenFeature) {
+        this.write(",");
+      }
+      this.write(JSON.stringify(page.features).slice(1, -1));
+      this.hasWrittenFeature = true;
     }
-    this.write(JSON.stringify(page.features).slice(1, -1));
     if (!this.stopBufferingJSON) {
       this.features.push(...page.features);
     }
-    if (!this.overStreamingThreshold()) {
+    if (this.overStreamingThreshold()) {
       this.stopBufferingJSON = true;
     }
   }
@@ -78,6 +82,7 @@ export class FeatureCollectionBuffer {
    * Call before closing the stream.
    */
   finish() {
+    this.finished = true;
     this.write(`]}`);
   }
 
