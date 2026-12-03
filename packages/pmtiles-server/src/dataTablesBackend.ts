@@ -1,7 +1,11 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { FileMetaData, parquetMetadataAsync } from "hyparquet";
 import { openR2File } from "./dataTables/engine/asyncBuffer";
-import { executeQuery } from "./dataTables/engine/execute";
+import {
+  SURVEY_EVENTS_SIDECAR_FILE,
+  SurveyEventsSource,
+  executeQuery,
+} from "./dataTables/engine/execute";
 import { planQuery } from "./dataTables/engine/plan";
 import {
   canonicalQueryString,
@@ -38,6 +42,10 @@ const RAW_DEFAULT_LIMIT = 10000;
 /** Parsed parquet footers are small and immutable per etag. */
 const MAX_METADATA_ENTRIES = 100;
 const metadataCache = new Map<string, FileMetaData>();
+const surveyEventsSidecarCache = new Map<
+  string,
+  Promise<SurveyEventsSource | null>
+>();
 
 /**
  * Cached entrypoint: runs hyparquet aggregations over
@@ -169,13 +177,16 @@ export async function handleDataTableQuery(
     const planned = Date.now();
     const plan = await planQuery(metadata, query, source.buffer);
     timer.mark("plan");
+    const cacheKey = `${tablePath}@${source.etag}`;
     const result = await executeQuery({
       file: source.buffer,
       metadata,
       query,
       plan,
-      cacheKey: `${tablePath}@${source.etag}`,
+      cacheKey,
       coverage,
+      loadSurveyEvents: () =>
+        loadSurveyEventsSidecar(env.TILES_BUCKET, tablePath, source.etag),
     });
     timer.mark("execute");
     const finished = Date.now();
@@ -268,6 +279,40 @@ async function getParquetMetadata(source: {
   return metadata;
 }
 
+function loadSurveyEventsSidecar(
+  bucket: R2Bucket,
+  tablePath: string,
+  parentEtag: string
+): Promise<SurveyEventsSource | null> {
+  const cacheKey = `${tablePath}@${parentEtag}`;
+  const cached = surveyEventsSidecarCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const promise = (async (): Promise<SurveyEventsSource | null> => {
+    try {
+      const sidecar = await openR2File({
+        bucket,
+        key: `${tablePath}/${SURVEY_EVENTS_SIDECAR_FILE}`,
+      });
+      if (!sidecar) return null;
+      const metadata = await getParquetMetadata(sidecar);
+      return { file: sidecar.buffer, metadata };
+    } catch {
+      surveyEventsSidecarCache.delete(cacheKey);
+      return null;
+    }
+  })();
+  if (surveyEventsSidecarCache.size >= MAX_METADATA_ENTRIES) {
+    const oldest = surveyEventsSidecarCache.keys().next().value;
+    if (oldest !== undefined) {
+      surveyEventsSidecarCache.delete(oldest);
+    }
+  }
+  surveyEventsSidecarCache.set(cacheKey, promise);
+  return promise;
+}
+
 async function handleCoveragePreview(
   env: Env,
   url: URL,
@@ -319,7 +364,10 @@ async function handleCoveragePreview(
           metadata,
           query,
           plan,
+          cacheKey: `${tablePath}@${source.etag}`,
           coverage: loaded.index,
+          loadSurveyEvents: () =>
+            loadSurveyEventsSidecar(env.TILES_BUCKET, tablePath, source.etag),
         });
         for (const group of result.groups || []) {
           replicatesCovered += Number(group.replicatesSurveyed) || 0;

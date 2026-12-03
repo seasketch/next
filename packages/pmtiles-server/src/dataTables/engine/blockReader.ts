@@ -73,6 +73,8 @@ export interface BlockReaderOptions {
   /** Unique per file version (e.g. `${key}@${etag}`). */
   cacheId: string;
   memory: ByteBudgetCache;
+  /** Optional shared map to deduplicate concurrent in-flight block fetches. */
+  inflight?: Map<string, Promise<ArrayBuffer>>;
   fetchRange(start: number, end: number): Promise<ArrayBuffer>;
 }
 
@@ -82,6 +84,7 @@ export function createBlockReader(options: BlockReaderOptions) {
     blockSize = DEFAULT_BLOCK_SIZE,
     cacheId,
     memory,
+    inflight = new Map<string, Promise<ArrayBuffer>>(),
     fetchRange,
   } = options;
 
@@ -96,32 +99,54 @@ export function createBlockReader(options: BlockReaderOptions) {
     const firstBlock = Math.floor(start / blockSize);
     const lastBlock = Math.floor((rangeEnd - 1) / blockSize);
     const blocks = new Map<number, ArrayBuffer>();
-    let missing: number[] = [];
+    const pending: Array<[number, Promise<ArrayBuffer>]> = [];
+    const missing: number[] = [];
 
     for (let i = firstBlock; i <= lastBlock; i++) {
-      const cached = memory.get(memoryKey(i));
+      const key = memoryKey(i);
+      const cached = memory.get(key);
       if (cached) {
         blocks.set(i, cached);
+        continue;
+      }
+      const existing = inflight.get(key);
+      if (existing) {
+        pending.push([i, existing]);
       } else {
         missing.push(i);
       }
     }
 
     if (missing.length > 0) {
+      for (const [runFirst, runLast] of coalesceRuns(missing)) {
+        const runStart = runFirst * blockSize;
+        const runEnd = Math.min((runLast + 1) * blockSize, byteLength);
+        const runPromise = fetchRange(runStart, runEnd);
+        for (let i = runFirst; i <= runLast; i++) {
+          const key = memoryKey(i);
+          const blockPromise = runPromise
+            .then((data) => {
+              const offset = (i - runFirst) * blockSize;
+              const block = data.slice(
+                offset,
+                Math.min(offset + blockSize, data.byteLength)
+              );
+              memory.set(key, block);
+              return block;
+            })
+            .finally(() => {
+              inflight.delete(key);
+            });
+          inflight.set(key, blockPromise);
+          pending.push([i, blockPromise]);
+        }
+      }
+    }
+
+    if (pending.length > 0) {
       await Promise.all(
-        coalesceRuns(missing).map(async ([runFirst, runLast]) => {
-          const runStart = runFirst * blockSize;
-          const runEnd = Math.min((runLast + 1) * blockSize, byteLength);
-          const data = await fetchRange(runStart, runEnd);
-          for (let i = runFirst; i <= runLast; i++) {
-            const offset = (i - runFirst) * blockSize;
-            const block = data.slice(
-              offset,
-              Math.min(offset + blockSize, data.byteLength)
-            );
-            blocks.set(i, block);
-            memory.set(memoryKey(i), block);
-          }
+        pending.map(async ([index, promise]) => {
+          blocks.set(index, await promise);
         })
       );
     }

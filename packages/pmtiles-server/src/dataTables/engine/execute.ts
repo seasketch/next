@@ -19,6 +19,7 @@ import {
   ColumnKind,
   CompiledFilter,
   QueryPlan,
+  columnsFromMetadata,
   decodeSpans,
   matchesCompiledFilter,
   normalizeValue,
@@ -71,34 +72,63 @@ function estimateDecodedBytes(data: unknown[], distinctChars: number): number {
   return 8 * data.length + 16 * Math.max(1, distinctChars / 16) + 2 * distinctChars;
 }
 
+const textDecoder = new TextDecoder();
+
 function internColumn(data: unknown[]): { data: unknown[]; distinctChars: number } {
+  if (
+    ArrayBuffer.isView(data) &&
+    !(data instanceof BigInt64Array) &&
+    !(data instanceof BigUint64Array)
+  ) {
+    return { data: data as unknown as unknown[], distinctChars: 0 };
+  }
   let distinctChars = 0;
   let sawString = false;
-  const seen = new Map<string, string>();
+  let seen: Map<string, string> | null = null;
+  let prevStr: string | null = null;
+  let prevInterned: string | null = null;
+  let prevBig: bigint | null = null;
+  let prevBigNum = 0;
   for (let i = 0; i < data.length; i++) {
     const value = data[i];
     if (typeof value === "string") {
       sawString = true;
-      const shared = seen.get(value);
+      if (value === prevStr) {
+        data[i] = prevInterned!;
+        continue;
+      }
+      if (!seen) seen = new Map<string, string>();
+      let shared = seen.get(value);
       if (shared === undefined) {
         seen.set(value, value);
         distinctChars += value.length;
+        shared = value;
       } else {
         data[i] = shared;
       }
+      prevStr = value;
+      prevInterned = shared;
     } else if (value instanceof Uint8Array) {
-      const text = new TextDecoder().decode(value);
+      const text = textDecoder.decode(value);
       sawString = true;
-      const shared = seen.get(text);
+      if (!seen) seen = new Map<string, string>();
+      let shared = seen.get(text);
       if (shared === undefined) {
         seen.set(text, text);
         distinctChars += text.length;
-        data[i] = text;
-      } else {
-        data[i] = shared;
+        shared = text;
       }
+      data[i] = shared;
+      prevStr = shared;
+      prevInterned = shared;
     } else if (typeof value === "bigint") {
-      data[i] = Number(value);
+      if (value === prevBig) {
+        data[i] = prevBigNum;
+      } else {
+        prevBig = value;
+        prevBigNum = Number(value);
+        data[i] = prevBigNum;
+      }
     }
   }
   return { data, distinctChars: sawString ? distinctChars : 0 };
@@ -124,8 +154,17 @@ type ReplicateRoster = {
 const ROSTER_BUDGET = 24 * 1024 * 1024;
 const rosterCache = new ByteBudgetCache<ReplicateRoster>(ROSTER_BUDGET);
 
+export const SURVEY_EVENTS_SIDECAR_FILE = "survey-events.parquet";
+export const SURVEY_ROW_COUNT_COLUMN = "_survey_row_count";
+
+export interface SurveyEventsSource {
+  file: AsyncBuffer;
+  metadata: FileMetaData;
+}
+
 export function resetEngineCaches() {
   rosterCache.clear();
+  decodedColumns.clear();
 }
 
 export interface QuerySeriesStepStat {
@@ -325,7 +364,7 @@ async function matchIndexesInSpan(
   }
 
   const remainingNames = new Set(otherFilters.map((filter) => filter.column));
-  if (plan.when) {
+  if (plan.when && !skipWhen) {
     remainingNames.add(WHEN_START_COLUMN);
     remainingNames.add(WHEN_END_COLUMN);
   }
@@ -395,8 +434,12 @@ export async function executeQuery(options: {
   cacheKey?: string;
   /** Survey coverage index. Required when coverageMode is coverage_file. */
   coverage?: CoverageIndex | null;
+  /** Pre-loaded survey-events sidecar for replicate Pass 1, when available. */
+  surveyEvents?: SurveyEventsSource | null;
+  /** Lazy loader for survey-events.parquet; called only on a Pass-1 cache miss. */
+  loadSurveyEvents?: () => Promise<SurveyEventsSource | null>;
 }): Promise<QueryResult> {
-  const { file, metadata, query, plan, cacheKey, coverage } = options;
+  const { file, metadata, query, plan, cacheKey } = options;
   const readColumn = createReadColumn(file, metadata, cacheKey);
 
   if (query.ops.length === 0) {
@@ -627,6 +670,8 @@ async function executeReplicateQuery(
     plan: QueryPlan;
     cacheKey?: string;
     coverage?: CoverageIndex | null;
+    surveyEvents?: SurveyEventsSource | null;
+    loadSurveyEvents?: () => Promise<SurveyEventsSource | null>;
   },
   readColumn: ReadColumn
 ): Promise<QueryResult> {
@@ -662,14 +707,61 @@ async function executeReplicateQuery(
   let roster = rosterKey ? rosterCache.get(rosterKey) : undefined;
   let rowsScanned = 0;
   if (!roster) {
-    roster = await registerReplicates({
-      plan,
-      readColumn,
-      keyColumns,
-      groupByCount: query.groupBy.length,
-      scopeColumns,
-      hasWhenColumns,
-    });
+    const sidecar =
+      options.surveyEvents !== undefined
+        ? options.surveyEvents
+        : options.loadSurveyEvents
+        ? await options.loadSurveyEvents()
+        : null;
+    if (
+      sidecar &&
+      canUseSurveyEventsSidecar({
+        sidecarMetadata: sidecar.metadata,
+        plan,
+        keyColumns,
+        scopeColumns,
+        hasWhenColumns,
+      })
+    ) {
+      const surveyColumns = columnsFromMetadata(sidecar.metadata);
+      const surveyPruned = await pruneRowGroups(
+        sidecar.metadata,
+        plan.filters,
+        plan.when,
+        sidecar.file
+      );
+      const surveyPlan: QueryPlan = {
+        ...plan,
+        columns: surveyColumns,
+        spans: surveyPruned.spans,
+        rowGroupsTotal: sidecar.metadata.row_groups.length,
+        rowGroupsScanned: surveyPruned.scanned,
+        totalRows: Number(sidecar.metadata.num_rows),
+      };
+      const surveyReadColumn = createReadColumn(
+        sidecar.file,
+        sidecar.metadata,
+        cacheKey ? `${cacheKey}#survey` : undefined
+      );
+      roster = await registerReplicates({
+        plan: surveyPlan,
+        readColumn: surveyReadColumn,
+        keyColumns,
+        groupByCount: query.groupBy.length,
+        scopeColumns,
+        hasWhenColumns,
+        weightColumn: SURVEY_ROW_COUNT_COLUMN,
+      });
+    } else {
+      roster = await registerReplicates({
+        plan,
+        readColumn,
+        keyColumns,
+        groupByCount: query.groupBy.length,
+        scopeColumns,
+        hasWhenColumns,
+      });
+    }
     rowsScanned += roster.rowsScanned;
     if (roster.entries.size > MAX_LIMIT) {
       throw new QueryError(
@@ -697,17 +789,37 @@ async function executeReplicateQuery(
     });
   }
 
-  // Value pass. Equality subject/detail filters join the survey filters so
-  // the planner can skip row groups; the rest are checked per row.
-  const equalityContribution = plan.contributionFilters.filter(
-    (filter) => filter.op === "eq" || filter.op === "in"
-  );
-  const perRowContribution = plan.contributionFilters.filter(
-    (filter) => filter.op !== "eq" && filter.op !== "in"
-  );
-  const valueFilters = [...plan.filters, ...equalityContribution];
+  // Value pass. Contribution filters plus safe non-null / non-zero value
+  // constraints join the survey filters so both row-group pruning and
+  // matchIndexesInSpan skip zero-only / null-only spans before decoding keys.
+  const skipZeroValues =
+    within === "sum" &&
+    (query.coverageMode ?? "all_surveyed") !== "coverage_file" &&
+    !query.explain &&
+    aggKind === "number";
+  const aggPruneFilters: CompiledFilter[] = [];
+  if (aggColumn && (aggKind === "number" || aggKind === "timestamp")) {
+    aggPruneFilters.push({
+      column: aggColumn,
+      op: "notNull",
+      kind: aggKind,
+    });
+    if (skipZeroValues) {
+      aggPruneFilters.push({
+        column: aggColumn,
+        op: "neq",
+        kind: "number",
+        value: 0,
+      });
+    }
+  }
+  const valueFilters = [
+    ...plan.filters,
+    ...plan.contributionFilters,
+    ...aggPruneFilters,
+  ];
   const pruned =
-    equalityContribution.length > 0
+    valueFilters.length > plan.filters.length
       ? await pruneRowGroups(metadata, valueFilters, plan.when, file)
       : { spans: plan.spans, scanned: plan.rowGroupsScanned };
   const valuePlan: QueryPlan = {
@@ -738,7 +850,6 @@ async function executeReplicateQuery(
       if (matched && matched.length === 0) continue;
 
       const needed = new Set<string>([...keyColumns, aggColumn]);
-      for (const filter of perRowContribution) needed.add(filter.column);
       for (const name of effortColumns) needed.add(name);
       if (hasWhenColumns) {
         needed.add(WHEN_START_COLUMN);
@@ -760,33 +871,34 @@ async function executeReplicateQuery(
       const whenEndData = hasWhenColumns
         ? columnData.get(WHEN_END_COLUMN)!
         : null;
-      const perRowData = perRowContribution.map(
-        (filter) => [filter, columnData.get(filter.column)!] as const
-      );
       const effortData = effortColumns.map((name) => columnData.get(name)!);
       const indexCount = matched ? matched.length : spanRows;
       const parts: string[] = [];
+      let prevBucket: ReplicateBucket | undefined;
+      let prevI = -1;
 
       for (let k = 0; k < indexCount; k++) {
         const i = matched ? matched[k] : k;
-        let excluded = false;
-        for (const [filter, data] of perRowData) {
-          if (!matchesCompiledFilter(data[i], filter)) {
-            excluded = true;
-            break;
-          }
-        }
-        if (!excluded && checkEffort) {
+        if (checkEffort) {
+          let excluded = false;
           for (const data of effortData) {
             if (isEffortMarkerValue(data[i], markers)) {
               excluded = true;
               break;
             }
           }
+          if (excluded) continue;
         }
-        if (excluded) continue;
         const value = normalizeValue(aggData[i], aggKind || "string");
         if (typeof value !== "number") continue;
+        if (skipZeroValues && value === 0) continue;
+        if (
+          prevI >= 0 &&
+          sameReplicateRow(whenStartData, whenEndData, keyData, prevI, i)
+        ) {
+          if (prevBucket) addReplicateValue(prevBucket, value);
+          continue;
+        }
         const key = replicateRowKey(
           parts,
           whenStartData,
@@ -794,8 +906,9 @@ async function executeReplicateQuery(
           keyData,
           i
         );
-        const bucket = buckets.get(key);
-        if (bucket) addReplicateValue(bucket, value);
+        prevBucket = buckets.get(key);
+        prevI = i;
+        if (prevBucket) addReplicateValue(prevBucket, value);
       }
     }
   }
@@ -843,6 +956,53 @@ async function executeReplicateQuery(
   };
 }
 
+function canUseSurveyEventsSidecar(options: {
+  sidecarMetadata: FileMetaData;
+  plan: QueryPlan;
+  keyColumns: string[];
+  scopeColumns: string[];
+  hasWhenColumns: boolean;
+}): boolean {
+  const { sidecarMetadata, plan, keyColumns, scopeColumns, hasWhenColumns } =
+    options;
+  const sidecarColumns = columnsFromMetadata(sidecarMetadata);
+  if (sidecarColumns.get(SURVEY_ROW_COUNT_COLUMN)?.kind !== "number") {
+    return false;
+  }
+  const required = new Set<string>([
+    ...keyColumns,
+    ...scopeColumns,
+    ...plan.filters.map((filter) => filter.column),
+  ]);
+  if (hasWhenColumns) {
+    required.add(WHEN_START_COLUMN);
+    required.add(WHEN_END_COLUMN);
+  }
+  for (const name of required) {
+    const sidecarCol = sidecarColumns.get(name);
+    const dataCol = plan.columns.get(name);
+    if (!sidecarCol || !dataCol || sidecarCol.kind !== dataCol.kind) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameReplicateRow(
+  whenStartData: unknown[] | null,
+  whenEndData: unknown[] | null,
+  keyData: unknown[][],
+  a: number,
+  b: number
+): boolean {
+  if (whenStartData && whenStartData[a] !== whenStartData[b]) return false;
+  if (whenEndData && whenEndData[a] !== whenEndData[b]) return false;
+  for (let c = 0; c < keyData.length; c++) {
+    if (keyData[c][a] !== keyData[c][b]) return false;
+  }
+  return true;
+}
+
 /** Survey time and key column values joined into one lookup key. */
 function replicateRowKey(
   parts: string[],
@@ -867,6 +1027,49 @@ function replicateRowKey(
   return parts.join("\0");
 }
 
+class KeyPartInterner {
+  private rawToId = new Map<unknown, number>();
+  private strToId = new Map<string, number>();
+  private nextId = 1;
+  private prevRaw: unknown = undefined;
+  private prevId = 0;
+  private hasPrev = false;
+
+  constructor(private readonly asWhenNumber: boolean) {
+    this.strToId.set("", 0);
+    this.rawToId.set(null, 0);
+    this.rawToId.set(undefined, 0);
+  }
+
+  encode(raw: unknown): number {
+    if (this.hasPrev && raw === this.prevRaw) {
+      return this.prevId;
+    }
+    let id = this.rawToId.get(raw);
+    if (id === undefined) {
+      let str: string;
+      if (this.asWhenNumber) {
+        const n = normalizeValue(raw, "number");
+        str = typeof n === "number" ? String(n) : "";
+      } else {
+        str = raw == null ? "" : String(jsonValue(raw));
+      }
+      id = this.strToId.get(str);
+      if (id === undefined) {
+        id = this.nextId++;
+        this.strToId.set(str, id);
+      }
+      this.rawToId.set(raw, id);
+    }
+    this.hasPrev = true;
+    this.prevRaw = raw;
+    this.prevId = id;
+    return id;
+  }
+}
+
+type TrieNode = Map<number, TrieNode | RosterEntry>;
+
 async function registerReplicates(options: {
   plan: QueryPlan;
   readColumn: ReadColumn;
@@ -874,13 +1077,30 @@ async function registerReplicates(options: {
   groupByCount: number;
   scopeColumns: string[];
   hasWhenColumns: boolean;
+  weightColumn?: string;
 }): Promise<ReplicateRoster> {
-  const { plan, readColumn, keyColumns, groupByCount, scopeColumns, hasWhenColumns } =
-    options;
+  const {
+    plan,
+    readColumn,
+    keyColumns,
+    groupByCount,
+    scopeColumns,
+    hasWhenColumns,
+    weightColumn,
+  } = options;
   const entries = new Map<string, RosterEntry>();
   let rowsScanned = 0;
   let rowsMatched = 0;
   const parts: string[] = [];
+  const startInterner = new KeyPartInterner(true);
+  const endInterner = new KeyPartInterner(true);
+  const keyInterners = keyColumns.map(() => new KeyPartInterner(false));
+  const trieRoot: TrieNode = new Map();
+  const keyCount = keyColumns.length;
+  const rowIds = new Int32Array(2 + keyCount);
+  const prevIds = new Int32Array(2 + keyCount);
+  prevIds.fill(-1);
+  let prevEntry: RosterEntry | null = null;
 
   for (const span of decodeSpans(plan.spans)) {
     const spanRows = span.rowEnd - span.rowStart;
@@ -890,13 +1110,15 @@ async function registerReplicates(options: {
       plan,
       readColumn
     );
-    rowsMatched += matched ? matched.length : spanRows;
     if (matched && matched.length === 0) continue;
 
     const needed = new Set<string>([...keyColumns, ...scopeColumns]);
     if (hasWhenColumns) {
       needed.add(WHEN_START_COLUMN);
       needed.add(WHEN_END_COLUMN);
+    }
+    if (weightColumn) {
+      needed.add(weightColumn);
     }
     const columnData = new Map<string, unknown[]>(loaded);
     await Promise.all(
@@ -914,13 +1136,48 @@ async function registerReplicates(options: {
     const whenEndData = hasWhenColumns
       ? columnData.get(WHEN_END_COLUMN)!
       : null;
+    const weightData = weightColumn ? columnData.get(weightColumn)! : null;
     const indexCount = matched ? matched.length : spanRows;
 
     for (let k = 0; k < indexCount; k++) {
       const i = matched ? matched[k] : k;
-      const key = replicateRowKey(parts, whenStartData, whenEndData, keyData, i);
-      let entry = entries.get(key);
+      const weight = weightData
+        ? Number(normalizeValue(weightData[i], "number") ?? 0)
+        : 1;
+      rowsMatched += weight;
+
+      const sId = whenStartData ? startInterner.encode(whenStartData[i]) : 0;
+      const eId = whenEndData ? endInterner.encode(whenEndData[i]) : 0;
+      rowIds[0] = sId;
+      rowIds[1] = eId;
+      let sameAsPrev = prevEntry !== null && sId === prevIds[0] && eId === prevIds[1];
+      for (let c = 0; c < keyCount; c++) {
+        const id = keyInterners[c].encode(keyData[c][i]);
+        rowIds[2 + c] = id;
+        if (sameAsPrev && id !== prevIds[2 + c]) {
+          sameAsPrev = false;
+        }
+      }
+      if (sameAsPrev) {
+        prevEntry!.rowCount += weight;
+        continue;
+      }
+
+      let node: TrieNode = trieRoot;
+      const lastSlot = 1 + keyCount;
+      for (let slot = 0; slot < lastSlot; slot++) {
+        const id = rowIds[slot];
+        let next = node.get(id) as TrieNode | undefined;
+        if (!next) {
+          next = new Map();
+          node.set(id, next);
+        }
+        node = next;
+      }
+      const leafId = rowIds[lastSlot];
+      let entry = node.get(leafId) as RosterEntry | undefined;
       if (!entry) {
+        const key = replicateRowKey(parts, whenStartData, whenEndData, keyData, i);
         const start = whenStartData
           ? normalizeValue(whenStartData[i], "number")
           : null;
@@ -941,9 +1198,12 @@ async function registerReplicates(options: {
           scope,
           rowCount: 0,
         };
+        node.set(leafId, entry);
         entries.set(key, entry);
       }
-      entry.rowCount++;
+      entry.rowCount += weight;
+      prevEntry = entry;
+      prevIds.set(rowIds);
     }
   }
   return { entries, rowsScanned, rowsMatched };
