@@ -10306,6 +10306,8 @@ export type OverlayDataTable = Node & {
   /** Columns that must appear as filters when this table is displayed on the map. End users can change the filter values but cannot remove these filters. */
   requiredFilterColumns?: Maybe<Array<Maybe<Scalars['String']>>>;
   rowCount: Scalars['Int'];
+  /** Basename of the uploaded CSV. The original file is stored beside data.parquet under this name. Null when that file was not kept. @omit create,update */
+  sourceCsvFilename?: Maybe<Scalars['String']>;
   /** Immutable pre-nodata parquet used as the reprocess source so sentinels can be added or removed. @omit */
   sourceParquetRemote?: Maybe<Scalars['String']>;
   /** Stable logical identity for a data table across version replace and TOC publish. Draft and published copies share the same UUID. */
@@ -23222,7 +23224,7 @@ export type ClientOverlayDataTableFragment = (
 
 export type OverlayDataTableDetailsFragment = (
   { __typename?: 'OverlayDataTable' }
-  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'columnStatsUrl' | 'queryUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
+  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'columnStatsUrl' | 'queryUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
 );
 
 export type OverlayDataTableVisualizationMetadataQueryVariables = Exact<{
@@ -28222,6 +28224,7 @@ export const OverlayDataTableDetailsFragmentDoc = /*#__PURE__*/ gql`
   parquetRemote
   columnStatsRemote
   parquetUrl
+  sourceCsvFilename
   columnStatsUrl
   queryUrl
   deletedAt

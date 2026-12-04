@@ -10,6 +10,7 @@ import { dataTableMutationRefetchQueries } from "../dataTableChangeLogRefetch";
 import DataTableReplacementVersionMenu from "./DataTableReplacementVersionMenu";
 import {
   parquetUrlFromSummary,
+  sourceCsvFilenameFromSummary,
   tableNameFromSummary,
   tableVersionFromSummary,
 } from "./dataTableSummary";
@@ -146,6 +147,7 @@ export default function DataTableTemporalFieldGroupListItem(
       fromVersion={fromVersion}
       tableName={name}
       downloadUrl={downloadUrl}
+      sourceFilename={sourceCsvFilenameFromSummary(from)}
       canRollback={canRollback}
       rollbackLoading={rollbackLoading}
       onRollback={() => {

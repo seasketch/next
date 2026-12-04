@@ -11717,6 +11717,11 @@ type OverlayDataTable implements Node {
   rowCount: Int!
 
   """
+  Basename of the uploaded CSV. The original file is stored beside data.parquet under this name. Null when that file was not kept. @omit create,update
+  """
+  sourceCsvFilename: String
+
+  """
   Immutable pre-nodata parquet used as the reprocess source so sentinels can be added or removed. @omit
   """
   sourceParquetRemote: String

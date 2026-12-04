@@ -66,6 +66,11 @@ import useCurrentProjectMetadata from "../../../useCurrentProjectMetadata";
 import useDialog from "../../../components/useDialog";
 import Modal from "../../../components/Modal";
 import { withHostedDownloadAuth } from "../../../dataLayers/tilesAuth";
+import {
+  parquetDownloadFilename,
+  withDownloadParam,
+} from "./dataTableDownload";
+import { useOriginalCsvAction } from "./useOriginalCsvAction";
 
 type RelatedDataTablesProps = {
   item: FullAdminOverlayFragment;
@@ -90,25 +95,12 @@ function normalizedFilterLabels(labels: Record<string, string>) {
   return next;
 }
 
-function parquetDownloadFilename(name: string, version: number): string {
-  const safe = name.replace(/[/\\?%*:|"<>]/g, "-").trim() || "data";
-  // eslint-disable-next-line i18next/no-literal-string -- download filename
-  return `${safe}_v${version}.parquet`;
-}
-
-function parquetDownloadHref(
-  parquetUrl: string,
+function hostedDownloadHref(
+  fileUrl: string,
   filename: string,
   accessToken?: string | null
 ): string {
-  let withDownload = parquetUrl;
-  try {
-    const url = new URL(parquetUrl);
-    url.searchParams.set("download", filename);
-    withDownload = url.toString();
-  } catch {
-    // keep the GraphQL url if it is not absolute
-  }
+  const withDownload = withDownloadParam(fileUrl, filename);
   return withHostedDownloadAuth(withDownload, accessToken) || withDownload;
 }
 
@@ -1217,15 +1209,20 @@ function DataTableRow({
   const [nodataOpen, setNodataOpen] = useState(false);
   const [organismOpen, setOrganismOpen] = useState(false);
   const sameJoinColumn = table.joinColumn === table.overlayJoinColumn;
-  const { data: projectMeta } = useCurrentProjectMetadata();
+  const { data: projectMeta, loading: projectLoading } =
+    useCurrentProjectMetadata();
   const parquetFilename = parquetDownloadFilename(table.name, table.version);
+  const accessToken = projectMeta?.project?.mapAccessToken;
   const parquetHref = table.parquetUrl
-    ? parquetDownloadHref(
-        table.parquetUrl,
-        parquetFilename,
-        projectMeta?.project?.mapAccessToken
-      )
+    ? hostedDownloadHref(table.parquetUrl, parquetFilename, accessToken)
     : null;
+  const csvFilename = table.sourceCsvFilename || "";
+  const csvAction = useOriginalCsvAction(
+    table.parquetUrl,
+    table.sourceCsvFilename,
+    accessToken,
+    !projectLoading
+  );
   const { columnStats } = useDataTableColumnStats(
     columnStatsUrlForTable(table),
     projectMeta?.project?.mapAccessToken
@@ -1312,6 +1309,29 @@ function DataTableRow({
                   {t("Subjects and organisms")}
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator className="my-1 h-px bg-gray-200" />
+                {table.parquetUrl ? (
+                  csvAction.href ? (
+                    <DropdownMenu.Item asChild>
+                      <a
+                        href={csvAction.href}
+                        download={csvFilename}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
+                      >
+                        {t("Download CSV")}
+                      </a>
+                    </DropdownMenu.Item>
+                  ) : (
+                    <DropdownMenu.Item
+                      aria-disabled="true"
+                      className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-400 outline-none data-[highlighted]:bg-gray-50"
+                      onSelect={() => csvAction.onUnavailable()}
+                    >
+                      {t("Download CSV")}
+                    </DropdownMenu.Item>
+                  )
+                ) : null}
                 {parquetHref ? (
                   <DropdownMenu.Item asChild>
                     <a

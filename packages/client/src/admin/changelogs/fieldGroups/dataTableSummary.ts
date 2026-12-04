@@ -47,6 +47,14 @@ export function tableIdFromSummary(s: Summary): number | undefined {
   return undefined;
 }
 
+export function sourceCsvFilenameFromSummary(s: Summary): string | undefined {
+  const name = s.source_csv_filename;
+  if (typeof name === "string" && name.trim().length > 0) {
+    return name;
+  }
+  return undefined;
+}
+
 export function parquetUrlFromSummary(s: Summary): string | undefined {
   const url = s.parquet_url;
   if (typeof url === "string" && url.length > 0) {
