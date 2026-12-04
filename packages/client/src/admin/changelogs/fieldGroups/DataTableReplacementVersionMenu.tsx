@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { withHostedDownloadAuth } from "../../../dataLayers/tilesAuth";
 import useCurrentProjectMetadata from "../../../useCurrentProjectMetadata";
 import {
-  csvDownloadFilename,
   parquetDownloadFilename,
   withDownloadParam,
 } from "../../data/overlayDataTables/dataTableDownload";
@@ -27,6 +26,7 @@ export default function DataTableReplacementVersionMenu({
   fromVersion,
   tableName,
   downloadUrl,
+  sourceFilename,
   canRollback,
   onRollback,
   rollbackLoading,
@@ -35,6 +35,7 @@ export default function DataTableReplacementVersionMenu({
   fromVersion: number;
   tableName: string;
   downloadUrl?: string;
+  sourceFilename?: string;
   canRollback: boolean;
   onRollback: () => void;
   rollbackLoading: boolean;
@@ -45,10 +46,9 @@ export default function DataTableReplacementVersionMenu({
   const accessToken = projectMeta?.project?.mapAccessToken;
 
   const downloadFilename = parquetDownloadFilename(tableName, fromVersion);
-  const csvFilename = csvDownloadFilename(tableName, fromVersion);
   const csvAction = useOriginalCsvAction(
     downloadUrl,
-    csvFilename,
+    sourceFilename,
     accessToken,
     !projectLoading
   );
@@ -83,7 +83,9 @@ export default function DataTableReplacementVersionMenu({
             <button
               type="button"
               onClick={() => {
-                if (csvAction.href) openDownload(csvAction.href, csvFilename);
+                if (csvAction.href && sourceFilename) {
+                  openDownload(csvAction.href, sourceFilename);
+                }
               }}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-gray-700 transition hover:bg-gray-50"
             >

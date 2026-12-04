@@ -44,6 +44,7 @@ fragment OverlayDataTableDetails on OverlayDataTable {
   parquetRemote
   columnStatsRemote
   parquetUrl
+  sourceCsvFilename
   columnStatsUrl
   queryUrl
   deletedAt

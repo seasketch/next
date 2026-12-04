@@ -21,6 +21,7 @@ export default async function processDataTableUploadOutputs(
       parquetRemote?: string;
       columnStatsRemote?: string;
       sourceParquetRemote?: string;
+      sourceCsvFilename?: string | null;
       temporal?: unknown;
       nodataValues?: unknown;
       organism?: unknown;
@@ -63,7 +64,7 @@ export default async function processDataTableUploadOutputs(
         return;
       }
       await client.query(
-        `select complete_overlay_data_table_upload($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10)`,
+        `select complete_overlay_data_table_upload($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11)`,
         [
           jobId,
           data.name,
@@ -77,6 +78,7 @@ export default async function processDataTableUploadOutputs(
             ? JSON.stringify(data.nodataValues)
             : null,
           data.sourceParquetRemote ?? null,
+          data.sourceCsvFilename === undefined ? null : data.sourceCsvFilename,
         ],
       );
     } catch (e) {

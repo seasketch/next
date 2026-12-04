@@ -50,6 +50,7 @@ function renderMenu() {
               fromVersion={1}
               tableName="Bird counts"
               downloadUrl={parquetUrl}
+              sourceFilename="Bird counts.csv"
               canRollback={false}
               rollbackLoading={false}
               onRollback={() => undefined}
@@ -93,7 +94,7 @@ describe("DataTableReplacementVersionMenu", () => {
       await waitFor(() => {
         fireEvent.click(csv);
         expect(
-          view.clicks.some((href) => href.includes("/source.csv?download="))
+          view.clicks.some((href) => href.includes("Bird%20counts.csv?download="))
         ).toBe(true);
       });
       fireEvent.click(parquet);
@@ -102,7 +103,7 @@ describe("DataTableReplacementVersionMenu", () => {
       ).toBe(true);
       expect(view.clicks.some((href) => href.includes("Bird"))).toBe(true);
       expect(global.fetch).toHaveBeenCalledWith(
-        expect.stringContaining("/source.csv"),
+        expect.stringContaining("Bird%20counts.csv"),
         expect.objectContaining({ method: "HEAD" })
       );
     } finally {

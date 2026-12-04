@@ -20,7 +20,7 @@ import {
   getR2Object,
   getStagingObject,
   putObject,
-  SOURCE_CSV_NAME,
+  storedCsvObjectName,
   tryGetR2Object,
 } from "./remotes";
 import {
@@ -99,21 +99,32 @@ function logDebug(message: string, details?: Record<string, unknown>) {
   console.log(`[data-tables-handler] ${message}${suffix}`);
 }
 
-/** Keep the original upload reachable after a reprocess writes a new prefix. */
+/**
+ * Keep the original upload reachable after a reprocess writes a new prefix.
+ * Returns the filename when the object was copied.
+ */
 async function copyOriginalCsv(
   fromParquetRemote: string,
   toParquetRemote: string,
-) {
+  filename: string | null | undefined,
+): Promise<string | null> {
+  const name = typeof filename === "string" ? filename.trim() : "";
+  if (!name || name.includes("/") || name.includes("\\") || name.includes("..")) {
+    logDebug("no original csv to copy", { fromParquetRemote, toParquetRemote });
+    return null;
+  }
   const copied = await copySiblingObject(
     fromParquetRemote,
     toParquetRemote,
-    SOURCE_CSV_NAME,
+    name,
     CSV_CONTENT_TYPE,
   );
   logDebug(copied ? "copied original csv" : "no original csv to copy", {
     fromParquetRemote,
     toParquetRemote,
+    filename: name,
   });
+  return copied ? name : null;
 }
 
 /**
@@ -315,7 +326,7 @@ export default async function handleDataTableUpload(
       }
       const sourceQ = await pgClient.query(
         `select parquet_remote, column_stats_remote, source_parquet_remote,
-                join_column, required_filter_columns
+                join_column, required_filter_columns, source_csv_filename
          from overlay_data_tables where id = $1`,
         [upload.reprocess_of_overlay_data_table_id],
       );
@@ -374,10 +385,17 @@ export default async function handleDataTableUpload(
         sourceQ.rows[0].parquet_remote,
         parquetTarget.remote,
       );
-      await copyOriginalCsv(
+      const copiedCsv = await copyOriginalCsv(
         sourceQ.rows[0].parquet_remote,
         parquetTarget.remote,
+        sourceQ.rows[0].source_csv_filename,
       );
+      if (sourceQ.rows[0].source_csv_filename && !copiedCsv) {
+        await pgClient.query(
+          `update overlay_data_tables set source_csv_filename = null where id = $1`,
+          [upload.reprocess_of_overlay_data_table_id],
+        );
+      }
       const statsPathLocal = path.join(tmpobj.name, "column-stats.json");
       if (
         !(await tryGetR2Object(
@@ -427,7 +445,8 @@ export default async function handleDataTableUpload(
         `select name, join_column, overlay_join_column, parquet_remote,
                 source_parquet_remote, temporal, nodata_values,
                 required_filter_columns, organism,
-                additional_replicate_identifiers, subject_column
+                additional_replicate_identifiers, subject_column,
+                source_csv_filename
          from overlay_data_tables where id = $1`,
         [upload.reprocess_of_overlay_data_table_id],
       );
@@ -468,7 +487,11 @@ export default async function handleDataTableUpload(
           }
         }
         await copyOrganismSidecars(sourceQ.rows[0].parquet_remote, parquetTarget.remote);
-        await copyOriginalCsv(sourceQ.rows[0].parquet_remote, parquetTarget.remote);
+        const copiedCsv = await copyOriginalCsv(
+          sourceQ.rows[0].parquet_remote,
+          parquetTarget.remote,
+          sourceQ.rows[0].source_csv_filename,
+        );
         const result = {
           uploadId,
           name: tableName,
@@ -481,6 +504,7 @@ export default async function handleDataTableUpload(
             sourceQ.rows[0].source_parquet_remote || sourceTarget.remote,
           ...(sourceQ.rows[0].temporal ? { temporal: sourceQ.rows[0].temporal } : {}),
           nodataValues: configFromStoredNodata(sourceQ.rows[0].nodata_values)?.values ?? [],
+          sourceCsvFilename: copiedCsv ?? "",
         };
         await pgClient.query(
           `SELECT graphile_worker.add_job('processDataTableUploadOutputs', $1::json)`,
@@ -578,7 +602,11 @@ export default async function handleDataTableUpload(
         sourceQ.rows[0].parquet_remote,
         parquetTarget.remote,
       );
-      await copyOriginalCsv(sourceQ.rows[0].parquet_remote, parquetTarget.remote);
+      const copiedCsv = await copyOriginalCsv(
+        sourceQ.rows[0].parquet_remote,
+        parquetTarget.remote,
+        sourceQ.rows[0].source_csv_filename,
+      );
       const result = {
         uploadId,
         name: tableName,
@@ -588,6 +616,7 @@ export default async function handleDataTableUpload(
         parquetRemote: parquetTarget.remote,
         columnStatsRemote: statsTarget.remote,
         sourceParquetRemote: sourceTarget.remote,
+        sourceCsvFilename: copiedCsv ?? "",
         ...(derivedTemporal ? { temporal: derivedTemporal } : {}),
         nodataValues: appliedNodata,
       };
@@ -600,7 +629,8 @@ export default async function handleDataTableUpload(
 
     logDebug("downloading staging object", { objectKey, csvPath });
     await getStagingObject(csvPath, objectKey);
-    const sourceCsvPath = path.join(tmpobj.name, SOURCE_CSV_NAME);
+    const sourceCsvName = storedCsvObjectName(String(upload.filename || ""));
+    const sourceCsvPath = path.join(tmpobj.name, "original-upload.csv");
     retainOriginalCsv(csvPath, sourceCsvPath);
     await updateProgress("running", "processing", 0.2);
 
@@ -788,7 +818,7 @@ export default async function handleDataTableUpload(
       slug,
       sourceUuid,
       uploadId,
-      SOURCE_CSV_NAME,
+      sourceCsvName,
     );
     await putObject(sourceParquetPath, sourceTarget.remote, PARQUET_CONTENT_TYPE);
     await putObject(parquetPath, parquetTarget.remote, PARQUET_CONTENT_TYPE);
@@ -816,6 +846,7 @@ export default async function handleDataTableUpload(
       parquetRemote: parquetTarget.remote,
       columnStatsRemote: statsTarget.remote,
       sourceParquetRemote: sourceTarget.remote,
+      sourceCsvFilename: sourceCsvName,
       ...(derivedTemporal ? { temporal: derivedTemporal } : {}),
       nodataValues: appliedNodata,
     };

@@ -92,9 +92,37 @@ export async function putObject(
   console.log(`putObject ${filepath} (${bytes(fileSizeBytes)}) to ${remote}`);
 }
 
-/** Original uploaded CSV, stored beside data.parquet. */
-export const SOURCE_CSV_NAME = "source.csv";
+/** Original uploaded CSV, stored beside data.parquet under its upload name. */
 export const CSV_CONTENT_TYPE = "text/csv";
+
+const RESERVED_TABLE_OBJECTS = new Set([
+  "data.parquet",
+  "source.parquet",
+  "column-stats.json",
+  "coverage.json",
+  "organism-catalog.parquet",
+  "organism-preview.json",
+  "organism-search.json",
+]);
+
+/**
+ * Object name for the stored upload. Keeps the uploaded basename. A name that
+ * would overwrite another artifact in the same prefix gets an `original-` prefix.
+ */
+export function storedCsvObjectName(uploadFilename: string): string {
+  const base = uploadFilename
+    .split(/[/\\]/)
+    .pop()
+    ?.replace(/[\u0000-\u001f?#]/g, "")
+    .trim();
+  if (!base || base === "." || base === "..") {
+    return "data.csv";
+  }
+  if (RESERVED_TABLE_OBJECTS.has(base.toLowerCase())) {
+    return `original-${base}`;
+  }
+  return base;
+}
 
 /** Sibling object next to data.parquet (catalog, search index, preview). */
 export function siblingRemote(

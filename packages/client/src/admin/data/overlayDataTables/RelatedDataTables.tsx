@@ -67,7 +67,6 @@ import useDialog from "../../../components/useDialog";
 import Modal from "../../../components/Modal";
 import { withHostedDownloadAuth } from "../../../dataLayers/tilesAuth";
 import {
-  csvDownloadFilename,
   parquetDownloadFilename,
   withDownloadParam,
 } from "./dataTableDownload";
@@ -1213,14 +1212,14 @@ function DataTableRow({
   const { data: projectMeta, loading: projectLoading } =
     useCurrentProjectMetadata();
   const parquetFilename = parquetDownloadFilename(table.name, table.version);
-  const csvFilename = csvDownloadFilename(table.name, table.version);
   const accessToken = projectMeta?.project?.mapAccessToken;
   const parquetHref = table.parquetUrl
     ? hostedDownloadHref(table.parquetUrl, parquetFilename, accessToken)
     : null;
+  const csvFilename = table.sourceCsvFilename || "";
   const csvAction = useOriginalCsvAction(
     table.parquetUrl,
-    csvFilename,
+    table.sourceCsvFilename,
     accessToken,
     !projectLoading
   );

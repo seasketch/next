@@ -1,6 +1,22 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { copySiblingObject, siblingRemote } from "./remotes";
+import { copySiblingObject, siblingRemote, storedCsvObjectName } from "./remotes";
+
+describe("storedCsvObjectName", () => {
+  it("keeps the uploaded basename", () => {
+    assert.equal(storedCsvObjectName("Bird counts.csv"), "Bird counts.csv");
+    assert.equal(
+      storedCsvObjectName("folder/Bird counts.csv"),
+      "Bird counts.csv"
+    );
+  });
+
+  it("avoids names already used by table artifacts", () => {
+    assert.equal(storedCsvObjectName("data.parquet"), "original-data.parquet");
+    assert.equal(storedCsvObjectName(""), "data.csv");
+    assert.equal(storedCsvObjectName("../birds.csv"), "birds.csv");
+  });
+});
 
 describe("siblingRemote", () => {
   it("replaces data.parquet with a sidecar filename", () => {
@@ -22,7 +38,7 @@ describe("siblingRemote", () => {
     const copied = await copySiblingObject(
       "r2://bucket/other.parquet",
       "r2://bucket/projects/ca/public/abc/dataTables/u1/data.parquet",
-      "source.csv",
+      "birds.csv",
       "text/csv",
     );
     assert.equal(copied, false);

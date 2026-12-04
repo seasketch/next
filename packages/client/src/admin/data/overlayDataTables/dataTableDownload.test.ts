@@ -13,41 +13,52 @@ describe("data table downloads", () => {
     expect(csvDownloadFilename("   ", 1)).toBe("data_v1.csv");
   });
 
-  it("points the csv download at the stored original file", () => {
+  it("points the csv download at the uploaded filename", () => {
     expect(
       sourceCsvUrlFromParquetUrl(
-        "https://uploads.seasketch.org/projects/demo/public/11111111-1111-1111-1111-111111111111/dataTables/upload/data.parquet"
+        "https://uploads.seasketch.org/projects/demo/public/11111111-1111-1111-1111-111111111111/dataTables/upload/data.parquet",
+        "Bird counts.csv"
       )
     ).toBe(
-      "https://uploads.seasketch.org/projects/demo/public/11111111-1111-1111-1111-111111111111/dataTables/upload/source.csv"
+      "https://uploads.seasketch.org/projects/demo/public/11111111-1111-1111-1111-111111111111/dataTables/upload/Bird%20counts.csv"
     );
   });
 
   it("drops an existing query string when building the csv url", () => {
     expect(
       sourceCsvUrlFromParquetUrl(
-        "https://uploads.seasketch.org/projects/demo/public/11111111-1111-1111-1111-111111111111/dataTables/upload/data.parquet?download=old.parquet"
+        "https://uploads.seasketch.org/projects/demo/public/11111111-1111-1111-1111-111111111111/dataTables/upload/data.parquet?download=old.parquet",
+        "birds.csv"
       )
     ).toBe(
-      "https://uploads.seasketch.org/projects/demo/public/11111111-1111-1111-1111-111111111111/dataTables/upload/source.csv"
+      "https://uploads.seasketch.org/projects/demo/public/11111111-1111-1111-1111-111111111111/dataTables/upload/birds.csv"
     );
   });
 
   it("returns null when the parquet url is not a data table object", () => {
     expect(
-      sourceCsvUrlFromParquetUrl("https://uploads.seasketch.org/other.csv")
+      sourceCsvUrlFromParquetUrl(
+        "https://uploads.seasketch.org/other.csv",
+        "birds.csv"
+      )
     ).toBeNull();
-    expect(sourceCsvUrlFromParquetUrl("not a url")).toBeNull();
+    expect(sourceCsvUrlFromParquetUrl("not a url", "birds.csv")).toBeNull();
+    expect(
+      sourceCsvUrlFromParquetUrl(
+        "https://uploads.seasketch.org/projects/demo/public/11111111-1111-1111-1111-111111111111/dataTables/upload/data.parquet",
+        "../birds.csv"
+      )
+    ).toBeNull();
   });
 
   it("sets the download filename query param", () => {
     expect(
       withDownloadParam(
-        "https://uploads.seasketch.org/projects/demo/dataTables/upload/source.csv",
-        "Birds_v1.csv"
+        "https://uploads.seasketch.org/projects/demo/dataTables/upload/birds.csv",
+        "birds.csv"
       )
     ).toBe(
-      "https://uploads.seasketch.org/projects/demo/dataTables/upload/source.csv?download=Birds_v1.csv"
+      "https://uploads.seasketch.org/projects/demo/dataTables/upload/birds.csv?download=birds.csv"
     );
   });
 });

@@ -73,7 +73,10 @@ export function useOriginalCsvAction(
 ) {
   const { t } = useTranslation("admin:data");
   const { alert } = useDialog();
-  const sourceUrl = parquetUrl ? sourceCsvUrlFromParquetUrl(parquetUrl) : null;
+  const sourceUrl =
+    parquetUrl && filename
+      ? sourceCsvUrlFromParquetUrl(parquetUrl, filename)
+      : null;
   const checkUrl = !ready
     ? undefined
     : sourceUrl
