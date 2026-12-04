@@ -131,7 +131,7 @@ test.describe("demo-samoa project admin @admin", () => {
     await expect(dialog.getByText("?api_key=abc123")).toBeVisible();
     await expect(
       dialog.getByRole("link", { name: "project settings screen" })
-    ).toHaveAttribute("href", "/demo-samoa/admin");
+    ).toHaveAttribute("href", "/demo-samoa/admin#api-keys");
 
     const downloadPromise = page.waitForEvent("download");
     await dialog.getByRole("button", { name: "Download" }).click();
