@@ -155,11 +155,11 @@ describe("layer links", () => {
     );
   });
 
-  test("forum bookmarks stay kind forum and non-admins cannot create a layer link", async () => {
+  test("forum bookmarks stay kind forum and non-admins can create published layer links when authorized", async () => {
     await projectTransaction(
       pool,
       "invite_only",
-      async (conn, projectId, adminId, [member]) => {
+      async (conn, projectId, adminId, [member, outsider]) => {
         await createSession(conn, adminId, true, false, projectId);
         const slug = (await conn.oneFirst(
           sql`select slug from projects where id = ${projectId}`,
@@ -199,11 +199,254 @@ describe("layer links", () => {
           "Fisheries and Oceans Canada",
           null,
         );
+        const unpublishedStableId = await createDraftLayer(
+          conn,
+          projectId,
+          "Unpublished Kelp",
+          null,
+          null,
+        );
         await publish(conn, projectId, [stableId]);
-        await createSession(conn, member, true, false, projectId);
+
+        // Approved participant in an invite-only project can create a published layer link.
+        await conn.any(sql`set role postgres`);
+        await conn.any(sql`
+          update project_participants
+          set approved = true
+          where project_id = ${projectId} and user_id = ${member}
+        `);
+        await conn.any(sql`
+          delete from project_participants
+          where project_id = ${projectId} and user_id = ${outsider}
+        `);
+
+        // Signed-out caller is refused.
+        await conn.any(sql`reset role`);
+        await conn.any(sql`set role anon`);
+        await conn.any(sql`select set_config('session.user_id', '', true)`);
+        await conn.any(sql`savepoint before_anon_ensure`);
+        await expect(
+          callEnsure(conn, slug, stableId, camera, basemapId),
+        ).rejects.toThrow(/permission denied/i);
+        await conn.any(sql`rollback to savepoint before_anon_ensure`);
+
+        // Non-member of invite-only project is refused.
+        await createSession(conn, outsider, true, false, projectId);
+        await conn.any(sql`savepoint before_outsider_ensure`);
         await expect(
           callEnsure(conn, slug, stableId, camera, basemapId),
         ).rejects.toThrow(/Permission denied/);
+        await conn.any(sql`rollback to savepoint before_outsider_ensure`);
+
+        // Approved non-admin member cannot create a draft link or see unpublished drafts.
+        await createSession(conn, member, true, false, projectId);
+        await conn.any(sql`savepoint before_member_draft`);
+        await expect(
+          callEnsure(conn, slug, stableId, camera, basemapId, true),
+        ).rejects.toThrow(/Permission denied/);
+        await conn.any(sql`rollback to savepoint before_member_draft`);
+
+        await conn.any(sql`savepoint before_member_unpublished`);
+        await expect(
+          callEnsure(conn, slug, unpublishedStableId, camera, basemapId, false),
+        ).rejects.toThrow(/Layer not found/);
+        await conn.any(sql`rollback to savepoint before_member_unpublished`);
+
+        // Approved non-admin member can create a published link; ephemeral sketch layers are stripped.
+        const memberCreated = await conn.one(sql`
+          select id, kind::text, subject_stable_id, subject_is_draft, is_public, style
+          from ensure_layer_link(
+            ${slug},
+            ${stableId},
+            ${sql.json({
+              version: 8,
+              sources: {
+                "sketch-1": { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+                overlay: { type: "vector" },
+              },
+              layers: [
+                { id: "sketch-1-fill", type: "fill", source: "sketch-1" },
+                { id: "overlay-fill", type: "fill", source: "overlay" },
+              ],
+            })},
+            ${basemapId},
+            ${sql.json({})},
+            ${sql.json(camera)},
+            ${sql.array([1200, 800], "int4")},
+            'Ocean',
+            ${sql.json({ [stableId]: "Rockfish" })},
+            false,
+            false
+          )`);
+        expect(memberCreated.kind).toBe("layer_link");
+        expect(memberCreated.subject_stable_id).toBe(stableId);
+        expect(memberCreated.subject_is_draft).toBe(false);
+        expect(memberCreated.is_public).toBe(true);
+        expect(memberCreated.style).toEqual({
+          version: 8,
+          sources: { overlay: { type: "vector" } },
+          layers: [{ id: "overlay-fill", type: "fill", source: "overlay" }],
+        });
+
+        // Mark screenshot finished, then confirm a non-admin calling with refresh=true
+        // reuses the existing canonical bookmark without overwriting it.
+        await conn.any(sql`set role postgres`);
+        await conn.any(sql`
+          update map_bookmarks
+          set image_id = 'img_member', screenshot_job_status = 'finished'
+          where id = ${memberCreated.id}
+        `);
+        await createSession(conn, member, true, false, projectId);
+        const reused = await callEnsure(
+          conn,
+          slug,
+          stableId,
+          { center: [9, 9], zoom: 2, bearing: 0, pitch: 0 },
+          basemapId,
+          false,
+          true,
+        );
+        expect(reused.id).toBe(memberCreated.id);
+        expect(reused.image_id).toBe("img_member");
+        expect(reused.screenshot_job_status).toBe("finished");
+        expect(reused.camera_options).toEqual(camera);
+      },
+    );
+  });
+
+  test("non-admin layer link creation enforces layer and ancestor folder ACLs and rejects signed-out users on public projects", async () => {
+    await projectTransaction(
+      pool,
+      "public",
+      async (conn, projectId, adminId, [groupMember, outsider]) => {
+        await createSession(conn, adminId, true, false, projectId);
+        const slug = (await conn.oneFirst(
+          sql`select slug from projects where id = ${projectId}`,
+        )) as string;
+        const basemapId = Number(
+          await conn.oneFirst(sql`
+            insert into basemaps (project_id, name, type, url, thumbnail)
+            values (
+              ${projectId}, 'Ocean', 'MAPBOX',
+              'mapbox://my-map/id', 'https://thumbnail.org/1.png'
+            ) returning id`),
+        );
+        const folderStable = stable();
+        await conn.any(sql`
+          insert into table_of_contents_items (
+            project_id, title, is_folder, stable_id
+          ) values (
+            ${projectId}, 'Restricted Folder', true, ${folderStable}
+          )`);
+        const groupLayerStable = await createDraftLayer(
+          conn,
+          projectId,
+          "Group Reefs",
+          null,
+          folderStable,
+        );
+        const adminOnlyLayerStable = await createDraftLayer(
+          conn,
+          projectId,
+          "Admin Only Layer",
+          null,
+          null,
+        );
+        const publicLayerStable = await createDraftLayer(
+          conn,
+          projectId,
+          "Public Layer",
+          null,
+          null,
+        );
+        await publish(conn, projectId, [
+          folderStable,
+          groupLayerStable,
+          adminOnlyLayerStable,
+          publicLayerStable,
+        ]);
+
+        const folderId = await conn.oneFirst(sql`
+          select id from table_of_contents_items
+          where project_id = ${projectId}
+            and stable_id = ${folderStable}
+            and not is_draft`);
+        const adminOnlyId = await conn.oneFirst(sql`
+          select id from table_of_contents_items
+          where project_id = ${projectId}
+            and stable_id = ${adminOnlyLayerStable}
+            and not is_draft`);
+        await conn.any(sql`set role postgres`);
+        const folderAclId = await conn.oneFirst(sql`
+          select id from access_control_lists
+          where table_of_contents_item_id = ${folderId}`);
+        await conn.any(sql`
+          update access_control_lists set type = 'group' where id = ${folderAclId}`);
+        await conn.any(sql`
+          update access_control_lists set type = 'admins_only'
+          where table_of_contents_item_id = ${adminOnlyId}`);
+        await createSession(conn, adminId, true, false, projectId);
+        const groupId = await createGroup(conn, projectId, "Scientists");
+        await addGroupToAcl(conn, Number(folderAclId), groupId);
+        await conn.any(sql`set role postgres`);
+        await conn.any(sql`
+          insert into project_group_members (group_id, user_id)
+          values (${groupId}, ${groupMember})`);
+
+        // Signed-out caller is refused even for a public layer on a public project.
+        await conn.any(sql`reset role`);
+        await conn.any(sql`set role anon`);
+        await conn.any(sql`select set_config('session.user_id', '', true)`);
+        await conn.any(sql`savepoint before_public_anon`);
+        await expect(
+          callEnsure(conn, slug, publicLayerStable, camera, basemapId),
+        ).rejects.toThrow(/permission denied/i);
+        await conn.any(sql`rollback to savepoint before_public_anon`);
+
+        // Signed-in outsider can link to the public layer, but not group or admins_only layers.
+        await createSession(conn, outsider, true, false, projectId);
+        const publicLink = await callEnsure(
+          conn,
+          slug,
+          publicLayerStable,
+          camera,
+          basemapId,
+          false,
+          false,
+        );
+        expect(publicLink.subject_stable_id).toBe(publicLayerStable);
+
+        await conn.any(sql`savepoint before_outsider_group`);
+        await expect(
+          callEnsure(conn, slug, groupLayerStable, camera, basemapId),
+        ).rejects.toThrow(/Permission denied/);
+        await conn.any(sql`rollback to savepoint before_outsider_group`);
+
+        await conn.any(sql`savepoint before_outsider_admin_only`);
+        await expect(
+          callEnsure(conn, slug, adminOnlyLayerStable, camera, basemapId),
+        ).rejects.toThrow(/Permission denied/);
+        await conn.any(sql`rollback to savepoint before_outsider_admin_only`);
+
+        // Group member can link to the layer inside the group-restricted folder,
+        // but still not to the admins_only layer.
+        await createSession(conn, groupMember, true, false, projectId);
+        const groupLink = await callEnsure(
+          conn,
+          slug,
+          groupLayerStable,
+          camera,
+          basemapId,
+          false,
+          false,
+        );
+        expect(groupLink.subject_stable_id).toBe(groupLayerStable);
+
+        await conn.any(sql`savepoint before_member_admin_only`);
+        await expect(
+          callEnsure(conn, slug, adminOnlyLayerStable, camera, basemapId),
+        ).rejects.toThrow(/Permission denied/);
+        await conn.any(sql`rollback to savepoint before_member_admin_only`);
       },
     );
   });

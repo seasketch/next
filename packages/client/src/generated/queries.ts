@@ -7806,7 +7806,7 @@ export type Mutation = {
   /** Re-enable discussion forum posting for a user that was previously banned. */
   enableForumPosting?: Maybe<EnableForumPostingPayload>;
   enableOfflineSupport?: Maybe<EnableOfflineSupportPayload>;
-  /** Create or refresh the shareable bookmark for one layer. Admins only. draft stores the admin copy. The bookmark id is stable for that layer and audience. */
+  /** Create or fetch the shareable bookmark for one layer. Signed-in users with access to the layer can create or reuse published links; draft links and refreshing existing links are admins only. The bookmark id is stable for that layer and audience. */
   ensureLayerLink?: Maybe<EnsureLayerLinkPayload>;
   failDataUpload?: Maybe<FailDataUploadPayload>;
   /**
