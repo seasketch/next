@@ -2919,7 +2919,8 @@ begin
     nodata_values,
     source_parquet_remote,
     stable_id,
-    description
+    description,
+    source_csv_filename
   )
   select
     new_toc_id,
@@ -2955,7 +2956,8 @@ begin
     odt.nodata_values,
     odt.source_parquet_remote,
     odt.stable_id,
-    odt.description
+    odt.description,
+    odt.source_csv_filename
   from overlay_data_tables odt
   where odt.table_of_contents_item_id = item.id
     and odt.deleted_at is null;
@@ -3266,7 +3268,8 @@ CREATE FUNCTION public._publishable_data_tables(p_toc_id integer) RETURNS jsonb
         'organism', odt.organism,
         'nodata_values', odt.nodata_values,
         'source_parquet_remote', odt.source_parquet_remote,
-        'description', odt.description
+        'description', odt.description,
+        'source_csv_filename', odt.source_csv_filename
       )
       order by odt.stable_id
     ),
@@ -8098,6 +8101,7 @@ CREATE TABLE public.overlay_data_tables (
     effort_marker_values text[] DEFAULT '{}'::text[] NOT NULL,
     excluded_values jsonb DEFAULT '{}'::jsonb NOT NULL,
     parquet_url text NOT NULL,
+    source_csv_filename text,
     CONSTRAINT overlay_data_tables_calculation_mode_check CHECK ((calculation_mode = ANY (ARRAY['simple'::text, 'replicates'::text]))),
     CONSTRAINT overlay_data_tables_coverage_mode_check CHECK ((coverage_mode = ANY (ARRAY['all_surveyed'::text, 'rows_only'::text, 'coverage_file'::text]))),
     CONSTRAINT overlay_data_tables_description_length CHECK (((description IS NULL) OR (char_length(description) <= 200))),
@@ -8288,6 +8292,13 @@ COMMENT ON COLUMN public.overlay_data_tables.excluded_values IS 'Rows to ignore.
 
 COMMENT ON COLUMN public.overlay_data_tables.parquet_url IS '@omit
 Public URL of data.parquet, copied from the uploads origin when the row is written.';
+
+
+--
+-- Name: COLUMN overlay_data_tables.source_csv_filename; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.overlay_data_tables.source_csv_filename IS 'Basename of the uploaded CSV. The original file is stored beside data.parquet under this name. Null when that file was not kept. @omit create,update';
 
 
 --
@@ -8503,10 +8514,10 @@ COMMENT ON FUNCTION public.complete_overlay_data_table_organism_reprocess(job_id
 
 
 --
--- Name: complete_overlay_data_table_upload(uuid, text, text, text, integer, text, text, jsonb, jsonb, text); Type: FUNCTION; Schema: public; Owner: -
+-- Name: complete_overlay_data_table_upload(uuid, text, text, text, integer, text, text, jsonb, jsonb, text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.complete_overlay_data_table_upload(job_id uuid, p_name text, p_join_column text, p_overlay_join_column text, p_row_count integer, p_parquet_remote text, p_column_stats_remote text, p_temporal jsonb DEFAULT NULL::jsonb, p_nodata_values jsonb DEFAULT NULL::jsonb, p_source_parquet_remote text DEFAULT NULL::text) RETURNS public.overlay_data_tables
+CREATE FUNCTION public.complete_overlay_data_table_upload(job_id uuid, p_name text, p_join_column text, p_overlay_join_column text, p_row_count integer, p_parquet_remote text, p_column_stats_remote text, p_temporal jsonb DEFAULT NULL::jsonb, p_nodata_values jsonb DEFAULT NULL::jsonb, p_source_parquet_remote text DEFAULT NULL::text, p_source_csv_filename text DEFAULT NULL::text) RETURNS public.overlay_data_tables
     LANGUAGE plpgsql SECURITY DEFINER
     AS $_$
 declare
@@ -8584,7 +8595,8 @@ begin
     organism,
     nodata_values,
     source_parquet_remote,
-    description
+    description,
+    source_csv_filename
   ) values (
     upload.table_of_contents_item_id,
     job.project_id,
@@ -8623,7 +8635,13 @@ begin
     old_row.organism,
     next_nodata,
     coalesce(p_source_parquet_remote, old_row.source_parquet_remote, p_parquet_remote),
-    old_row.description
+    old_row.description,
+    case
+      when p_source_csv_filename is null
+           and upload.reprocess_of_overlay_data_table_id is not null
+        then old_row.source_csv_filename
+      else nullif(btrim(p_source_csv_filename), '')
+    end
   ) returning * into new_row;
 
   if upload.replace_overlay_data_table_id is not null then
@@ -8646,7 +8664,8 @@ begin
             'version', old_row.version,
             'id', old_row.id,
             'nodata_values', old_row.nodata_values,
-            'parquet_url', overlay_data_table_parquet_public_url(old_row.parquet_remote)
+            'parquet_url', overlay_data_table_parquet_public_url(old_row.parquet_remote),
+            'source_csv_filename', old_row.source_csv_filename
           ),
           jsonb_build_object(
             'name', new_row.name,
@@ -8672,7 +8691,8 @@ begin
             'version', old_row.version,
             'id', old_row.id,
             'temporal', old_row.temporal,
-            'parquet_url', overlay_data_table_parquet_public_url(old_row.parquet_remote)
+            'parquet_url', overlay_data_table_parquet_public_url(old_row.parquet_remote),
+            'source_csv_filename', old_row.source_csv_filename
           ),
           jsonb_build_object(
             'name', new_row.name,
@@ -8697,7 +8717,8 @@ begin
             'name', old_row.name,
             'version', old_row.version,
             'id', old_row.id,
-            'parquet_url', overlay_data_table_parquet_public_url(old_row.parquet_remote)
+            'parquet_url', overlay_data_table_parquet_public_url(old_row.parquet_remote),
+            'source_csv_filename', old_row.source_csv_filename
           ),
           jsonb_build_object('name', new_row.name, 'version', new_row.version, 'id', new_row.id),
           null, null,
@@ -8732,10 +8753,10 @@ $_$;
 
 
 --
--- Name: FUNCTION complete_overlay_data_table_upload(job_id uuid, p_name text, p_join_column text, p_overlay_join_column text, p_row_count integer, p_parquet_remote text, p_column_stats_remote text, p_temporal jsonb, p_nodata_values jsonb, p_source_parquet_remote text); Type: COMMENT; Schema: public; Owner: -
+-- Name: FUNCTION complete_overlay_data_table_upload(job_id uuid, p_name text, p_join_column text, p_overlay_join_column text, p_row_count integer, p_parquet_remote text, p_column_stats_remote text, p_temporal jsonb, p_nodata_values jsonb, p_source_parquet_remote text, p_source_csv_filename text); Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON FUNCTION public.complete_overlay_data_table_upload(job_id uuid, p_name text, p_join_column text, p_overlay_join_column text, p_row_count integer, p_parquet_remote text, p_column_stats_remote text, p_temporal jsonb, p_nodata_values jsonb, p_source_parquet_remote text) IS '@omit';
+COMMENT ON FUNCTION public.complete_overlay_data_table_upload(job_id uuid, p_name text, p_join_column text, p_overlay_join_column text, p_row_count integer, p_parquet_remote text, p_column_stats_remote text, p_temporal jsonb, p_nodata_values jsonb, p_source_parquet_remote text, p_source_csv_filename text) IS '@omit';
 
 
 --
@@ -10214,7 +10235,8 @@ begin
     organism,
     nodata_values,
     source_parquet_remote,
-    description
+    description,
+    source_csv_filename
   )
   select
     copy_id,
@@ -10252,7 +10274,8 @@ begin
     odt.organism,
     odt.nodata_values,
     odt.source_parquet_remote,
-    odt.description
+    odt.description,
+    odt.source_csv_filename
   from overlay_data_tables odt
   where odt.table_of_contents_item_id = item_id
     and odt.deleted_at is null;
@@ -40871,10 +40894,10 @@ REVOKE ALL ON FUNCTION public.complete_overlay_data_table_organism_reprocess(job
 
 
 --
--- Name: FUNCTION complete_overlay_data_table_upload(job_id uuid, p_name text, p_join_column text, p_overlay_join_column text, p_row_count integer, p_parquet_remote text, p_column_stats_remote text, p_temporal jsonb, p_nodata_values jsonb, p_source_parquet_remote text); Type: ACL; Schema: public; Owner: -
+-- Name: FUNCTION complete_overlay_data_table_upload(job_id uuid, p_name text, p_join_column text, p_overlay_join_column text, p_row_count integer, p_parquet_remote text, p_column_stats_remote text, p_temporal jsonb, p_nodata_values jsonb, p_source_parquet_remote text, p_source_csv_filename text); Type: ACL; Schema: public; Owner: -
 --
 
-REVOKE ALL ON FUNCTION public.complete_overlay_data_table_upload(job_id uuid, p_name text, p_join_column text, p_overlay_join_column text, p_row_count integer, p_parquet_remote text, p_column_stats_remote text, p_temporal jsonb, p_nodata_values jsonb, p_source_parquet_remote text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.complete_overlay_data_table_upload(job_id uuid, p_name text, p_join_column text, p_overlay_join_column text, p_row_count integer, p_parquet_remote text, p_column_stats_remote text, p_temporal jsonb, p_nodata_values jsonb, p_source_parquet_remote text, p_source_csv_filename text) FROM PUBLIC;
 
 
 --
