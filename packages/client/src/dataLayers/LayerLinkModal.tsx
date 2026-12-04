@@ -358,6 +358,13 @@ export default function LayerLinkModal({
     skip: !activeId || !waitingForImage,
   });
 
+  const metadata = useProjectMetadataQuery({
+    variables: { slug },
+    skip: !slug,
+  });
+  const signedIn = Boolean(metadata.data?.me);
+  const sessionIsAdmin = Boolean(metadata.data?.project?.sessionIsAdmin);
+
   const tocQuery = usePublishedTableOfContentsQuery({
     variables: { slug },
     skip: !slug || (place !== "admin" && mode !== "view"),
@@ -370,20 +377,20 @@ export default function LayerLinkModal({
     place,
     publishedVersion,
     draftTarget,
+    isAdmin: sessionIsAdmin,
   });
   const sharingQuery = useLayerLinkSharingQuery({
     variables: { slug, stableId: stableId || "" },
-    skip: mode !== "create" || !stableId || choices.targetDraft,
+    skip:
+      mode !== "create" ||
+      !stableId ||
+      choices.targetDraft ||
+      !sessionIsAdmin,
   });
   const sharing = isLayerLinkSharing(sharingQuery.data?.layerLinkSharing)
     ? sharingQuery.data?.layerLinkSharing
     : null;
   const notices = sharing ? layerLinkNotices(sharing) : null;
-
-  const metadata = useProjectMetadataQuery({
-    variables: { slug },
-    skip: !slug,
-  });
 
   const display = useBookmarkDisplay({ bookmark, onClose });
 
@@ -406,7 +413,7 @@ export default function LayerLinkModal({
     if (mode !== "create" || !stableId) {
       return;
     }
-    if (!manager || !ready) {
+    if (!manager || !ready || metadata.loading) {
       return;
     }
     let cancelled = false;
@@ -459,7 +466,16 @@ export default function LayerLinkModal({
     };
     // ensureLink is stable enough for this capture. Switching version recaptures.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, stableId, manager, ready, slug, choices.targetDraft, choices.refresh]);
+  }, [
+    mode,
+    stableId,
+    manager,
+    ready,
+    metadata.loading,
+    slug,
+    choices.targetDraft,
+    choices.refresh,
+  ]);
 
   const subjectId =
     bookmark?.subjectStableId ||
@@ -514,8 +530,6 @@ export default function LayerLinkModal({
     !bookmark || bookmark.kind === MapBookmarkKind.LayerLink || mode === "create";
   const failed =
     status === WorkerJobStatus.Failed || status === WorkerJobStatus.Error;
-  const signedIn = Boolean(metadata.data?.me);
-  const sessionIsAdmin = Boolean(metadata.data?.project?.sessionIsAdmin);
   useEffect(() => {
     if (
       replaceDraftRoute &&

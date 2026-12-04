@@ -114,17 +114,31 @@ describe("layerLinkPath", () => {
 });
 
 describe("layerLinkCreatorChoices", () => {
-  it("leaves the published map on the published link", () => {
+  it("leaves the published map on the published link and disables refresh for non-admins", () => {
     expect(
       layerLinkCreatorChoices({
         place: "published",
         publishedVersion: true,
         draftTarget: true,
+        isAdmin: true,
       })
     ).toEqual({
       showSwitch: false,
       targetDraft: false,
       refresh: true,
+      warnAdminsOnly: false,
+    });
+    expect(
+      layerLinkCreatorChoices({
+        place: "published",
+        publishedVersion: true,
+        draftTarget: true,
+        isAdmin: false,
+      })
+    ).toEqual({
+      showSwitch: false,
+      targetDraft: false,
+      refresh: false,
       warnAdminsOnly: false,
     });
   });

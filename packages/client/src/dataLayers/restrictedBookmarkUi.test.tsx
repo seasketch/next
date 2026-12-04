@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import LayerLinkModal from "./LayerLinkModal";
 import MapBookmarkDetailsOverlay from "../components/MapBookmarkDetailsOverlay";
@@ -70,6 +70,9 @@ const mockState: {
   missingLayers: [],
 };
 
+const mockEnsureLayerLink = jest.fn();
+const mockSharingQuery = jest.fn();
+
 jest.mock("../generated/graphql", () => {
   const actual = jest.requireActual("../generated/graphql");
   return {
@@ -83,8 +86,11 @@ jest.mock("../generated/graphql", () => {
       loading: false,
     }),
     useMapBookmarkSubscription: () => ({}),
-    useEnsureLayerLinkMutation: () => [jest.fn()],
-    useLayerLinkSharingQuery: () => ({ data: null, loading: false }),
+    useEnsureLayerLinkMutation: () => [mockEnsureLayerLink],
+    useLayerLinkSharingQuery: (opts: any) => {
+      mockSharingQuery(opts);
+      return { data: null, loading: false };
+    },
     usePublishedTableOfContentsQuery: () => ({
       data: {
         projectBySlug: {
@@ -123,6 +129,16 @@ function withProviders(ui: ReactNode) {
       missingBasemap: false,
       missingSketches: [],
     }),
+    getLayerLinkBookmarkData: jest.fn(async (stableId: string) => ({
+      style: { version: 8, sources: {}, layers: [] },
+      selectedBasemap: 1,
+      basemapOptionalLayerStates: {},
+      cameraOptions: { center: [-128, 52], zoom: 6, bearing: 0, pitch: 0 },
+      mapDimensions: [1200, 800],
+      basemapName: "Ocean",
+      layerNames: { [stableId]: "Protected Sponge Reefs" },
+      boundsAvailable: true,
+    })),
     showMapBookmark: jest.fn(),
   };
   return (
@@ -326,4 +342,73 @@ test("map_view bookmark with all layers restricted renders as a locked card with
   expect(screen.getByRole("link", { name: /Contact data@mpanetwork\.ca/i })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Display on the map/i })).not.toBeInTheDocument();
   expect(screen.queryByRole("img")).not.toBeInTheDocument();
+});
+
+test("signed-in non-admin creating a published layer link skips admin sharing query and passes refresh: false", async () => {
+  mockEnsureLayerLink.mockReset();
+  mockSharingQuery.mockReset();
+  mockState.signedIn = true;
+  mockState.tocItems = [
+    {
+      id: 10,
+      stableId: "pub_reef",
+      title: "Protected Sponge Reefs",
+      isFolder: false,
+      parentStableId: null,
+    },
+  ];
+  const createdId = "33333333-3333-4333-8333-333333333333";
+  mockState.bookmark = {
+    id: createdId,
+    kind: MapBookmarkKind.LayerLink,
+    subjectStableId: "pub_reef",
+    subjectIsDraft: false,
+    visibleDataLayers: ["pub_reef"],
+    layerNames: { pub_reef: "Protected Sponge Reefs" },
+    restrictedLayerIds: [],
+    imageRestricted: false,
+    imageId: "img_ok",
+    screenshotJobStatus: WorkerJobStatus.Finished,
+  };
+  mockEnsureLayerLink.mockResolvedValue({
+    data: {
+      ensureLayerLink: {
+        mapBookmark: mockState.bookmark,
+      },
+    },
+  });
+
+  render(
+    withProviders(
+      <LayerLinkModal
+        mode="create"
+        place="published"
+        stableId="pub_reef"
+        onClose={() => undefined}
+      />
+    )
+  );
+
+  await waitFor(() => {
+    expect(mockEnsureLayerLink).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variables: expect.objectContaining({
+          slug: "mpatt",
+          stableId: "pub_reef",
+          draft: false,
+          refresh: false,
+        }),
+      })
+    );
+  });
+
+  // Admin-only sharing query must be skipped for non-admins.
+  expect(mockSharingQuery).toHaveBeenCalled();
+  for (const [opts] of mockSharingQuery.mock.calls) {
+    expect(opts.skip).toBe(true);
+  }
+
+  expect(
+    await screen.findByDisplayValue(new RegExp(`/mpatt/layers/${createdId}$`))
+  ).toBeInTheDocument();
 });
