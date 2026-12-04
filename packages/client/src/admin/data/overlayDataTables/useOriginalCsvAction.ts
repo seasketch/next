@@ -67,7 +67,7 @@ export function useOriginalCsvAvailability(
 
 export function useOriginalCsvAction(
   parquetUrl: string | null | undefined,
-  filename: string,
+  filename: string | null | undefined,
   accessToken: string | null | undefined,
   ready: boolean
 ) {
@@ -84,7 +84,7 @@ export function useOriginalCsvAction(
       : null;
   const status = useOriginalCsvAvailability(checkUrl);
   const href =
-    status === "available" && sourceUrl
+    status === "available" && sourceUrl && filename
       ? withHostedDownloadAuth(
           withDownloadParam(sourceUrl, filename),
           accessToken
