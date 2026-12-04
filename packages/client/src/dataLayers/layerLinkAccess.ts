@@ -117,6 +117,7 @@ export function layerLinkCreatorChoices(input: {
   place: "admin" | "published";
   publishedVersion: boolean;
   draftTarget: boolean;
+  isAdmin?: boolean;
 }): {
   showSwitch: boolean;
   targetDraft: boolean;
@@ -127,7 +128,7 @@ export function layerLinkCreatorChoices(input: {
     return {
       showSwitch: false,
       targetDraft: false,
-      refresh: true,
+      refresh: input.isAdmin !== false,
       warnAdminsOnly: false,
     };
   }

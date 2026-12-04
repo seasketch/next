@@ -90,8 +90,8 @@ export const TableOfContentsItemMenu = React.forwardRef<
       variables: { slug },
       skip: !slug,
     });
-    const sessionIsAdmin = Boolean(
-      projectMetadata.data?.project?.sessionIsAdmin
+    const canCreateLayerLink = Boolean(
+      projectMetadata.data?.me || projectMetadata.data?.project?.sessionIsAdmin
     );
     return (
       <MenuType.Content
@@ -178,7 +178,7 @@ export const TableOfContentsItemMenu = React.forwardRef<
                   >
                     <Trans ns="homepage">View metadata</Trans>
                   </MenuType.Item>
-                  {layerLinks.enabled && sessionIsAdmin && (
+                  {layerLinks.enabled && canCreateLayerLink && (
                     <MenuType.Item
                       className={MenuBarItemClasses}
                       onSelect={() => {
