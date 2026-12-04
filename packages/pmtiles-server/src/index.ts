@@ -301,7 +301,6 @@ function isDataTableQueryPath(pathname: string): boolean {
   return (
     pathname.includes("/dataTables/") &&
     (pathname.endsWith("/query") ||
-      pathname.endsWith("/csv") ||
       pathname.endsWith("/temporal-preview") ||
       pathname.endsWith("/nodata-preview"))
   );

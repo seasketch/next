@@ -5,10 +5,10 @@ import { withHostedDownloadAuth } from "../../../dataLayers/tilesAuth";
 import useCurrentProjectMetadata from "../../../useCurrentProjectMetadata";
 import {
   csvDownloadFilename,
-  csvExportUrlFromParquetUrl,
   parquetDownloadFilename,
   withDownloadParam,
 } from "../../data/overlayDataTables/dataTableDownload";
+import { useOriginalCsvAction } from "../../data/overlayDataTables/useOriginalCsvAction";
 import { CHANGE_LOG_TOOLTIP_DELAY_MS } from "./FieldGroupListItemBase";
 
 function openDownload(url: string, filename: string) {
@@ -40,12 +40,18 @@ export default function DataTableReplacementVersionMenu({
   rollbackLoading: boolean;
 }) {
   const { t } = useTranslation("admin:data");
-  const { data: projectMeta } = useCurrentProjectMetadata();
+  const { data: projectMeta, loading: projectLoading } =
+    useCurrentProjectMetadata();
   const accessToken = projectMeta?.project?.mapAccessToken;
 
   const downloadFilename = parquetDownloadFilename(tableName, fromVersion);
-  const csvUrl = downloadUrl ? csvExportUrlFromParquetUrl(downloadUrl) : null;
   const csvFilename = csvDownloadFilename(tableName, fromVersion);
+  const csvAction = useOriginalCsvAction(
+    downloadUrl,
+    csvFilename,
+    accessToken,
+    !projectLoading
+  );
   const authedDownload = (url: string, filename: string) => {
     const withDownload = withDownloadParam(url, filename);
     return withHostedDownloadAuth(withDownload, accessToken) || withDownload;
@@ -72,20 +78,35 @@ export default function DataTableReplacementVersionMenu({
           {t("Version {{version}}", { version: fromVersion })}
         </div>
         <div className="my-0.5 h-px bg-gray-100" />
-        {csvUrl ? (
-          <button
-            type="button"
-            onClick={() => {
-              openDownload(authedDownload(csvUrl, csvFilename), csvFilename);
-            }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-gray-700 transition hover:bg-gray-50"
-          >
-            <DownloadIcon
-              className="h-4 w-4 shrink-0 text-gray-400"
-              aria-hidden
-            />
-            <span>{t("Download CSV")}</span>
-          </button>
+        {downloadUrl ? (
+          csvAction.href ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (csvAction.href) openDownload(csvAction.href, csvFilename);
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-gray-700 transition hover:bg-gray-50"
+            >
+              <DownloadIcon
+                className="h-4 w-4 shrink-0 text-gray-400"
+                aria-hidden
+              />
+              <span>{t("Download CSV")}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              aria-disabled="true"
+              onClick={() => csvAction.onUnavailable()}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-gray-400 transition hover:bg-gray-50"
+            >
+              <DownloadIcon
+                className="h-4 w-4 shrink-0 text-gray-300"
+                aria-hidden
+              />
+              <span>{t("Download CSV")}</span>
+            </button>
+          )
         ) : null}
         {downloadUrl ? (
           <button

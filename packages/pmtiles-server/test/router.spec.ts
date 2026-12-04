@@ -193,21 +193,6 @@ describe("host-aware router", () => {
     });
   });
 
-  it("forwards data-table csv downloads to the DATA_TABLES service", async () => {
-    const table =
-      `projects/router-test/public/${uuid}/dataTables/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`;
-    const response = await SELF.fetch(
-      `https://uploads.seasketch.org/${table}/csv?download=Birds_v1.csv&access_token=secret&ns=dev-test`,
-    );
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      stub: "overlay-data-tables",
-      pathname: `/${table}/csv`,
-      search: "?download=Birds_v1.csv",
-      authorization: "bypass-workers-cache",
-    });
-  });
-
   it("forwards data-table queries to the DATA_TABLES service after stripping credentials", async () => {
     const table =
       `projects/router-test/public/${uuid}/dataTables/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`;

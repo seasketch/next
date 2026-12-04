@@ -23,15 +23,15 @@ export function withDownloadParam(fileUrl: string, filename: string): string {
 }
 
 /**
- * Admin CSV download. The worker serves the stored original upload when
- * `source.csv` exists, and otherwise exports the source parquet.
+ * Stored original upload, written beside data.parquet. Missing for tables
+ * uploaded before that file was kept.
  */
-export function csvExportUrlFromParquetUrl(parquetUrl: string): string | null {
+export function sourceCsvUrlFromParquetUrl(parquetUrl: string): string | null {
   try {
     const url = new URL(parquetUrl);
     if (!url.pathname.endsWith("/data.parquet")) return null;
     // eslint-disable-next-line i18next/no-literal-string -- object path, not copy
-    url.pathname = `${url.pathname.slice(0, -"/data.parquet".length)}/csv`;
+    url.pathname = `${url.pathname.slice(0, -"/data.parquet".length)}/source.csv`;
     url.search = "";
     url.hash = "";
     return url.toString();
