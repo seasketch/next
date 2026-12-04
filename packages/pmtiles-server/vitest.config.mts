@@ -13,6 +13,7 @@ const NODE_TESTS = [
   "test/dataTables/replicateMode.test.ts",
   "test/dataTables/monitoringUseCases.test.ts",
   "test/dataTables/sparseTables.test.ts",
+  "test/dataTables/csvExport.test.ts",
 ];
 
 export default defineConfig({

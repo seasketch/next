@@ -100,6 +100,7 @@ export function queryUiHtml(tablePath: string): string {
   <h1>Data Table Query</h1>
   <div class="subtitle">${safePath}</div>
   <div class="header-actions">
+    <a id="download-csv" href="csv" download="data.csv">Download CSV</a>
     <a id="download-parquet" href="data.parquet" download="data.parquet">Download parquet</a>
     <a id="download-stats" href="column-stats.json" download="column-stats.json">Download metadata</a>
   </div>
@@ -502,6 +503,8 @@ export function queryUiHtml(tablePath: string): string {
     updateUrl();
   }
 
+  document.getElementById("download-csv").setAttribute(
+    "href", authorizedUrl("csv", new URLSearchParams({ download: "data.csv" })));
   document.getElementById("download-parquet").setAttribute(
     "href", authorizedUrl("data.parquet"));
   document.getElementById("download-stats").setAttribute(

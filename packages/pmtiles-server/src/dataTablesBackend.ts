@@ -19,6 +19,7 @@ import {
   parseNodataPreviewConfig,
   previewNodataValues,
 } from "./dataTables/nodataPreview";
+import { handleDataTableCsv } from "./dataTables/csvExport";
 import { queryUiHtml } from "./dataTables/ui/html";
 import { handleOrgQuery } from "./dataTables/orgQuery";
 import { isOrgQueryPath } from "./dataTables/orgQueryParams";
@@ -68,13 +69,20 @@ export async function handleDataTableQuery(
     return handleOrgQuery(request, env);
   }
   const pathname = url.pathname;
+  if (pathname.endsWith("/csv")) {
+    const csvPath = pathname.replace(/^\/+/, "").slice(0, -"/csv".length);
+    if (!csvPath || csvPath.split("/").some((part) => part === "..")) {
+      return jsonError("Missing table path", 404);
+    }
+    return handleDataTableCsv(request, env, csvPath);
+  }
   const isTemporalPreview = pathname.endsWith("/temporal-preview");
   const isNodataPreview = pathname.endsWith("/nodata-preview");
   const isCoveragePreview = pathname.endsWith("/coverage-preview");
   const isQuery = pathname.endsWith("/query");
   if (!isTemporalPreview && !isNodataPreview && !isCoveragePreview && !isQuery) {
     return jsonError(
-      "Not found. Endpoints are {tablePath}/query, {tablePath}/temporal-preview, {tablePath}/nodata-preview, and {tablePath}/coverage-preview",
+      "Not found. Endpoints are {tablePath}/query, {tablePath}/csv, {tablePath}/temporal-preview, {tablePath}/nodata-preview, and {tablePath}/coverage-preview",
       404
     );
   }

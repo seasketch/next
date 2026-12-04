@@ -1,4 +1,10 @@
-import { createReadStream, createWriteStream, statSync } from "fs";
+import {
+  createReadStream,
+  createWriteStream,
+  statSync,
+  unlinkSync,
+} from "fs";
+import { tmpdir } from "os";
 import { pipeline } from "stream/promises";
 import {
   S3Client,
@@ -86,6 +92,10 @@ export async function putObject(
   console.log(`putObject ${filepath} (${bytes(fileSizeBytes)}) to ${remote}`);
 }
 
+/** Original uploaded CSV, stored beside data.parquet. */
+export const SOURCE_CSV_NAME = "source.csv";
+export const CSV_CONTENT_TYPE = "text/csv";
+
 /** Sibling object next to data.parquet (catalog, search index, preview). */
 export function siblingRemote(
   parquetRemote: string | null | undefined,
@@ -124,6 +134,34 @@ export async function getR2Object(
   );
   const body = response.Body as Readable;
   await pipeline(body, createWriteStream(filepath));
+}
+
+/**
+ * Copy a sidecar from one data.parquet prefix to another.
+ * Returns false when the source object is missing. Other errors propagate.
+ */
+export async function copySiblingObject(
+  fromParquetRemote: string,
+  toParquetRemote: string,
+  filename: string,
+  contentType: string,
+): Promise<boolean> {
+  const from = siblingRemote(fromParquetRemote, filename);
+  const to = siblingRemote(toParquetRemote, filename);
+  if (!from || !to || from === to) return false;
+  const tmp = `${tmpdir()}/dt-copy-${process.pid}-${Date.now()}-${filename.replace(/[^\w.-]/g, "_")}`;
+  try {
+    const found = await tryGetR2Object(from, tmp);
+    if (!found) return false;
+    await putObject(tmp, to, contentType);
+    return true;
+  } finally {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // The object was missing, so nothing was written.
+    }
+  }
 }
 
 /** Like getR2Object, but returns false when the key is missing. */

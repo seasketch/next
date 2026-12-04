@@ -1,9 +1,17 @@
 import { DownloadIcon, ReplyIcon } from "@heroicons/react/outline";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { useTranslation } from "react-i18next";
+import { withHostedDownloadAuth } from "../../../dataLayers/tilesAuth";
+import useCurrentProjectMetadata from "../../../useCurrentProjectMetadata";
+import {
+  csvDownloadFilename,
+  csvExportUrlFromParquetUrl,
+  parquetDownloadFilename,
+  withDownloadParam,
+} from "../../data/overlayDataTables/dataTableDownload";
 import { CHANGE_LOG_TOOLTIP_DELAY_MS } from "./FieldGroupListItemBase";
 
-function downloadWithFilename(url: string, filename: string) {
+function openDownload(url: string, filename: string) {
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename;
@@ -32,10 +40,16 @@ export default function DataTableReplacementVersionMenu({
   rollbackLoading: boolean;
 }) {
   const { t } = useTranslation("admin:data");
+  const { data: projectMeta } = useCurrentProjectMetadata();
+  const accessToken = projectMeta?.project?.mapAccessToken;
 
-  const downloadFilename =
-    // eslint-disable-next-line i18next/no-literal-string -- download filename
-    `${tableName}_v${fromVersion}.parquet`;
+  const downloadFilename = parquetDownloadFilename(tableName, fromVersion);
+  const csvUrl = downloadUrl ? csvExportUrlFromParquetUrl(downloadUrl) : null;
+  const csvFilename = csvDownloadFilename(tableName, fromVersion);
+  const authedDownload = (url: string, filename: string) => {
+    const withDownload = withDownloadParam(url, filename);
+    return withHostedDownloadAuth(withDownload, accessToken) || withDownload;
+  };
 
   return (
     <Tooltip.Root delayDuration={CHANGE_LOG_TOOLTIP_DELAY_MS}>
@@ -58,11 +72,11 @@ export default function DataTableReplacementVersionMenu({
           {t("Version {{version}}", { version: fromVersion })}
         </div>
         <div className="my-0.5 h-px bg-gray-100" />
-        {downloadUrl ? (
+        {csvUrl ? (
           <button
             type="button"
             onClick={() => {
-              downloadWithFilename(downloadUrl, downloadFilename);
+              openDownload(authedDownload(csvUrl, csvFilename), csvFilename);
             }}
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-gray-700 transition hover:bg-gray-50"
           >
@@ -70,7 +84,25 @@ export default function DataTableReplacementVersionMenu({
               className="h-4 w-4 shrink-0 text-gray-400"
               aria-hidden
             />
-            <span>{t("Download previous version")}</span>
+            <span>{t("Download CSV")}</span>
+          </button>
+        ) : null}
+        {downloadUrl ? (
+          <button
+            type="button"
+            onClick={() => {
+              openDownload(
+                authedDownload(downloadUrl, downloadFilename),
+                downloadFilename
+              );
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-gray-700 transition hover:bg-gray-50"
+          >
+            <DownloadIcon
+              className="h-4 w-4 shrink-0 text-gray-400"
+              aria-hidden
+            />
+            <span>{t("Download parquet")}</span>
           </button>
         ) : null}
         {canRollback ? (

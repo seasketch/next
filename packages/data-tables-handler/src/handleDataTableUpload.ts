@@ -1,7 +1,7 @@
 import { dirSync } from "tmp";
 import * as path from "path";
 import { rewriteParquetClustered } from "./clusterParquet";
-import { copyFileSync, readFileSync, writeFileSync } from "fs";
+import { copyFileSync, linkSync, readFileSync, writeFileSync } from "fs";
 import {
   isDataTableOrganismConfig,
   isDataTableTemporalConfig,
@@ -15,9 +15,12 @@ import {
 import { getClient } from "./lambda-db-client";
 import {
   buildR2Remote,
+  copySiblingObject,
+  CSV_CONTENT_TYPE,
   getR2Object,
   getStagingObject,
   putObject,
+  SOURCE_CSV_NAME,
   tryGetR2Object,
 } from "./remotes";
 import {
@@ -94,6 +97,36 @@ function defaultTableName(filename: string): string {
 function logDebug(message: string, details?: Record<string, unknown>) {
   const suffix = details ? ` ${JSON.stringify(details)}` : "";
   console.log(`[data-tables-handler] ${message}${suffix}`);
+}
+
+/** Keep the original upload reachable after a reprocess writes a new prefix. */
+async function copyOriginalCsv(
+  fromParquetRemote: string,
+  toParquetRemote: string,
+) {
+  const copied = await copySiblingObject(
+    fromParquetRemote,
+    toParquetRemote,
+    SOURCE_CSV_NAME,
+    CSV_CONTENT_TYPE,
+  );
+  logDebug(copied ? "copied original csv" : "no original csv to copy", {
+    fromParquetRemote,
+    toParquetRemote,
+  });
+}
+
+/**
+ * Keep a second name for the staged CSV. DuckDB may delete the download
+ * after rewriting a non-UTF-8 file, and a hard link keeps the original bytes
+ * without copying a multi-gigabyte upload.
+ */
+function retainOriginalCsv(csvPath: string, sourceCsvPath: string) {
+  try {
+    linkSync(csvPath, sourceCsvPath);
+  } catch {
+    copyFileSync(csvPath, sourceCsvPath);
+  }
 }
 
 export default async function handleDataTableUpload(
@@ -341,6 +374,10 @@ export default async function handleDataTableUpload(
         sourceQ.rows[0].parquet_remote,
         parquetTarget.remote,
       );
+      await copyOriginalCsv(
+        sourceQ.rows[0].parquet_remote,
+        parquetTarget.remote,
+      );
       const statsPathLocal = path.join(tmpobj.name, "column-stats.json");
       if (
         !(await tryGetR2Object(
@@ -431,6 +468,7 @@ export default async function handleDataTableUpload(
           }
         }
         await copyOrganismSidecars(sourceQ.rows[0].parquet_remote, parquetTarget.remote);
+        await copyOriginalCsv(sourceQ.rows[0].parquet_remote, parquetTarget.remote);
         const result = {
           uploadId,
           name: tableName,
@@ -540,6 +578,7 @@ export default async function handleDataTableUpload(
         sourceQ.rows[0].parquet_remote,
         parquetTarget.remote,
       );
+      await copyOriginalCsv(sourceQ.rows[0].parquet_remote, parquetTarget.remote);
       const result = {
         uploadId,
         name: tableName,
@@ -561,6 +600,8 @@ export default async function handleDataTableUpload(
 
     logDebug("downloading staging object", { objectKey, csvPath });
     await getStagingObject(csvPath, objectKey);
+    const sourceCsvPath = path.join(tmpobj.name, SOURCE_CSV_NAME);
+    retainOriginalCsv(csvPath, sourceCsvPath);
     await updateProgress("running", "processing", 0.2);
 
     logDebug("processing csv with duckdb", { csvPath, parquetPath });
@@ -743,9 +784,16 @@ export default async function handleDataTableUpload(
       uploadId,
       "column-stats.json",
     );
+    const sourceCsvTarget = buildR2Remote(
+      slug,
+      sourceUuid,
+      uploadId,
+      SOURCE_CSV_NAME,
+    );
     await putObject(sourceParquetPath, sourceTarget.remote, PARQUET_CONTENT_TYPE);
     await putObject(parquetPath, parquetTarget.remote, PARQUET_CONTENT_TYPE);
     await putObject(statsPath, statsTarget.remote, JSON_CONTENT_TYPE);
+    await putObject(sourceCsvPath, sourceCsvTarget.remote, CSV_CONTENT_TYPE);
     if (upload.replace_overlay_data_table_id) {
       const prevRemoteQ = await pgClient.query(
         `select parquet_remote from overlay_data_tables where id = $1`,
