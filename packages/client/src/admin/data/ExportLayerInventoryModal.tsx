@@ -84,7 +84,7 @@ export default function ExportLayerInventoryModal({
             created from the{" "}
             <Link
               className="text-primary-500 underline"
-              to={`/${slug}/admin`}
+              to={`/${slug}/admin#api-keys`}
               onClick={onRequestClose}
             >
               project settings screen

@@ -5,7 +5,7 @@ import React, {
   useRef,
   useContext,
 } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, Link, useLocation } from "react-router-dom";
 import TextInput from "../components/TextInput";
 import {
   useUpdateProjectSettingsMutation,
@@ -69,15 +69,70 @@ export default function Settings() {
   const { data } = useCurrentProjectMetadata();
   const { setState: setHeaderState } = useContext(AdminMobileHeaderContext);
   const superuser = useIsSuperuser();
+  const location = useLocation();
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const apiKeysRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setHeaderState({
       heading: "Settings",
     });
     return () => setHeaderState({});
   }, [setHeaderState]);
+  useEffect(() => {
+    if (location.hash !== "#api-keys" || !apiKeysRef.current) {
+      return;
+    }
+    const target = apiKeysRef.current;
+    const container = scrollContainerRef.current;
+    let userInteracted = false;
+    const stop = () => {
+      userInteracted = true;
+    };
+    const scrollToTarget = (behavior: ScrollBehavior) => {
+      if (!userInteracted) {
+        target.scrollIntoView?.({ behavior, block: "start" });
+      }
+    };
+    const raf = requestAnimationFrame(() => scrollToTarget("smooth"));
+    // Re-align briefly if settings cards above expand as their queries load.
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined" && container) {
+      let lastTop = target.offsetTop;
+      observer = new ResizeObserver(() => {
+        if (target.offsetTop !== lastTop) {
+          lastTop = target.offsetTop;
+          scrollToTarget("auto");
+        }
+      });
+      Array.from(container.children).forEach((child) => {
+        if (child !== target) {
+          observer?.observe(child);
+        }
+      });
+    }
+    const timer = window.setTimeout(() => {
+      observer?.disconnect();
+    }, 1500);
+    window.addEventListener("wheel", stop, { passive: true });
+    window.addEventListener("touchstart", stop, { passive: true });
+    window.addEventListener("pointerdown", stop, { passive: true });
+    window.addEventListener("keydown", stop, { passive: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+      observer?.disconnect();
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("touchstart", stop);
+      window.removeEventListener("pointerdown", stop);
+      window.removeEventListener("keydown", stop);
+    };
+  }, [location.hash, data?.project?.id]);
   return (
     <>
-      <div className="pt-2 pb-6 md:py-6 max-h-full overflow-y-auto space-y-4">
+      <div
+        ref={scrollContainerRef}
+        className="pt-2 pb-6 md:py-6 max-h-full overflow-y-auto space-y-4"
+      >
         <div className="mx-auto max-w-3xl px-4 sm:px-6 md:px-8">
           {data && data.project && (
             <BasicSettingsForm {...data.project} url={data.project.url!} />
@@ -123,17 +178,19 @@ export default function Settings() {
         <div className="mx-auto max-w-3xl px-4 sm:px-6 md:px-8">
           <SupportedLanguagesSettings slug={getSlug()} />
         </div>
+        {data?.project && (
+          <div
+            id="api-keys"
+            ref={apiKeysRef}
+            className="mx-auto max-w-3xl px-4 sm:px-6 md:px-8"
+          >
+            <ProjectAPIKeys projectId={data.project.id} />
+          </div>
+        )}
         {superuser ? (
-          <>
-            <div className="mx-auto max-w-3xl px-4 sm:px-6 md:px-8">
-              <SuperUserSettings />
-            </div>
-            {data?.project && (
-              <div className="mx-auto max-w-3xl px-4 sm:px-6 md:px-8">
-                <ProjectAPIKeys projectId={data?.project?.id!} />
-              </div>
-            )}
-          </>
+          <div className="mx-auto max-w-3xl px-4 sm:px-6 md:px-8">
+            <SuperUserSettings />
+          </div>
         ) : null}
       </div>
     </>
