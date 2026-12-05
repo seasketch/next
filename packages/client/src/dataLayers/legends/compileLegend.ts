@@ -2093,8 +2093,8 @@ function findGetProperties(expression: any, properties: string[] = []) {
   return properties;
 }
 
-function isRGBA(value: any): value is RGBA {
-  return typeof value === "object" && "r" in value;
+function isRGBA(value: unknown): value is RGBA {
+  return typeof value === "object" && value !== null && "r" in value;
 }
 
 function hasMatchingStops(a: Stop[], b: Stop[]) {

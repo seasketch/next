@@ -19233,19 +19233,6 @@ export type UpdateBodyFragment = (
   & Pick<FormElement, 'body'>
 );
 
-export type ProjectSearchQueryVariables = Exact<{
-  query: Scalars['String'];
-}>;
-
-
-export type ProjectSearchQuery = (
-  { __typename?: 'Query' }
-  & { searchProjects?: Maybe<Array<(
-    { __typename?: 'Project' }
-    & Pick<Project, 'id' | 'name' | 'description' | 'logoUrl' | 'slug'>
-  )>> }
-);
-
 export type MySketchFragment = (
   { __typename?: 'Sketch' }
   & Pick<Sketch, 'name' | 'isCollection' | 'collectionId' | 'folderId' | 'timestamp' | 'sharedInForum' | 'postId' | 'sketchClassId' | 'bbox' | 'filterMvtUrl' | 'createdAt' | 'updatedAt'>
@@ -23873,6 +23860,19 @@ export type GetProjectBySlugQuery = (
     { __typename?: 'Project' }
     & Pick<Project, 'id' | 'name'>
   )> }
+);
+
+export type ProjectSearchQueryVariables = Exact<{
+  query: Scalars['String'];
+}>;
+
+
+export type ProjectSearchQuery = (
+  { __typename?: 'Query' }
+  & { searchProjects?: Maybe<Array<(
+    { __typename?: 'Project' }
+    & Pick<Project, 'id' | 'name' | 'description' | 'logoUrl' | 'slug'>
+  )>> }
 );
 
 export type ProjectSlugExistsQueryVariables = Exact<{
@@ -29835,45 +29835,6 @@ export function useUpdateProjectStorageBucketMutation(baseOptions?: Apollo.Mutat
 export type UpdateProjectStorageBucketMutationHookResult = ReturnType<typeof useUpdateProjectStorageBucketMutation>;
 export type UpdateProjectStorageBucketMutationResult = Apollo.MutationResult<UpdateProjectStorageBucketMutation>;
 export type UpdateProjectStorageBucketMutationOptions = Apollo.BaseMutationOptions<UpdateProjectStorageBucketMutation, UpdateProjectStorageBucketMutationVariables>;
-export const ProjectSearchDocument = gql`
-    query ProjectSearch($query: String!) {
-  searchProjects(query: $query) {
-    id
-    name
-    description
-    logoUrl
-    slug
-  }
-}
-    `;
-
-/**
- * __useProjectSearchQuery__
- *
- * To run a query within a React component, call `useProjectSearchQuery` and pass it any options that fit your needs.
- * When your component renders, `useProjectSearchQuery` returns an object from Apollo Client that contains loading, error, and data properties
- * you can use to render your UI.
- *
- * @param baseOptions options that will be passed into the query, supported options are listed on: https://www.apollographql.com/docs/react/api/react-hooks/#options;
- *
- * @example
- * const { data, loading, error } = useProjectSearchQuery({
- *   variables: {
- *      query: // value for 'query'
- *   },
- * });
- */
-export function useProjectSearchQuery(baseOptions: Apollo.QueryHookOptions<ProjectSearchQuery, ProjectSearchQueryVariables>) {
-        const options = {...defaultOptions, ...baseOptions}
-        return Apollo.useQuery<ProjectSearchQuery, ProjectSearchQueryVariables>(ProjectSearchDocument, options);
-      }
-export function useProjectSearchLazyQuery(baseOptions?: Apollo.LazyQueryHookOptions<ProjectSearchQuery, ProjectSearchQueryVariables>) {
-          const options = {...defaultOptions, ...baseOptions}
-          return Apollo.useLazyQuery<ProjectSearchQuery, ProjectSearchQueryVariables>(ProjectSearchDocument, options);
-        }
-export type ProjectSearchQueryHookResult = ReturnType<typeof useProjectSearchQuery>;
-export type ProjectSearchLazyQueryHookResult = ReturnType<typeof useProjectSearchLazyQuery>;
-export type ProjectSearchQueryResult = Apollo.QueryResult<ProjectSearchQuery, ProjectSearchQueryVariables>;
 export const MapboxApiKeysDocument = gql`
     query MapboxAPIKeys($slug: String!) {
   projectBySlug(slug: $slug) {
@@ -38792,6 +38753,45 @@ export function useGetProjectBySlugLazyQuery(baseOptions?: Apollo.LazyQueryHookO
 export type GetProjectBySlugQueryHookResult = ReturnType<typeof useGetProjectBySlugQuery>;
 export type GetProjectBySlugLazyQueryHookResult = ReturnType<typeof useGetProjectBySlugLazyQuery>;
 export type GetProjectBySlugQueryResult = Apollo.QueryResult<GetProjectBySlugQuery, GetProjectBySlugQueryVariables>;
+export const ProjectSearchDocument = gql`
+    query ProjectSearch($query: String!) {
+  searchProjects(query: $query) {
+    id
+    name
+    description
+    logoUrl
+    slug
+  }
+}
+    `;
+
+/**
+ * __useProjectSearchQuery__
+ *
+ * To run a query within a React component, call `useProjectSearchQuery` and pass it any options that fit your needs.
+ * When your component renders, `useProjectSearchQuery` returns an object from Apollo Client that contains loading, error, and data properties
+ * you can use to render your UI.
+ *
+ * @param baseOptions options that will be passed into the query, supported options are listed on: https://www.apollographql.com/docs/react/api/react-hooks/#options;
+ *
+ * @example
+ * const { data, loading, error } = useProjectSearchQuery({
+ *   variables: {
+ *      query: // value for 'query'
+ *   },
+ * });
+ */
+export function useProjectSearchQuery(baseOptions: Apollo.QueryHookOptions<ProjectSearchQuery, ProjectSearchQueryVariables>) {
+        const options = {...defaultOptions, ...baseOptions}
+        return Apollo.useQuery<ProjectSearchQuery, ProjectSearchQueryVariables>(ProjectSearchDocument, options);
+      }
+export function useProjectSearchLazyQuery(baseOptions?: Apollo.LazyQueryHookOptions<ProjectSearchQuery, ProjectSearchQueryVariables>) {
+          const options = {...defaultOptions, ...baseOptions}
+          return Apollo.useLazyQuery<ProjectSearchQuery, ProjectSearchQueryVariables>(ProjectSearchDocument, options);
+        }
+export type ProjectSearchQueryHookResult = ReturnType<typeof useProjectSearchQuery>;
+export type ProjectSearchLazyQueryHookResult = ReturnType<typeof useProjectSearchLazyQuery>;
+export type ProjectSearchQueryResult = Apollo.QueryResult<ProjectSearchQuery, ProjectSearchQueryVariables>;
 export const ProjectSlugExistsDocument = gql`
     query ProjectSlugExists($slug: String!) {
   projectBySlug(slug: $slug) {
@@ -45281,7 +45281,6 @@ export type UserIsSuperuserQueryResult = Apollo.QueryResult<UserIsSuperuserQuery
 export const namedOperations = {
   Query: {
     ProjectBucketSetting: 'ProjectBucketSetting',
-    ProjectSearch: 'ProjectSearch',
     MapboxAPIKeys: 'MapboxAPIKeys',
     APIKeys: 'APIKeys',
     GetAcl: 'GetAcl',
@@ -45363,6 +45362,7 @@ export const namedOperations = {
     WhereWeWork: 'WhereWeWork',
     ProjectRegion: 'ProjectRegion',
     GetProjectBySlug: 'GetProjectBySlug',
+    ProjectSearch: 'ProjectSearch',
     ProjectSlugExists: 'ProjectSlugExists',
     PublishedTableOfContents: 'PublishedTableOfContents',
     SearchOverlays: 'SearchOverlays',

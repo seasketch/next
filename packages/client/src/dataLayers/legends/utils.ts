@@ -3,7 +3,7 @@ import { Expression } from "mapbox-gl";
 export const NULLIFIED_EXPRESSION_OUTPUT_NUMBER = -999999999999999;
 export const NULLIFIED_EXPRESSION_OUTPUT_STRING = "__ssn__nullified";
 
-export function isExpression(e: any): e is Expression {
+export function isExpression(e: unknown): e is Expression {
   return Array.isArray(e) && typeof e[0] === "string";
 }
 

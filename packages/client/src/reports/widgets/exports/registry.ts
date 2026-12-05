@@ -20,7 +20,35 @@ import { exportRasterTimeSeries } from "./exporters/rasterTimeSeries.export";
 import { exportVectorTimeSeries } from "./exporters/vectorTimeSeries.export";
 import { exportOusDemographicsTable } from "./exporters/ousDemographicsTable.export";
 
-const REGISTRY: Record<string, WidgetExporter> = {
+export const NON_EXPORTED_REPORT_WIDGET_TYPES = [
+  "InlineMetric",
+  "InlineLayerToggle",
+  "BlockLayerToggle",
+  "SketchAttributesTable",
+  "MpaGuideLevelOfProtection",
+] as const;
+
+export type ExportableBlockWidgetType =
+  | "GeographySizeTable"
+  | "DistanceToShoreMap"
+  | "DistanceToPointMap"
+  | "OverlappingAreasTable"
+  | "FeatureCountTable"
+  | "FeaturePresenceTable"
+  | "RasterProportionTable"
+  | "RasterAreaCapturedTable"
+  | "ClassCompositionChart"
+  | "RasterTimeSeries"
+  | "VectorTimeSeries"
+  | "ColumnStatisticsTable"
+  | "ColumnValuesHistogram"
+  | "ColumnSumTable"
+  | "RasterStatisticsTable"
+  | "RasterValuesHistogram"
+  | "IntersectingFeaturesList"
+  | "OusDemographicsTable";
+
+const REGISTRY: Record<ExportableBlockWidgetType, WidgetExporter> = {
   GeographySizeTable: exportGeographySizeTable,
   DistanceToShoreMap: exportDistanceToShoreMap,
   DistanceToPointMap: exportDistanceToPointMap,
@@ -44,5 +72,5 @@ const REGISTRY: Record<string, WidgetExporter> = {
 export function getWidgetExporter(
   widgetType: string
 ): WidgetExporter | undefined {
-  return REGISTRY[widgetType];
+  return (REGISTRY as Record<string, WidgetExporter>)[widgetType];
 }

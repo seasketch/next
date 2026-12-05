@@ -315,8 +315,13 @@ export function determineVisualizationType(
   return null;
 }
 
-export function isCircleLayer(l: any): l is CircleLayer {
-  return "type" in l && l.type === "circle";
+export function isCircleLayer(l: unknown): l is CircleLayer {
+  return (
+    typeof l === "object" &&
+    l !== null &&
+    "type" in l &&
+    (l as { type?: unknown }).type === "circle"
+  );
 }
 
 function hasFillColorGetExpression(layers: Layer[]) {
