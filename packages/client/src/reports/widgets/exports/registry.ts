@@ -74,3 +74,7 @@ export function getWidgetExporter(
 ): WidgetExporter | undefined {
   return (REGISTRY as Record<string, WidgetExporter>)[widgetType];
 }
+
+export function getRegisteredWidgetTypes(): ExportableBlockWidgetType[] {
+  return Object.keys(REGISTRY) as ExportableBlockWidgetType[];
+}

@@ -1499,6 +1499,7 @@ export function parseDataTableQueryGroups(
   const resolvedOp = Array.isArray(op) ? op[0] : op;
   const values: { [featureId: string]: number } = {};
   for (const group of groups || []) {
+    if (!group || typeof group !== "object") continue;
     const featureId = group[joinColumn];
     const value = resolvedOp ? group[resolvedOp] : undefined;
     if (

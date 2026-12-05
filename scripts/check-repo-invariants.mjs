@@ -408,13 +408,13 @@ export function checkTypeGuardsInSource(filePath, sourceText) {
       const bodyText = node.body.getText(sf);
       const esc = paramName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const unsafeCastMatch = bodyText.match(
-        new RegExp(`\\(\\s*${esc}\\s+as\\s+[^)]+\\)\\s*\\.`)
+        new RegExp(`(?:\\(\\s*${esc}\\s+as\\s+[^)]+\\)\\s*\\.|\\b${esc}\\s+as\\s+(?!unknown\\b)[A-Za-z_])`)
       );
       if (unsafeCastMatch) {
         const prefix = bodyText.slice(0, unsafeCastMatch.index);
         if (!hasNullOrObjectGuardBefore(prefix, paramName)) {
           failures.push(
-            `Unsafe type guard ${filePath}:${line} (${name || "anonymous"}): asserts \`(${paramName} as ...).prop\` before checking null/object.`
+            `Unsafe type guard ${filePath}:${line} (${name || "anonymous"}): casts \`${paramName} as ...\` before checking null/object.`
           );
         }
       }

@@ -79,6 +79,18 @@ test("Type guard AST check rejects `any` params and unguarded casts / `in` check
   );
   assert.equal(badCast.length, 1);
 
+  const badLeadingBareCast = checkTypeGuardsInSource(
+    "sample.ts",
+    `export function isFoo(v: unknown): v is { a: number } { const o = v as Record<string, unknown>; return typeof o?.a === "number"; }`
+  );
+  assert.equal(badLeadingBareCast.length, 1);
+
+  const safeCastAfterGuard = checkTypeGuardsInSource(
+    "sample.ts",
+    `export function isFoo(v: unknown): v is { a: number } { if (typeof v !== "object" || v === null) return false; const o = v as Record<string, unknown>; return typeof o.a === "number"; }`
+  );
+  assert.deepEqual(safeCastAfterGuard, []);
+
   const badIn = checkTypeGuardsInSource(
     "sample.ts",
     `export function isFoo(v: unknown): v is { a: number } { return "a" in v; }`
