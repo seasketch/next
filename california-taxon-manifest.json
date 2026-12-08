@@ -1,0 +1,793 @@
+{
+  "generatedAt": "2026-12-08T23:43:06.594Z",
+  "project": "california (local replica, project_id = 4)",
+  "totalTables": 32,
+  "withoutOrganism": 5,
+  "withOrganism": 27,
+  "withUploadedTaxonCsv": 13,
+  "fromObservationColumns": 14,
+  "organismCatalogPresentCount": 27,
+  "notes": [
+    "All 27 organism-enabled California tables already have organism-catalog.parquet in R2 containing normalized columns (value, scientific_name, common_name, genus, family, ancestor_names, description, inat_taxon_id, worms_aphia_id, confidence).",
+    "Phase 7 migrateDataTableToV2 can seed taxon/taxon-source.parquet directly from organism-catalog.parquet for all 13 class-CSV tables (and the 14 observation-column tables), while still supporting fresh re-upload of raw taxon CSVs (e.g. MLPA_kelpforest_taxon_table.10.csv) in the admin modal."
+  ],
+  "tables": [
+    {
+      "id": 42,
+      "layer": "Bull Kelp Forest Monitoring Sites",
+      "name": "Algal Habitat",
+      "stableId": "a1809920-275a-4f54-a933-bbf5136b282b",
+      "subjectColumn": null,
+      "hasOrganism": false,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "none",
+      "organism": null,
+      "organismCatalogPresent": false,
+      "organismCatalogRows": 0,
+      "sourceCsvFilename": "Algal_Habitat.csv"
+    },
+    {
+      "id": 45,
+      "layer": "Bull Kelp Forest Monitoring Sites",
+      "name": "Observed Species",
+      "stableId": "19761e74-a79a-46bc-9c53-054add27c5dd",
+      "subjectColumn": "SpeciesID",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "SpeciesID",
+        "valueKind": "mixed",
+        "classJoinColumn": "SpeciesID",
+        "roles": {
+          "genus": "genus",
+          "CommonName": "commonName",
+          "ScientificName": "scientificName",
+          "species_definition": "description"
+        },
+        "valueCount": 100,
+        "classifiedCount": 100
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 100,
+      "sourceCsvFilename": "Observed_Species.csv"
+    },
+    {
+      "id": 39,
+      "layer": "Bull Kelp Forest Monitoring Sites",
+      "name": "Substrate",
+      "stableId": "3fc4f557-0a13-48fd-9f22-d39bdc077103",
+      "subjectColumn": null,
+      "hasOrganism": false,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "none",
+      "organism": null,
+      "organismCatalogPresent": false,
+      "organismCatalogRows": 0,
+      "sourceCsvFilename": "Substrate.csv"
+    },
+    {
+      "id": 58,
+      "layer": "Estuaries",
+      "name": "Fish Abundances (Seine)",
+      "stableId": "69427940-2b32-4761-9226-843d4b9144cd",
+      "subjectColumn": "scientificname",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "scientificname",
+        "valueKind": "scientificName",
+        "classJoinColumn": null,
+        "roles": {
+          "commonname": "commonName",
+          "scientificname": "scientificName"
+        },
+        "valueCount": 139,
+        "classifiedCount": 113
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 139,
+      "sourceCsvFilename": "Fish_Abundances_Seine_.csv"
+    },
+    {
+      "id": 44,
+      "layer": "Estuaries",
+      "name": "Fish Length (Seine)",
+      "stableId": "6fb6a52f-076f-427c-939a-5b7dd6083022",
+      "subjectColumn": "scientificname",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "scientificname",
+        "valueKind": "scientificName",
+        "classJoinColumn": null,
+        "roles": {
+          "commonname": "commonName",
+          "scientificname": "scientificName"
+        },
+        "valueCount": 139,
+        "classifiedCount": 113
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 139,
+      "sourceCsvFilename": "Fish_Length_Seine_.csv"
+    },
+    {
+      "id": 33,
+      "layer": "Estuaries",
+      "name": "Sediment Chemistry",
+      "stableId": "cb2b8eba-02ac-4bd9-8bd4-0ce1aab3d812",
+      "subjectColumn": "analytename",
+      "hasOrganism": false,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "none",
+      "organism": null,
+      "organismCatalogPresent": false,
+      "organismCatalogRows": 0,
+      "sourceCsvFilename": "Sediment_Chemistry.csv"
+    },
+    {
+      "id": 60,
+      "layer": "Estuaries",
+      "name": "Vegetative Cover",
+      "stableId": "769a1b29-a1e0-4c0b-8d27-fcd7b61ef904",
+      "subjectColumn": "scientificname",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "scientificname",
+        "valueKind": "scientificName",
+        "classJoinColumn": null,
+        "roles": {
+          "commonname": "commonName",
+          "scientificname": "scientificName"
+        },
+        "valueCount": 216,
+        "classifiedCount": 190
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 216,
+      "sourceCsvFilename": "Vegetative_Cover.csv"
+    },
+    {
+      "id": 56,
+      "layer": "Hook-and-Line Fish (Individual Sites)",
+      "name": "Fishing Effort",
+      "stableId": "ac59e6fd-c93d-4fb7-9d56-3c4e842467f5",
+      "subjectColumn": "Common_Name",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "Common_Name",
+        "valueKind": "commonName",
+        "classJoinColumn": "Common_Name",
+        "roles": {
+          "Genus": "genus",
+          "Species": "species",
+          "Common_Name": "commonName",
+          "Species_Code": "code",
+          "Scientific_Name": "scientificName",
+          "species_definition": "description"
+        },
+        "valueCount": 103,
+        "classifiedCount": 99
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 103,
+      "sourceCsvFilename": "Fishing_Effort.csv"
+    },
+    {
+      "id": 55,
+      "layer": "Hook-and-Line Fish (MPA and Reference)",
+      "name": "Fishing Effort",
+      "stableId": "f752f534-1e14-4ff0-93cc-a40e0f8d840c",
+      "subjectColumn": "Common_Name",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "Common_Name",
+        "valueKind": "commonName",
+        "classJoinColumn": "Common_Name",
+        "roles": {
+          "Genus": "genus",
+          "Species": "species",
+          "Common_Name": "commonName",
+          "Species_Code": "code",
+          "Scientific_Name": "scientificName",
+          "species_definition": "description"
+        },
+        "valueCount": 103,
+        "classifiedCount": 99
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 103,
+      "sourceCsvFilename": "Fishing_Effort.csv"
+    },
+    {
+      "id": 50,
+      "layer": "Human Activities",
+      "name": "Human Use",
+      "stableId": "2c58110e-a467-4f72-b9c7-5cce83482f6d",
+      "subjectColumn": null,
+      "hasOrganism": false,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "none",
+      "organism": null,
+      "organismCatalogPresent": false,
+      "organismCatalogRows": 0,
+      "sourceCsvFilename": "Human_Use.csv"
+    },
+    {
+      "id": 57,
+      "layer": "Kelp Forest",
+      "name": "Benthic Point Contact",
+      "stableId": "42695fc2-d841-4f98-80d7-a0052e378a61",
+      "subjectColumn": "classcode",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "classcode",
+        "valueKind": "code",
+        "classJoinColumn": "classcode",
+        "roles": {
+          "Genus": "genus",
+          "notes": "description",
+          "Species": "species",
+          "classcode": "code",
+          "common_name": "commonName",
+          "orig_classcode": "code",
+          "species_definition": "description"
+        },
+        "valueCount": 91,
+        "classifiedCount": 41
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 91,
+      "sourceCsvFilename": "Benthic_Point_Contact.csv"
+    },
+    {
+      "id": 63,
+      "layer": "Kelp Forest",
+      "name": "Benthic Swath",
+      "stableId": "a59333fe-a980-4fbb-8122-da8d2bc22053",
+      "subjectColumn": "classcode",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "classcode",
+        "valueKind": "code",
+        "classJoinColumn": "classcode",
+        "roles": {
+          "Genus": "genus",
+          "notes": "description",
+          "Species": "species",
+          "classcode": "code",
+          "common_name": "commonName",
+          "taxonomic_id": "wormsAphiaId",
+          "species_definition": "description"
+        },
+        "valueCount": 189,
+        "classifiedCount": 180
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 189,
+      "sourceCsvFilename": "Benthic_Swath.csv"
+    },
+    {
+      "id": 65,
+      "layer": "Kelp Forest",
+      "name": "Fish Transects",
+      "stableId": "1da47001-f1db-469b-a806-d0273da9dba3",
+      "subjectColumn": "classcode",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "classcode",
+        "valueKind": "code",
+        "classJoinColumn": "classcode",
+        "roles": {
+          "Genus": "genus",
+          "Species": "species",
+          "classcode": "code",
+          "common_name": "commonName",
+          "taxonomic_id": "wormsAphiaId"
+        },
+        "valueCount": 155,
+        "classifiedCount": 150
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 155,
+      "sourceCsvFilename": "Fish_Transects.csv"
+    },
+    {
+      "id": 62,
+      "layer": "Kelp Forest",
+      "name": "Fish Transects (old)",
+      "stableId": "d7345610-9fd4-43db-8b85-dbf4faf49a7e",
+      "subjectColumn": "classcode",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "classcode",
+        "valueKind": "code",
+        "classJoinColumn": "classcode",
+        "roles": {
+          "Genus": "genus",
+          "Species": "species",
+          "classcode": "code",
+          "common_name": "commonName",
+          "taxonomic_id": "wormsAphiaId",
+          "orig_classcode": "code",
+          "species_definition": "description"
+        },
+        "valueCount": 154,
+        "classifiedCount": 152
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 154,
+      "sourceCsvFilename": "Fish_Transects_old_.csv"
+    },
+    {
+      "id": 52,
+      "layer": "Kelp Forest",
+      "name": "Invertebrate Size",
+      "stableId": "efe163b1-23a0-4e6a-878f-3738f2d1d37e",
+      "subjectColumn": "classcode",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "classcode",
+        "valueKind": "code",
+        "classJoinColumn": "classcode",
+        "roles": {
+          "Genus": "genus",
+          "notes": "description",
+          "Species": "species",
+          "classcode": "code",
+          "common_name": "commonName",
+          "orig_classcode": "code",
+          "species_definition": "description"
+        },
+        "valueCount": 27,
+        "classifiedCount": 27
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 27,
+      "sourceCsvFilename": "Invertebrate_Size.csv"
+    },
+    {
+      "id": 36,
+      "layer": "Mid-Depth Rock Ecosystems",
+      "name": "Fish Mean Biomass",
+      "stableId": "700e736e-9a9c-4eec-becb-f3f0ffa27dfd",
+      "subjectColumn": "Common_Name",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "Common_Name",
+        "valueKind": "commonName",
+        "classJoinColumn": null,
+        "roles": {
+          "Common_Name": "commonName",
+          "Species Name": "scientificName"
+        },
+        "valueCount": 35,
+        "classifiedCount": 35
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 35,
+      "sourceCsvFilename": "Fish_Mean_Biomass.csv"
+    },
+    {
+      "id": 40,
+      "layer": "Mid-Depth Rock Ecosystems",
+      "name": "Fish Mean Density",
+      "stableId": "99acf531-8c91-4e82-9579-53d08f2126e6",
+      "subjectColumn": "Species_Name",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "Species_Name",
+        "valueKind": "scientificName",
+        "classJoinColumn": null,
+        "roles": {
+          "Common_Name": "commonName",
+          "Species_Name": "scientificName"
+        },
+        "valueCount": 43,
+        "classifiedCount": 41
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 43,
+      "sourceCsvFilename": "Fish_Mean_Density.csv"
+    },
+    {
+      "id": 61,
+      "layer": "Reef Check Kelp Forest Monitoring Sites",
+      "name": "Fish",
+      "stableId": "0dc34570-ebab-4667-b2f9-efa74b399fd2",
+      "subjectColumn": "Classcode",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "Classcode",
+        "valueKind": "commonName",
+        "classJoinColumn": null,
+        "roles": {
+          "Classcode": "commonName"
+        },
+        "valueCount": 61,
+        "classifiedCount": 42
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 61,
+      "sourceCsvFilename": "Fish.csv"
+    },
+    {
+      "id": 49,
+      "layer": "Reef Check Kelp Forest Monitoring Sites",
+      "name": "Invertebrates",
+      "stableId": "ac72461b-e596-4ee3-95d5-3fa19f54a9b0",
+      "subjectColumn": "Classcode",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "Classcode",
+        "valueKind": "commonName",
+        "classJoinColumn": null,
+        "roles": {
+          "Classcode": "commonName"
+        },
+        "valueCount": 50,
+        "classifiedCount": 18
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 50,
+      "sourceCsvFilename": "Invertebrates.csv"
+    },
+    {
+      "id": 43,
+      "layer": "Reef Check Kelp Forest Monitoring Sites",
+      "name": "Kelp",
+      "stableId": "46022422-4619-45ef-9813-02014a7bc8ef",
+      "subjectColumn": null,
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "Classcode",
+        "valueKind": "commonName",
+        "classJoinColumn": null,
+        "roles": {
+          "Classcode": [
+            "commonName",
+            "description"
+          ]
+        },
+        "valueCount": 19,
+        "classifiedCount": 3
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 19,
+      "sourceCsvFilename": "Kelp.csv"
+    },
+    {
+      "id": 47,
+      "layer": "Reef Check Kelp Forest Monitoring Sites",
+      "name": "Uniform Point Contact",
+      "stableId": "44249f7d-e777-4d34-bd6b-e2a884090c75",
+      "subjectColumn": "Classcode",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "Classcode",
+        "valueKind": "commonName",
+        "classJoinColumn": null,
+        "roles": {
+          "Classcode": [
+            "code",
+            "commonName"
+          ]
+        },
+        "valueCount": 33,
+        "classifiedCount": 2
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 33,
+      "sourceCsvFilename": "Uniform_Point_Contact.csv"
+    },
+    {
+      "id": 38,
+      "layer": "Reef Check Kelp Forest Monitoring Sites",
+      "name": "Urchin Size",
+      "stableId": "3709923d-6980-4397-a361-d93f4d5bd526",
+      "subjectColumn": "Classcode",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "Classcode",
+        "valueKind": "commonName",
+        "classJoinColumn": null,
+        "roles": {
+          "Classcode": [
+            "code",
+            "commonName"
+          ]
+        },
+        "valueCount": 5,
+        "classifiedCount": 1
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 5,
+      "sourceCsvFilename": "Urchin_Size.csv"
+    },
+    {
+      "id": 53,
+      "layer": "Rocky Intertidal Coastal Biodiversity",
+      "name": "Percent Cover",
+      "stableId": "1dfce605-b7ec-4491-a324-d0da40360be1",
+      "subjectColumn": "species_lump",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "species_lump",
+        "valueKind": "mixed",
+        "classJoinColumn": "species_lump",
+        "roles": {
+          "genus": "genus",
+          "species": "species",
+          "species_lump": "scientificName",
+          "final_classification": "scientificName",
+          "cbs_species_definition": "description"
+        },
+        "valueCount": 263,
+        "classifiedCount": 237
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 263,
+      "sourceCsvFilename": "Percent_Cover.csv"
+    },
+    {
+      "id": 41,
+      "layer": "Rocky Intertidal Coastal Biodiversity",
+      "name": "Sea Stars and Large Mobile Invertebrate Density",
+      "stableId": "a01a1f45-b4c2-4467-b2db-b9ef03e6298c",
+      "subjectColumn": "species_lump",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "species_lump",
+        "valueKind": "mixed",
+        "classJoinColumn": "species_lump",
+        "roles": {
+          "genus": "genus",
+          "species": "species",
+          "species_lump": "scientificName",
+          "final_classification": "scientificName",
+          "cbs_species_definition": "description"
+        },
+        "valueCount": 12,
+        "classifiedCount": 12
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 12,
+      "sourceCsvFilename": "Sea_Stars_and_Large_Mobile_Invertebrate_Density.csv"
+    },
+    {
+      "id": 51,
+      "layer": "Rocky Intertidal Coastal Biodiversity",
+      "name": "Small Mobile Invertebrate Density",
+      "stableId": "40eaf800-aac5-4e87-966f-6e3df9220b37",
+      "subjectColumn": "species_lump",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "species_lump",
+        "valueKind": "mixed",
+        "classJoinColumn": "species_lump",
+        "roles": {
+          "genus": "genus",
+          "species": "species",
+          "species_lump": "scientificName",
+          "final_classification": "scientificName",
+          "cbs_species_definition": "description"
+        },
+        "valueCount": 137,
+        "classifiedCount": 134
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 137,
+      "sourceCsvFilename": "Small_Mobile_Invertebrate_Density.csv"
+    },
+    {
+      "id": 54,
+      "layer": "Rocky Intertidal Long Term",
+      "name": "Percent Cover",
+      "stableId": "0c6546aa-9950-4180-a522-8a1b3886d438",
+      "subjectColumn": "species_code",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "species_code",
+        "valueKind": "code",
+        "classJoinColumn": "species_code",
+        "roles": {
+          "genus": "genus",
+          "species": "species",
+          "species_code": "code",
+          "WoRMS_AphiaID": "wormsAphiaId",
+          "marine_species_definition": "description"
+        },
+        "valueCount": 49,
+        "classifiedCount": 44
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 49,
+      "sourceCsvFilename": "Percent_Cover.csv"
+    },
+    {
+      "id": 46,
+      "layer": "Rocky Intertidal Long Term",
+      "name": "Sea Stars and Katharina",
+      "stableId": "3fa4d94f-f083-4932-bd61-82058b84b1df",
+      "subjectColumn": "species_code",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": true,
+      "seedStrategy": "seed_from_organism_catalog_or_class_csv",
+      "organism": {
+        "column": "species_code",
+        "valueKind": "code",
+        "classJoinColumn": "species_code",
+        "roles": {
+          "genus": "genus",
+          "species": "species",
+          "species_code": "code",
+          "WoRMS_AphiaID": "wormsAphiaId",
+          "marine_species_definition": "description"
+        },
+        "valueCount": 11,
+        "classifiedCount": 11
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 11,
+      "sourceCsvFilename": "Sea_Stars_and_Katharina.csv"
+    },
+    {
+      "id": 37,
+      "layer": "Sandy Beach and Surf Zones Birds",
+      "name": "Birds",
+      "stableId": "94caee16-42fa-465e-ac2d-0642b2b48c90",
+      "subjectColumn": "species_code",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "species_code",
+        "valueKind": "code",
+        "classJoinColumn": null,
+        "roles": {
+          "genus": "genus",
+          "species": "species",
+          "common_name": "commonName",
+          "species_code": "code"
+        },
+        "valueCount": 138,
+        "classifiedCount": 135
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 138,
+      "sourceCsvFilename": "Birds.csv"
+    },
+    {
+      "id": 34,
+      "layer": "Sandy Beach and Surf Zones Birds",
+      "name": "Kelp",
+      "stableId": "8802f43c-b8fe-438c-8a3d-a5289fcab838",
+      "subjectColumn": "species",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "species",
+        "valueKind": "scientificName",
+        "classJoinColumn": null,
+        "roles": {
+          "genus": "genus",
+          "species": "species",
+          "common_name": "commonName",
+          "species_code": "code"
+        },
+        "valueCount": 3,
+        "classifiedCount": 3
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 3,
+      "sourceCsvFilename": "Kelp.csv"
+    },
+    {
+      "id": 35,
+      "layer": "Sandy Beach and Surf Zones Birds",
+      "name": "Visitors",
+      "stableId": "913d9904-59d5-4e66-89ca-e027bb26b768",
+      "subjectColumn": "visitor_code",
+      "hasOrganism": false,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "none",
+      "organism": null,
+      "organismCatalogPresent": false,
+      "organismCatalogRows": 0,
+      "sourceCsvFilename": "Visitors.csv"
+    },
+    {
+      "id": 59,
+      "layer": "Sandy Beach and Surf Zones Fish",
+      "name": "Fish (BRUVs)",
+      "stableId": "7a7f1517-0a9d-47b5-8651-0e8b7ecf8515",
+      "subjectColumn": "species_code",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "species_code",
+        "valueKind": "code",
+        "classJoinColumn": null,
+        "roles": {
+          "genus": "genus",
+          "species": "species",
+          "common_name": "commonName",
+          "species_code": "code"
+        },
+        "valueCount": 119,
+        "classifiedCount": 109
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 119,
+      "sourceCsvFilename": "Fish_BRUVs_.csv"
+    },
+    {
+      "id": 48,
+      "layer": "Sandy Beach and Surf Zones Fish",
+      "name": "Fish (Seine)",
+      "stableId": "7ec4f100-0e6b-48cb-ac6c-cce6c05d2936",
+      "subjectColumn": "scientificname_accepted",
+      "hasOrganism": true,
+      "usesUploadedTaxonCsv": false,
+      "seedStrategy": "observation_columns_or_organism_catalog",
+      "organism": {
+        "column": "scientificname_accepted",
+        "valueKind": "scientificName",
+        "classJoinColumn": null,
+        "roles": {
+          "common_name": "commonName",
+          "species_code": "code",
+          "scientificname_accepted": "scientificName"
+        },
+        "valueCount": 86,
+        "classifiedCount": 86
+      },
+      "organismCatalogPresent": true,
+      "organismCatalogRows": 86,
+      "sourceCsvFilename": "Fish_Seine_.csv"
+    }
+  ]
+}
