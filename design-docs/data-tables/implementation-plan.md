@@ -1,0 +1,324 @@
+# Data Tables v2 — Implementation Plan
+
+Related design doc: [zero-populated-storage-and-query-analysis.md](zero-populated-storage-and-query-analysis.md)  
+Related issue: [seasketch/next#1145](https://github.com/seasketch/next/issues/1145)
+
+## Core Rollout Strategy
+
+- **Parallel v1 / v2 via `derived_product_version` (`integer DEFAULT 0 NOT NULL`):**
+  - `0` — uploaded, unconfigured, no derived products built. Hidden from end users.
+  - `1` — legacy v1 flat `data.parquet`, served by existing `{tablePath}/query` and legacy admin editors.
+  - `2` — split v2 products under an immutable revisioned prefix (`v2/{revision}/`: `events.parquet`, `observations.parquet`, `surveyed.bin`, `column-stats.json`, `diagnostics.json`, organism sidecars), tracked via `derived_product_revision` + `derived_product_remote` and served by `{tablePath}/v2/{rev}/query` and the new unified config modal. Writing to `v2/{rev}/` gives atomic swaps (no torn reads), isolates Draft vs Published rows sharing `stable_id`, and preserves `immutable` CDN + Worker isolate caching; unreferenced old revisions are pruned after compile succeeds.
+- **Greenfield v2 components, clean teardown later:** The v2 query engine (`packages/pmtiles-server/src/dataTablesV2/`), shared package (`packages/data-tables`), DuckDB compiler (`packages/data-tables-handler/src/v2/`), and unified admin modal (`DataTableConfigModal/`) are built cleanly alongside v1 without carrying legacy workarounds. Legacy v1 code and columns are removed in Phase 8 once all production rows are on `2` and the soak period passes.
+- **Concurrent production demos & PI edits (non-interference rules):**
+  - **v1 remains the live production workflow through Phase 6.** While the lab is demoing and editing California configs with monitoring PIs, all production uploads, CSV replacements, temporal/nodata/organism reprocesses, and legacy modals stay 100% functional on `derived_product_version = 1`.
+  - **No stale one-time config backfill:** While a row is at `derived_product_version = 1`, its v1 columns remain authoritative. Translation from v1 → v2 (`within_replicate_op`, `zero_population_mode`, `sentinel_rules`, `exclusion_rules`) happens **fresh at upgrade/migration time** (in `migrateDataTableToV2` and when opening a v1 table in the v2 modal), so PI config edits made between Phase 2 and Phase 7 are never overwritten or lost.
+  - **Hard write-guard once upgraded:** Legacy v1 edit mutations (`set_overlay_data_table_visualization_settings`, v1 `create_overlay_data_table_reprocess`, v1 coverage uploads) must reject rows with `derived_product_version >= 2`, and legacy v1 `complete_overlay_data_table_upload` must explicitly set `derived_product_version = 1` (never falling back to column default `0` and hiding a replaced table from the map).
+  - **Feature-flagged admin UI iteration (`featureFlags.dataTablesV2Admin`):** The new unified admin modal and v2-default (`derived_product_version = 0`) upload flow are gated behind `projects.feature_flags.dataTablesV2Admin` (enabled on localhost / test project first, never on production California until the UI has been personally reviewed, iterated on, and signed off).
+  - **Selective publishing only during migration:** Phase 7 uses `publish_table_of_contents_items` (per-layer selective publish) and optimistic concurrency (`updated_at` check) — never full-project `publish_table_of_contents` — so unrelated draft changes the lab is working on are never accidentally published.
+  - **Immediate demo relief (optional Phase 0b):** If Fish Transects v2 latency hurts PI demos while v2 is being built and iterated on, ship the zero-schema-change tactical mitigation in `packages/pmtiles-server/src/dataTables/engine/execute.ts` (including equality `v.<subject>` filters in Pass 1 when `coverageMode === "rows_only"`), dropping cold single-species Fish v2 queries from ~7.5 s → ~0.2 s immediately without touching any table config or UI.
+- **Primary-source oracle rule (do not trust v1 blindly):** The existing v1 query engine may contain calculation bugs. Whenever v1 and v2 disagree on a query result during parity testing or migration, **do not assume v2 is wrong**. Compute the ground-truth answer directly from `source.parquet` / `original.csv` using an independent DuckDB oracle query, document which engine is right, and ask the user if the domain semantics are ambiguous.
+- **Smoke-test artifacts branch:** Any non-codebase artifacts retained for smoke testing or parity checks (baseline JSON snapshots, California diagnostic exports, large fixture manifests, ad-hoc verification scripts) must be committed and pushed to a separate branch (`data-tables-v2-smoke-artifacts`) so they never pollute `master` or feature branches.
+- **Schema conventions:**
+  - Use proper Postgres `ENUM` types (`overlay_data_table_within_replicate_op`, `overlay_data_table_zero_population_mode`) rather than `text` + `CHECK`, so PostGraphile exports real GraphQL and TypeScript enums.
+  - Add `COMMENT ON TYPE` and `COMMENT ON COLUMN` on every new/updated type and column so descriptions flow through PostGraphile into `generated-schema.gql` and TypeScript IntelliSense.
+  - Keep all in-progress SQL in `packages/api/migrations/current.sql`; never run `db:commit` or touch `packages/api/migrations/committed/` until explicitly instructed immediately before merging.
+
+---
+
+## Phase 0 — Baseline Oracle & Artifacts Branch (Localhost California)
+
+*Goal: establish an independent ground-truth test harness against our local 32-table California replica before modifying production systems.*
+
+1. **Create and push the smoke-artifacts branch (`data-tables-v2-smoke-artifacts`):**
+   - Store a repeatable verification script and baseline outputs across representative California tables:
+     - **Fish Transects v2** (15.2M rows, zero-populated, `filtered_subjects_only`, `NO_ORG` zero-sentinel, detail columns `fish_tl`/`sex`)
+     - **Benthic Swath** & **Benthic Point Contact** (real 3-state `>0 / 0 / NULL` zero-populated, `filtered_subjects_only`)
+     - **Kelp Invertebrate Size** (`within_replicate_op = 'mean'`)
+     - **Estuary Fish Abundances (Seine)** & **Fish Length (Seine)** (nodata `-88`, `"Not recorded"` sentinel, case-variant exclusions `"pa"`/`"PA"`)
+     - **Fishing Effort** (multi-value `CPUE`/`BPUE` with differing `NULL`/`0` states)
+     - **Human Use** & **Bull Kelp Algal Habitat** (summary tables, no `subject_column`)
+     - **Reef Check Fish** (`NA` sentinel, `within = sum`)
+   - Capture **both** current v1 `/query` responses **and** independent DuckDB primary-source oracle results from each table's `source.parquet` so any pre-existing v1 discrepancy is known up front.
+2. **Capture taxon source manifest:**
+   - Record which California tables require an uploaded taxon CSV (e.g. `MLPA_kelpforest_taxon_table.10.csv` for Kelp Forest tables) versus those that can seed `taxon/taxon-source.parquet` from existing `organism-catalog.parquet` or observation columns. Store the manifest on `data-tables-v2-smoke-artifacts`.
+
+3. **Optional Phase 0b — Tactical v1 demo speedup (zero schema change):**
+   - In `packages/pmtiles-server/src/dataTables/engine/execute.ts`, include equality `v.<subject>` filters in Pass 1 when `coverageMode === "rows_only"`. Drops cold single-species Fish Transects v2 queries from ~7.5 s → ~0.2 s immediately for PI demos while Phases 1–6 proceed without rush.
+
+### Manual Smoke Test — Phase 0
+- Verify the branch `data-tables-v2-smoke-artifacts` exists on the remote and `master` / working branch has no stray fixture files (`git status`).
+- Run the DuckDB primary-source oracle script against local California's `source.parquet` files for Fish Transects v2 (`SPUL`, `SPUL + sex=MALE`, `All rockfish`, `All fish`), Benthic Swath (`STRPURAD`), and Kelp Invertebrate Size; confirm it completes cleanly and logs any known v1 vs primary-source deltas.
+- *(If Phase 0b shipped)* Confirm single-species Fish Transects v2 queries on `/query` drop to <0.5 s cold and `rawAggConsistency.test.ts` passes.
+
+---
+
+## Phase 1 — Shared Workspace Package (`packages/data-tables`)
+
+*Goal: isolate Data-Tables-only types, validators, binary codecs, and pure helpers from `@seasketch/geostats-types`.*
+
+1. **Create `packages/data-tables` (`@seasketch/data-tables`)** built with `tsc -b` (configured in root `tsconfig.json` and workspaces; avoid `import type` syntax in any code parsed by client GraphQL codegen):
+   - **Configuration & rule contracts + defensive `unknown` type guards** (with unit tests covering `null`, `undefined`, non-objects, malformed inputs, and valid examples):
+     - `ExclusionCondition`, `ExclusionRule`
+     - `SentinelRule` (`effect: "zero" | "null"`)
+     - `WithinReplicateOp` (`"sum" | "mean"`)
+     - `ZeroPopulationMode` (`"any_missing_subjects" | "filtered_subjects_only"`)
+     - `DataTableV2Config`
+   - **Preview & diagnostics contract:**
+     - `AuthoringCoverageRequest`, `AuthoringCoverageSummary` (`funnel`, `timeline`, `siteMatrix`, `replicates`, `coverage`, `sentinels`, `warnings`), `DiagnosticsReport`.
+   - **Binary & wire codecs:**
+     - `surveyed.bin` (`SSSV`) encoder and decoder (dense bitset + roaring header, `_any_subject` slice, partial range-slice reader helper).
+     - `{tablePath}/v2/{rev}/query` parameter parser and serializer.
+   - **Pure authoring helpers:**
+     - `computeSiteOrientation(sites)`: cosine-corrected `latSpanKm >= lonSpanKm ? "north-south" : "west-east"` plus deterministic site sorting (`lat DESC` for N–S, `lon ASC` for W–E).
+     - `chooseTimelineResolution(minIso, maxIso, preferredResolution, maxColumns)` and dense calendar-grid period generator (`day | week | month | quarter | year`) with explicit zero-count gaps.
+2. **Keep `@seasketch/geostats-types` scoped to geostats & shared overlay-layer types:**
+   - Leave common temporal types (`TemporalPrecision`, intervals, availability) in `@seasketch/geostats-types`; `@seasketch/data-tables` imports and re-uses them.
+
+### Manual Smoke Test — Phase 1
+- Run `npm run build` from repo root and confirm `@seasketch/data-tables` builds cleanly via TypeScript project references and is importable by `api`, `client`, `data-tables-handler`, and `pmtiles-server`.
+- Run `@seasketch/data-tables` unit tests: verify `surveyed.bin` round-trip (single subject, multi-subject OR, `_any_subject`, empty/no-subject), `computeSiteOrientation` on California coastal bounds (`north-south`) vs Gulf Coast bounds (`west-east`), calendar-grid generation (verifying empty months/days are preserved and never collapsed), and all `unknown` type guards.
+- Confirm `packages/client` GraphQL codegen (`npm run logs -- client-codegen`) reports zero babel parse errors.
+
+---
+
+## Phase 2 — Additive, Backwards-Compatible Database Schema (`packages/api/migrations/current.sql`)
+
+*Goal: introduce v2 enums, columns, comments, and GraphQL mutations alongside v1 with zero disruption to live v1 tables.*
+
+1. **Postgres `ENUM` types with comments:**
+   - `CREATE TYPE public.overlay_data_table_within_replicate_op AS ENUM ('sum', 'mean');` + `COMMENT ON TYPE`
+   - `CREATE TYPE public.overlay_data_table_zero_population_mode AS ENUM ('any_missing_subjects', 'filtered_subjects_only');` + `COMMENT ON TYPE`
+2. **Additive columns on `overlay_data_tables` (do NOT drop v1 columns yet), each with `COMMENT ON COLUMN`:**
+   - `derived_product_version integer DEFAULT 0 NOT NULL CHECK (derived_product_version >= 0)`
+   - `derived_product_revision integer DEFAULT 0 NOT NULL CHECK (derived_product_revision >= 0)`
+   - `derived_product_remote text` (R2 directory prefix for the active `v2/{rev}` artifact set)
+   - `taxon_source_remote text`
+   - `within_replicate_op public.overlay_data_table_within_replicate_op DEFAULT 'sum' NOT NULL`
+   - `zero_population_mode public.overlay_data_table_zero_population_mode DEFAULT 'any_missing_subjects' NOT NULL`
+   - `sentinel_rules jsonb DEFAULT '[]'::jsonb NOT NULL`
+   - `exclusion_rules jsonb DEFAULT '[]'::jsonb NOT NULL`
+   - Ensure `source_csv_filename` has a clear `COMMENT ON COLUMN` documenting its role as the download filename for sibling `original.csv` beside `source_parquet_remote` (null for legacy uploads without a stored CSV).
+3. **Version tagging for existing rows (no stale v2 config backfill):**
+   - Set `derived_product_version = 1` where `parquet_remote IS NOT NULL` (otherwise `0`).
+   - Do **not** rely on a one-time Phase 2 backfill of `within_replicate_op`, `zero_population_mode`, `sentinel_rules`, or `exclusion_rules` as authoritative for `derived_product_version = 1` rows — the lab will keep editing v1 configs on production through Phase 6. Those fields stay at defaults on v1 rows and are translated **fresh from the live v1 columns** at upgrade/migration time (Phase 6/7).
+4. **Update all four hard-coded copy/publish/diff SQL functions** (`CREATE OR REPLACE`) + v1 coexistence guards:
+   - `public._publish_copy_draft_toc_item`
+   - `public.copy_table_of_contents_item_recursive`
+   - `public._publishable_data_tables`
+   - `public.complete_overlay_data_table_upload`: **explicitly set `derived_product_version = 1` for legacy v1 uploads / CSV replacements / temporal & nodata reprocesses** (so they never inherit column default `0` and vanish from live maps!). New v2 uploads pass `0` explicitly when `featureFlags.dataTablesV2Admin` is enabled.
+   - Add a guard in legacy v1 edit mutations (`set_overlay_data_table_visualization_settings`, v1 `create_overlay_data_table_reprocess`, `create_overlay_data_table_coverage_upload`, `update_overlay_data_table_*`) rejecting rows with `derived_product_version >= 2` so v1 UIs can never silently write stale columns on a v2 table.
+   - Keep `rollback_overlay_data_table_version` working cleanly on `derived_product_version = 1` rows.
+5. **Add v2 GraphQL API surface (coexisting with v1) & update `overlayDataTablePlugin.ts`:**
+   - Update `packages/api/src/plugins/overlayDataTablePlugin.ts` so that when `derived_product_version >= 2`, `queryV2Url` (`{prefix}/query`), `columnStatsUrl` (`{prefix}/column-stats.json`), `diagnosticsUrl` (`{prefix}/diagnostics.json`), `orgQueryUrl` (`/orgQuery?tables={prefix}`), `organismCatalogUrl`, and `organismPreviewUrl` all derive from `derived_product_remote` (never depending on legacy `parquet_url` or current `data_sources.uuid`). When `derived_product_version === 1`, keep deriving from `parquet_url` unchanged.
+   - Add `originalCsvUrl` derived from `source_parquet_remote` (sibling `original.csv` with `?download=<source_csv_filename>`, or `null` when `source_csv_filename` is null on legacy uploads).
+   - Mutations:
+     - `saveOverlayDataTableV2Config`: validates and saves all v2 settings in one transaction, queues one `compileV2` background job (updates same row; does not increment `version` or set `replaced_by_id`).
+     - `uploadOverlayDataTableTaxonSource` / `clearOverlayDataTableTaxonSource`: manages `taxon/taxon-source.parquet` independently.
+     - `previewOverlayDataTableCoverage` (PostGraphile plugin resolver): verifies admin access, loads `source_parquet_remote` and overlay feature index metadata, invokes `DataTablesHandler` synchronously (`RequestResponse`) with `action: "authoringCoverage"` and the unsaved form config. Writes nothing to DB or R2.
+   - Gate end-user `overlayDataTables` exposure on `derived_product_version > 0` while allowing project admins to see `derived_product_version = 0` rows in the editor.
+6. **Run `graphql:codegen`** and verify `npm run db:drift` is clean.
+
+### Manual Smoke Test — Phase 2
+- Run `npm run db:migrate` / `db:watch` and confirm `npm run db:drift` passes.
+- Inspect `packages/api/generated-schema.gql` and `packages/client/src/generated/graphql.tsx`:
+  - Verify `OverlayDataTableWithinReplicateOp` and `OverlayDataTableZeroPopulationMode` appear as GraphQL & TS enums with their `COMMENT ON` descriptions attached.
+  - Verify `derivedProductVersion: number` is non-nullable and has its description comment.
+- Query Postgres on local California: verify all 32 existing tables have `derived_product_version = 1`.
+- Test **live v1 workflows** locally after migration: upload a new CSV, replace an existing CSV, run a v1 temporal/nodata reprocess, run a v1 organism reprocess, edit v1 visualization settings, and rollback a version — confirm every replacement row keeps `derived_product_version = 1` and remains visible on the map.
+- Test the write guard: temporarily set a scratch table to `derived_product_version = 2` and verify legacy v1 edit mutations reject it cleanly.
+- Test TOC duplicate and TOC publish (`publish_table_of_contents_items`) on a data-table-enabled draft layer locally: verify `_publish_copy_draft_toc_item`, `copy_table_of_contents_item_recursive`, and `_publishable_data_tables` preserve every new column without false pending-publish diffs.
+- Open an existing v1 California layer in the browser and verify map queries and legacy admin modals still work unchanged.
+
+---
+
+## Phase 3 — DuckDB Compiler & Authoring Coverage Service (`packages/data-tables-handler`)
+
+*Goal: implement the single DuckDB CTE pipeline powering both synchronous authoring coverage and async `v2/` compilation.*
+
+1. **Canonical source storage & original CSV download:**
+   - Persist raw uploads at `dataTables/{stableId}/sources/{uploadId}/original.csv` (versioned per upload so CSV replacement never overwrites Published or rollback sources) with R2 `ContentDisposition: attachment; filename="<sanitized source_csv_filename>"` and sibling `source.parquet`, keeping `source_csv_filename` on the DB row so download URLs also pass `?download=<source_csv_filename>` dynamically.
+   - Persist `source.parquet` (1:1 lossless CSV→parquet) on both v1 and v2 uploads so any new table added by the lab during Phases 3–6 is immediately ready for v2 migration later.
+   - Keep legacy v1 uploads writing `derived_product_version = 1` until a project enables `featureFlags.dataTablesV2Admin`; only v2 uploads start at `derived_product_version = 0` until the admin saves configuration.
+2. **Overlay feature index extraction:**
+   - Extract `{ joinKey, label?, lon, lat }[]` from the parent overlay layer's `FlatGeobuf`/`GeoJSON` in `data_upload_outputs` (`r2://ssn-tiles/...`, already accessible to `DataTablesHandler`) and cache it (in `/tmp` or beside the table's sources). Used for exact unknown join-feature reporting (>500 features) and automatic N–S / W–E site sorting.
+3. **Persisted normalized taxon DB (`taxon/taxon-source.parquet`):**
+   - Save normalized taxon columns (`code`, `scientificName`, `commonName`, `genus`, `species`, `wormsAphiaId`, `description`, `classJoinColumn`) to `dataTables/{stableId}/taxon/taxon-source.parquet`.
+   - Automatically re-enrich observations against `taxon-source.parquet` on every `compileV2` without requiring re-upload or re-mapping.
+4. **Shared DuckDB CTE source pipeline (`src/v2/sourcePipeline.ts`):**
+   - Stages: `exclusion_rules` → `nodata_values` → `_when_start`/`_when_end` → column role partitioning (`events` vs `observations`, keyed strictly by `event_id`, single-column `subject_column`, retaining all `value !== 0 && value !== null` including negative values) → `sentinel_rules` (`zero` marks surveyed; `null` excludes aborted event from `events.parquet` and logs it in `diagnostics.json`) → `any_missing_subjects` vs `filtered_subjects_only` survey eligibility → event/replicate keying.
+5. **Two entrypoints sharing `sourcePipeline.ts`:**
+   - **`action: "authoringCoverage"` (sync `RequestResponse`):** Downloads/reuses `/tmp/{stableId}-{etag}.parquet`, runs the shared CTEs + summary SQL, returns `AuthoringCoverageSummary` (`funnel` with exclusions, nodata, unknown taxa, unknown join-features, unparseable dates; shared dense calendar-grid `timeline.periods`; N–S/W–E sparse `siteMatrix` + optional dimension; `replicates` quantiles/spot-checks; `coverage` sanity checks; `sentinels` hits & candidates; `warnings`). Writes nothing to R2 or Postgres.
+   - **`action: "compileV2"` (async background job):** Runs the exact same CTEs to write a fresh immutable `v2/{nextRev}/` directory (`events.parquet`, `observations.parquet`, `surveyed.bin` via `@seasketch/data-tables` including `_any_subject`, `column-stats.json`, `diagnostics.json`, and organism sidecars), then atomically updates `derived_product_version = 2`, `derived_product_revision = nextRev`, and `derived_product_remote`. Deletes the previous revision directory from R2 only if no other active row (e.g. published copy sharing `stable_id`) still references it. On failure, previous revision columns and files remain untouched.
+
+### Manual Smoke Test — Phase 3
+- Invoke `action: "authoringCoverage"` synchronously against local California's **Fish Transects v2** (15.2M rows), **Benthic Swath**, **Estuary Fish Abundances**, and **Human Use**:
+  - Verify warm Fish Transects response completes in ~0.7–1.5 s (cold <3 s) with zero files written to `v2/` and zero rows added to `project_background_jobs`.
+  - Verify `siteMatrix.orientation === "north-south"`, `sites` ordered north→south, `timeline.periods` has no missing calendar gaps, `funnel` reports exclusion/nodata/unknown-join/unknown-subject counts accurately, and `sentinels.candidates` flags `NO_ORG` with sample notes.
+  - Test a non-`year` time step (e.g. `month` and `day` over a multi-year table) and verify `timeline.periods` uses clean calendar boundaries with explicit zero-count gaps.
+- Invoke `action: "compileV2"` on local Fish Transects v2 and Benthic Swath:
+  - Verify all expected files exist under `dataTables/{stableId}/v2/1/` and sizes match target (~5–6 MB total for Fish v2, ~3 MB for Benthic Swath), and `observations.parquet` omits `replicate_id`.
+  - Run a second `compileV2` on Draft while a Published copy still references `v2/1/`: verify Draft advances to `v2/2/`, Published's `v2/1/` is preserved, and after publishing Draft + recompiling to `v2/3/`, unreferenced `v2/1/` is pruned.
+  - Verify forcing a compile error leaves `derived_product_version`, `derived_product_revision`, and `derived_product_remote` unchanged.
+- Download `original.csv` via `originalCsvUrl` and confirm `Content-Disposition` serves the original uploaded filename; confirm legacy rows with `source_csv_filename IS NULL` return `originalCsvUrl = null`.
+- Re-run `compileV2` after uploading a taxon CSV once and confirm organism sidecars re-enrich automatically from `taxon/taxon-source.parquet` without re-uploading the taxon CSV.
+
+---
+
+## Phase 4 — Greenfield Minimal v2 Query Engine (`packages/pmtiles-server`)
+
+*Goal: build a small, transparent, fast `{tablePath}/v2/{rev}/query` engine in an isolated directory while leaving `{tablePath}/query` untouched for v1.*
+
+1. **New isolated directory `packages/pmtiles-server/src/dataTablesV2/`** (no imports from v1 `replicates.ts` or v1 `execute.ts`):
+   - `params.ts`: minimal v2 contract (`groupBy`, `column`, `when.*`, `q.*`, `v.*`, `within`, `raw`/`explain`), imported from `@seasketch/data-tables`.
+   - `surveyedReader.ts`: range-reads single/multi subject slices or `_any_subject` from `v2/{rev}/surveyed.bin` via `@seasketch/data-tables`.
+   - `executeV2.ts`: 4-step typed-array engine (`events.parquet` reading `event_id`, `replicate_id`, join column, `_when_start`, `_when_end`, active `q.*` → builds `eventToRep: Int32Array(E)` → `surveyed.bin` bitmask → pruned `observations.parquet` keyed by `event_id` → `Float64Array`/`Uint32Array` across-replicate `mean`, treating `repSurveyed === 1 && repHasVal === 0` as `0` for `within = sum` and `noValue` for `within = mean`).
+   - `rawV2.ts`: QA/QC "Rows behind this value" (`raw` / `explain=1`) sharing the exact same event-filter + surveyed-mask + observation-filter code path, surfacing `repSurveyed === 1 && repHasVal === 0` as `"surveyed — 0 observed"`.
+2. **Gateway & Worker routing:**
+   - Route `{tablePath}/v2/{rev}/query` → `executeV2` (keep `Cache-Control: immutable` because every revision prefix is immutable). Keep `{tablePath}/query` serving v1 parquets.
+   - Verify `/orgQuery?tables={v2RevPath}` (`packages/pmtiles-server/src/dataTables/orgQuery.ts`) reads `organism-search.json` / `organism-catalog.parquet` cleanly from the `v2/{rev}` prefix under the same parent-layer auth rules.
+   - Ensure `{sourceDir}/original.csv?download=<filename>` sets `Content-Disposition: attachment; filename="…"` with existing auth rules.
+3. **Tests & primary-source parity:**
+   - Add `rawAggConsistencyV2.test.ts` verifying aggregated results match independent recomputation from `rawV2` across all filter combinations (`q.*`, `v.*`, `when.*` including interval `_when_end` overlaps, `within = sum|mean`, `any_missing_subjects` & `filtered_subjects_only`, negative values, detail filters like `v.classcode=SPUL&v.sex=MALE`).
+   - Cross-check `{tablePath}/v2/{rev}/query` outputs against the Phase 0 DuckDB primary-source oracle on Fish Transects v2, Benthic Swath, Benthic Point Contact, Kelp Invertebrate Size, and Human Use. Investigate any discrepancy against primary sources — never blindly conform to v1.
+
+### Manual Smoke Test — Phase 4
+- Run `npm test` in `packages/pmtiles-server` (`rawAggConsistencyV2.test.ts` + oracle tests).
+- Hit `{tablePath}/v2/{rev}/query` on the deployed/local Worker for local Fish Transects v2:
+  - Single species (`v.classcode=SPUL`): verify cold latency <150 ms and exact match vs DuckDB primary-source oracle.
+  - Detail filter on `filtered_subjects_only` (`v.classcode=SPUL&v.sex=MALE`): verify events where `SPUL` was surveyed (even with only females or `count = 0`) resolve to `0`, while unsurveyed events stay `notSurveyed`.
+  - Multi-species (`All rockfish`, 31 taxa) and unfiltered (`All fish`, all 155 taxa): verify cold latency <250 ms (previously timed out).
+  - `raw` / `explain=1` for a single site: verify aggregated mean matches manual recomputation from returned raw rows + `"surveyed — 0 observed"` replicates.
+- Hit `/orgQuery?tables={v2RevPath}` on a v2 table with organism config and verify taxonomy search/tree results match.
+- Hit legacy `{tablePath}/query` on a `derived_product_version = 1` table and verify it is completely unaffected.
+
+---
+
+## Phase 5 — Client End-User Routing & UI Simplification (`packages/client/src/dataLayers/`)
+
+*Goal: route map queries by `derived_product_version` and simplify end-user controls for v2 tables.*
+
+1. **Readiness gate & versioned routing (`DataTableQueryManager.ts`, `dataTableQueryApi.ts`, `ActivatedDataTableButton.tsx`):**
+   - Hide tables with `derivedProductVersion === 0` from end-user menus, legend, and popups.
+   - Route `derivedProductVersion === 1` → legacy `queryUrl` (`{tablePath}/query`) unchanged.
+   - Route `derivedProductVersion === 2` → `queryV2Url` (`{tablePath}/v2/{rev}/query`) with minimal v2 parameters (`within` from table metadata; omit `coverageMode`, `effortMarkers`, `excludedValues`, `replicateBy`, `calculationMode`), and use `orgQueryUrl` / `columnStatsUrl` pointing at `v2/{rev}/`.
+2. **Simplify v2 visualization controls (`DataTableVisualizationControls.tsx`):**
+   - Remove the across-replicate op switcher for v2 tables (always `mean` across replicates; display clear replicate context using `withinReplicateOp` + `replicateLabel`).
+3. **Update QA/QC modal (`DataTableCalculationRowsModal.tsx`):**
+   - Render `"surveyed — 0 observed"` rows cleanly for v2 tables, still derived strictly from `deriveDataTableCalculationRowsQuery` using the live map's `DataTableQuerySettings`.
+
+### Manual Smoke Test — Phase 5
+- Run `packages/client` unit tests for `DataTableQueryManager`, `dataTableQueryApi`, `DataTableVisualizationControls`, and `dataTableCalculationRows`, plus `npm run lint`.
+- In the browser on local California:
+  - Confirm a table with `derived_product_version = 0` does **not** appear in end-user map menus.
+  - Activate a `derived_product_version = 1` layer and confirm map visualization and QA/QC modal work identically via `/query` (check Network tab).
+  - Activate a `derived_product_version = 2` layer (Fish Transects v2): confirm Network tab calls `/v2/{rev}/query` with minimal params and `/orgQuery` against the `v2/{rev}` path, no across-replicate switcher is shown, "All fish" and "All rockfish" render quickly, `SPUL + sex=MALE` works, and "Show rows in calculation" displays observed rows plus `"surveyed — 0 observed"` replicates whose mean matches the map tooltip.
+
+---
+
+## Phase 6 — Unified Admin Configuration Modal & Preview Tab (`packages/client/src/admin/data/overlayDataTables/`)
+
+*Goal: consolidate all data-table settings into one modal with immediate, informative preview visualizations (all #1145 UI goals), with dedicated human review and iteration cycles before exposing it to the lab on production.*
+
+**Isolation & feature flag:** Gate the entire new modal and v2-default (`derived_product_version = 0`) upload flow behind `projects.feature_flags.dataTablesV2Admin`. Production California keeps `dataTablesV2Admin` **off** during Phase 6 so the lab's v1 admin workflow is completely untouched while you iterate on the UI against the local 32-table California replica.
+
+Break Phase 6 into three explicit review-gated sub-milestones:
+
+### Phase 6a — Preview Tab First (Human Review Gate 1)
+Build and iterate on the Preview tab first against real local California data (Fish Transects v2, Benthic Swath, Estuaries, Rocky Intertidal, Human Use) driven by live `previewOverlayDataTableCoverage` calls:
+- **Data-drop funnel strip (Priority 1):** source rows → exclusion drops (expandable per rule) → no-data conversions → unknown join-features (with top unmatched keys) → unknown subjects/taxa → unparseable dates → retained rows, plus blocking errors vs advisories.
+- **All-sites timeline histogram (Priority 3):** aligned directly above the site matrix on the shared `timeline.periods` calendar axis, with metric switcher (`Replicates` / `Events` / `Observations` / `Active Sites`) and bin-resolution selector (`year / quarter / month / week / day`).
+- **Site × Time block diagram (Priority 2 — centerpiece, largest screen real estate):** canvas/SVG heatmap aligned 1:1 with the histogram columns; rows ordered automatically N–S or W–E (zero-data overlay sites included; unmatched join keys separated at bottom); cells encoded by replicate count (color or proportion) with rich hover tooltip `(site, period, replicates, events, observations, surveyed subjects)` and color-by-dimension dropdown (e.g. `campus`, `method`).
+- **Secondary diagnostics drawer:** replicate shape quantiles, concrete spot-check replicates showing within-replicate `sum` vs `mean`, and `events` vs `observations` column roles (highlighting within-event varying survey columns).
+- **Review gate:** Personally review layout, legibility at 393 sites × 28+ periods, non-`year` histogram behavior, color scales, and interactions with the agent across multiple California tables before proceeding to 6b.
+
+### Phase 6b — Unified Configuration Form (Human Review Gate 2)
+Wire the full single-modal editing experience (`DataTableConfigModal/`) with one unsaved draft state feeding live into the Preview tab (debounced / on-demand refresh; Save triggers one `compileV2` background job):
+- **Basics & Display:** name, description, value columns, filter visibility/labels/required filters, original CSV download button (using `source_csv_filename`).
+- **Time (`temporal`):** column mapping, format, view resolutions (fed by the unified preview — no `/temporal-preview`).
+- **Data Cleaning:**
+  - **Rows to ignore (`exclusion_rules`):** structured predicate builder (`in`, `notIn`, `<`, `<=`, `>`, `>=`, `between`, `isNull`, `notNull`, case-insensitive toggle, compound AND conditions, live per-rule matched-row badges).
+  - **No-data values (`nodata_values`):** token list with inline per-column impact table from `funnel.nodata`.
+- **Replicates & Aggregation:** unified replicate model (`additional_replicate_identifiers`, `replicate_label`, table-level `within_replicate_op`: `sum` vs `mean`).
+- **Subjects, Zero-Population & Sentinels:** `subject_column`, `observation_detail_columns`, `zero_population_mode` (`any_missing_subjects` vs `filtered_subjects_only`, with mode-mismatch warning banner), and **Sentinel Rows** (`sentinel_rules` `zero` vs `null` + auto-flagged candidate list showing sample `notes` and one-click classification).
+- **Taxonomy (`taxon/taxon-source.parquet`):** status of persisted normalized taxon DB, upload/remap taxon CSV, or clear independently of observation reprocessing.
+- **Live v1→v2 upgrade loader:** Opening a `derived_product_version = 1` table in `DataTableConfigModal` translates its current live v1 columns into draft v2 settings on open, so the admin can preview and tweak before clicking Save to compile `v2/`.
+- **Review gate:** Personally test authoring edits across all table archetypes (zero-populated fish/benthic, sparse, size-based `within=mean`, summary/no-subject, nodata, sentinels, taxonomy) locally and iterate until satisfied.
+
+### Phase 6c — Upload Gating & Opt-In Production Preview (Human Review Gate 3)
+- When `featureFlags.dataTablesV2Admin` is enabled on a project:
+  - Newly uploaded tables start at `derived_product_version = 0` with a clear *"Needs configuration — hidden from map users"* badge and open directly into `DataTableConfigModal`.
+  - Existing `derived_product_version = 1` tables offer *"Upgrade / Configure (v2)"* into `DataTableConfigModal`.
+  - Admin *"Download original CSV"* uses `originalCsvUrl` from `overlayDataTablePlugin.ts` (hidden/disabled when `source_csv_filename` is null on legacy tables that predate CSV retention).
+- Enable `dataTablesV2Admin` on a scratch/staging production project first (leaving California's flag **off** until Phase 7 cut-over) to verify production Lambda cold starts, `/tmp` caching, and UI responsiveness with real R2 latency.
+
+### Manual Smoke Test — Phase 6
+- Run `npm run lint` in `packages/client` and check zero untranslated i18n strings.
+- Confirm with `dataTablesV2Admin` **disabled**: the Tables tab, upload flow, and legacy v1 modals behave 100% identically to before (no interference with lab demos).
+- In the browser on local California (`http://localhost:3000/california/admin/data`) with `dataTablesV2Admin` **enabled**:
+  - Upload a fresh CSV: verify it lands with `derived_product_version = 0`, shows the *"Needs configuration"* badge, is hidden on the map, and downloading the original CSV yields the exact uploaded filename.
+  - Open `DataTableConfigModal` on **Fish Transects v2**:
+    - Confirm the Preview tab renders the drop funnel, the all-sites timeline histogram, and the N–S Site × Time block diagram aligned on the same x-axis.
+    - Toggle an exclusion rule (e.g. `campus = 'UCSB'`) and confirm the preview updates in ~1–2 s showing the rule's matched-row drop and updated block diagram without creating a background job or writing to `v2/`.
+    - Switch timeline resolution (e.g. `year` → `month`) and confirm empty months appear as explicit gaps rather than collapsing.
+    - Check sentinel candidates (`NO_ORG` with sample notes), add/edit a sentinel rule, and click Save: confirm one background job runs, compiles `v2/`, and transitions the table to `derived_product_version = 2` (visible on the map).
+  - Test uploading a taxon CSV, then editing an exclusion rule and clicking Save: confirm organism enrichment persists from `taxon-source.parquet` without re-uploading the taxon CSV, and clearing the taxon DB works cleanly.
+
+---
+
+## Phase 7 — California Migration & Production Rollout
+
+*Prerequisite: Phase 6c personally signed off, so the lab can immediately edit any migrated table in the new unified modal.*
+
+*Goal: migrate all 32 California tables (localhost first, then production) with fresh v1→v2 translation, primary-source verification, and zero disruption to ongoing lab demos.*
+
+1. **Automated migration job (`migrateDataTableToV2` in `graphile-worker`):**
+   - Selects target rows with `derived_product_version = 1` (skipping `0` and `2`).
+   - **Fresh v1 → v2 translation at run time:** reads the row's *current* live v1 columns (`coverage_mode`, `effort_marker_values`, `excluded_values`, `within_replicate_operations`, `temporal`, `nodata_values`, `organism`, `source_parquet_remote`) and records `updated_at` for optimistic concurrency — if a lab member saves a v1 edit while the job is compiling, the job aborts cleanly instead of clobbering their change.
+   - Seeds `taxon/taxon-source.parquet` for tables with organism configs (using the Phase 0 taxon manifest for class-CSV tables like Kelp Forest, or existing `organism-catalog.parquet` / observation columns).
+   - Runs `compileV2`, verifies `v2/{rev}/diagnostics.json` has zero blocking errors, and atomically writes the translated v2 config + `derived_product_version = 2`, `derived_product_revision = 1`, and `derived_product_remote`.
+2. **Pre-cutover lab / PI review & local dry-run (all 32 tables):**
+   - Run `migrateDataTableToV2` across all 32 local tables.
+   - Run the Phase 0 parity script comparing `{tablePath}/v2/{rev}/query` against the DuckDB primary-source oracle (investigating every v1 vs v2 diff against `source.parquet` per the primary-source rule).
+   - **Explicitly review the 7 tables where across-replicate `sum` collapses to `mean`** (Benthic Swath, both Fish Transects, Observed Species, Sandy Beach Fish Seine, Reef Check Fish, and especially the two **Fishing Effort** tables whose default was `{sum}`) with the lab/PIs *before* production cut-over so no demo numbers change unexpectedly.
+   - Agent-assisted QA audit across all 32 `v2/{rev}/diagnostics.json` files: check flagged sentinel candidates, unmatched join keys, unknown taxa, and Site × Time matrices.
+3. **Production rollout (`https://www.seasketch.org/california`):**
+   - Coordinate a brief migration window with the lab (no concurrent edits to the target layers during the window) and enable `featureFlags.dataTablesV2Admin` on California so the lab immediately has the new unified modal to edit migrated tables.
+   - **Canary batch (selective publish only):** Migrate **Fish Transects v2**, **Benthic Swath**, and **Benthic Point Contact** on draft → inspect Preview tab & `diagnostics.json` → verify map queries ("All fish", "All rockfish", `SPUL + sex=MALE`, `STRPURAD`, QA/QC modal) → publish **only those layers** via `publish_table_of_contents_items` (never full-project `publish_table_of_contents`, so any unrelated draft work by the lab is untouched).
+   - **Remaining batch (selective publish only):** Run `migrateDataTableToV2` on the remaining 29 California tables (plus any newly uploaded tables added by the lab since Phase 0) → run agent-assisted `diagnostics.json` QA pass on draft → publish migrated layers selectively via `publish_table_of_contents_items`.
+   - **Soak period (1–2 weeks):** Monitor Cloudflare Worker latency/errors and Lambda logs. Any single table can roll back instantly (`UPDATE overlay_data_tables SET derived_product_version = 1 WHERE id = …`) while v1 artifacts remain in place.
+
+### Manual Smoke Test — Phase 7
+- Local dry-run: confirm `SELECT derived_product_version, count(*) FROM overlay_data_tables WHERE project_id = 4 AND deleted_at IS NULL GROUP BY 1` shows all 32 active tables at `2`, and parity harness passes against primary-source DuckDB oracles with zero unexplained discrepancies.
+- Production canary (`https://www.seasketch.org/california`):
+  - Verify Fish Transects v2 "All fish" and "All rockfish" load in <500 ms end-to-end (no timeouts), Benthic Swath `STRPURAD` and Fish Transects `SPUL + sex=MALE` match primary-source oracle values, and QA/QC "Rows behind this value" matches map tooltips.
+  - Spot-check 5+ additional migrated tables across different monitoring protocols (Estuaries, Rocky Intertidal, Hook-and-Line, Human Activities, Reef Check) in both the map UI and the admin Preview tab.
+  - Confirm `SELECT count(*) FROM overlay_data_tables WHERE deleted_at IS NULL AND derived_product_version = 1` is `0` across production before scheduling Phase 8.
+
+---
+
+## Phase 8 — Legacy v1 Cleanup & Teardown
+
+*Prerequisite: `0` active tables at `derived_product_version = 1` in production and soak period complete with no rollbacks.*
+
+1. **Database cleanup (`packages/api/migrations/current.sql`):**
+   - Drop legacy v1 columns from `overlay_data_tables` (`calculation_mode`, `visualization_ops`, `within_replicate_operations`, `across_replicate_operations`, `coverage_mode`, `coverage_remote`, `effort_marker_values`, `excluded_values`, `parquet_remote`, `parquet_url`, `column_stats_remote`).
+   - Drop legacy v1 SQL functions (`set_overlay_data_table_visualization_settings`, `create_overlay_data_table_coverage_upload`, `complete_overlay_data_table_coverage`, legacy v1 `create_overlay_data_table_reprocess` overloads, superseded single-purpose update functions).
+   - Update `_publish_copy_draft_toc_item`, `copy_table_of_contents_item_recursive`, `_publishable_data_tables`, and `complete_overlay_data_table_upload` to remove dropped columns.
+   - Update `derived_product_version` constraint if desired (`CHECK (derived_product_version = 0 OR derived_product_version >= 2)`).
+2. **Cloudflare Worker (`packages/pmtiles-server`):**
+   - Delete legacy `{tablePath}/query`, `/temporal-preview`, `/nodata-preview`, `/coverage-preview`, `dataTables/engine/replicates.ts`, `dataTables/coverageCache.ts`, and v1 flat-parquet `execute.ts` + v1 tests.
+   - Keep `{tablePath}/v2/{rev}/query` as the canonical path (so a future `{tablePath}/v3/{rev}/query` adds cleanly without renaming).
+3. **Lambda handler (`packages/data-tables-handler`):**
+   - Remove legacy v1 flat `data.parquet` clustering, nodata, and coverage reprocess code paths.
+4. **Client & shared packages (`packages/client`, `packages/geostats-types`, `packages/data-tables`):**
+   - Delete legacy v1 modals (`DataTableTemporalEditor`, `DataTableNodataEditor`, `DataTableCalculationMode`, `DataTableSubjectSettings`, old organism modal), v1 branching in `DataTableQueryManager` / `dataTableQueryApi`, `sourceCsvUrlFromParquetUrl` (replaced by `originalCsvUrl`), the temporary `featureFlags.dataTablesV2Admin` gate, and legacy GraphQL fragments/mutations.
+   - Move remaining Data-Tables-only modules (`nodata.ts`, `organism.ts`) from `@seasketch/geostats-types` into `@seasketch/data-tables` and remove `dataTableCoverage.ts` + `dataTableCoverage.schema.json`.
+5. **R2 garbage collection:**
+   - Run a one-time cleanup script to delete unreferenced legacy `dataTables/{uploadId}/data.parquet` and `coverage.json` objects from R2 (preserving `source.parquet`, `original.csv`, `taxon/taxon-source.parquet`, and active `v2/{rev}/` prefixes).
+
+### Manual Smoke Test — Phase 8
+- Run `npm run build`, `npm run db:drift`, `packages/pmtiles-server` tests, `packages/data-tables-handler` tests, `@seasketch/data-tables` tests, and `packages/client` tests + lint; confirm all pass with zero references to deleted v1 columns/routes.
+- Verify legacy `{tablePath}/query`, `/temporal-preview`, `/nodata-preview`, and `/coverage-preview` return 404 while `{tablePath}/v2/{rev}/query` and `/orgQuery` serve all California layers normally.
+- On production (and local), open 3+ monitoring layers on the map, run filter + timeslider + QA/QC modal checks, open the unified admin config modal, trigger a preview and a Save recompile, publish a draft change, and download an original CSV to confirm the entire lifecycle works cleanly post-teardown.
+- Archive or delete the temporary `data-tables-v2-smoke-artifacts` branch once no longer needed.
