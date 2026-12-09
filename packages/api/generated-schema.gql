@@ -1181,6 +1181,40 @@ type ClearFormElementStylePayload {
   query: Query
 }
 
+"""All input for the `clearOverlayDataTableTaxonSource` mutation."""
+input ClearOverlayDataTableTaxonSourceInput {
+  """
+  An arbitrary string value with no semantic meaning. Will be included in the
+  payload verbatim. May be used to track mutations by the client.
+  """
+  clientMutationId: String
+  tableId: Int
+}
+
+"""The output of our `clearOverlayDataTableTaxonSource` mutation."""
+type ClearOverlayDataTableTaxonSourcePayload {
+  """
+  The exact same `clientMutationId` that was provided in the mutation input,
+  unchanged and unused. May be used by a client to track mutations.
+  """
+  clientMutationId: String
+  overlayDataTable: OverlayDataTable
+
+  """An edge for our `OverlayDataTable`. May be used by Relay 1."""
+  overlayDataTableEdge(
+    """The method to use when ordering `OverlayDataTable`."""
+    orderBy: [OverlayDataTablesOrderBy!] = [PRIMARY_KEY_ASC]
+  ): OverlayDataTablesEdge
+
+  """Reads a single `Project` that is related to this `OverlayDataTable`."""
+  project: Project
+
+  """
+  Our root query field type. Allows us to run any query from our mutation payload.
+  """
+  query: Query
+}
+
 input ClippingLayerInput {
   """
   If provided, features used for clipping will be filtered based on this
@@ -9026,6 +9060,16 @@ type Mutation {
     """
     input: ClearFormElementStyleInput!
   ): ClearFormElementStylePayload
+
+  """
+  Admin-only. Clears the attached v2 taxon source CSV remote and organism mapping on a draft data table independently of observation reprocessing.
+  """
+  clearOverlayDataTableTaxonSource(
+    """
+    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
+    """
+    input: ClearOverlayDataTableTaxonSourceInput!
+  ): ClearOverlayDataTableTaxonSourcePayload
   computeProjectGeographyHash(
     """
     The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
@@ -10358,6 +10402,16 @@ type Mutation {
   ): RollbackToArchivedSourcePayload
 
   """
+  Admin-only. Atomically saves v2 data table configuration onto the draft row (without incrementing version or replacing the row) and enqueues a compileV2 background job.
+  """
+  saveOverlayDataTableV2Config(
+    """
+    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
+    """
+    input: SaveOverlayDataTableV2ConfigInput!
+  ): SaveOverlayDataTableV2ConfigPayload
+
+  """
   Send all UNSENT invites in the current project.
   
   """
@@ -11276,6 +11330,16 @@ type Mutation {
   """Use to upload pdf documents for use with the Consent FormElement"""
   uploadConsentDocument(document: Upload!, formElementId: Int!, version: Int!): FormElement!
 
+  """
+  Admin-only. Starts a v2 taxon-source CSV upload independent of observation table reprocessing. The client PUTs the CSV to the presigned URL, then calls submitOverlayDataTableUpload.
+  """
+  uploadOverlayDataTableTaxonSource(
+    """
+    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
+    """
+    input: UploadOverlayDataTableTaxonSourceInput!
+  ): UploadOverlayDataTableTaxonSourcePayload
+
   """Upload mapbox-gl-style documents for use as basemaps"""
   uploadStyle(
     """Existing basemap ID, if updating"""
@@ -11641,9 +11705,25 @@ type OverlayDataTable implements Node {
   deletedAt: Datetime
 
   """
+  R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/v2/<rev>) holding the active v2 compiled artifacts (manifest.json, dims.json, events.parquet, facts.parquet, surveyed.bin, column-stats.json, diagnostics.json, and optional organism sidecars). Null for v1 tables.
+  """
+  derivedProductRemote: String
+
+  """
+  Monotonic compile revision for v2 derived products (0 until first v2 compile). Incremented on each compileV2 run so R2 artifacts live under an immutable prefix.
+  """
+  derivedProductRevision: Int!
+
+  """
+  Schema version of the active derived query product: 0 = newly uploaded/uncompiled draft (hidden from non-admin end users), 1 = legacy v1 flat data.parquet product, 2 = compiled v2 star-schema product under derived_product_remote.
+  """
+  derivedProductVersion: Int!
+
+  """
   Optional short description shown in the data table picker. Displayed on at most two lines.
   """
   description: String
+  diagnosticsUrl: String
 
   """
   Nothing seen rows. Code name: effort_marker_values. Values in the subject or a detail column that mean the replicate was surveyed and nothing was seen.
@@ -11654,6 +11734,11 @@ type OverlayDataTable implements Node {
   Rows to ignore. Code name: excluded_values. JSON object of column name to values whose rows are left out of replicates, observations, and effort.
   """
   excludedValues: JSON!
+
+  """
+  v2 JSON array of compound row-exclusion rules ({ id, label?, conditions: [{ column, op, values }] }) dropped before replicate aggregation during compileV2.
+  """
+  exclusionRules: JSON!
 
   """
   Custom display labels for filter columns, keyed by original column name. Empty or missing keys use the column name.
@@ -11693,6 +11778,7 @@ type OverlayDataTable implements Node {
   organism: OrganismInfo
   organismCatalogUrl: String
   organismPreviewUrl: String
+  originalCsvUrl: String
   overlayJoinColumn: String!
   parquetRemote: String!
   parquetUrl: String
@@ -11701,6 +11787,7 @@ type OverlayDataTable implements Node {
   project: Project
   projectId: Int!
   queryUrl: String
+  queryV2Url: String
   replacedById: Int
 
   """
@@ -11718,7 +11805,12 @@ type OverlayDataTable implements Node {
   rowCount: Int!
 
   """
-  Basename of the uploaded CSV. The original file is stored beside data.parquet under this name. Null when that file was not kept. @omit create,update
+  v2 JSON array of sentinel rules ({ column, values, action: "zero" | "exclude" }) classifying effort-marker and sentinel rows during compileV2.
+  """
+  sentinelRules: JSON!
+
+  """
+  Original uploaded CSV filename preserved for admin download (served via originalCsvUrl with ?download=<source_csv_filename>). Null when the original CSV was not stored.
   """
   sourceCsvFilename: String
 
@@ -11737,6 +11829,11 @@ type OverlayDataTable implements Node {
   """
   subjectColumn: String
   tableOfContentsItemId: Int!
+
+  """
+  R2 object URI for the uploaded taxonomy/species lookup CSV (taxon-source.csv) joined against subject_column during v2 compiles. Managed independently of observation table reprocessing.
+  """
+  taxonSourceRemote: String
 
   """
   Temporal metadata for this data table: coverage, resolution, row
@@ -11758,9 +11855,19 @@ type OverlayDataTable implements Node {
   visualizationOps: [String]
 
   """
+  v2 within-replicate aggregation operation (sum or mean). Across-replicate aggregation is always mean.
+  """
+  withinReplicateOp: OverlayDataTableWithinReplicateOp!
+
+  """
   Within a replicate. Code name: within_replicate_operations. JSON object of value column to sum|mean|min|max. Missing columns default to sum.
   """
   withinReplicateOperations: JSON!
+
+  """
+  v2 surveyed-event zero-population inference mode (any_missing_subjects or filtered_subjects_only).
+  """
+  zeroPopulationMode: OverlayDataTableZeroPopulationMode!
 }
 
 """
@@ -11870,6 +11977,22 @@ enum OverlayDataTableUploadsOrderBy {
   PRIMARY_KEY_DESC
   PROJECT_BACKGROUND_JOB_ID_ASC
   PROJECT_BACKGROUND_JOB_ID_DESC
+}
+
+"""
+How multiple observation rows inside the same replicate event are combined before averaging across replicates. sum sums counts/biomass per replicate (with surveyed zero-row replicates contributing 0); mean averages measurements per replicate (with surveyed zero-row replicates excluded as noValue).
+"""
+enum OverlayDataTableWithinReplicateOp {
+  MEAN
+  SUM
+}
+
+"""
+Controls how surveyed-event zero-population is inferred for subjects without an observed row in an event. any_missing_subjects treats every surveyed event with at least one non-null measurement or zero-sentinel as surveyed for all subjects; filtered_subjects_only treats only events with a non-null row for that subject as surveyed (absent and explicit NULL rows remain unsurveyed).
+"""
+enum OverlayDataTableZeroPopulationMode {
+  ANY_MISSING_SUBJECTS
+  FILTERED_SUBJECTS_ONLY
 }
 
 """A connection to a list of `OverlayDataTable` values."""
@@ -14681,6 +14804,13 @@ type Query implements Node {
     """The method to use when ordering `Post`."""
     orderBy: [PostsOrderBy!] = [PRIMARY_KEY_ASC]
   ): PostsConnection
+
+  """
+  Admin-only authoring preview. Runs a synchronous, read-only DuckDB
+  coverage summary against the draft table's source.parquet for a proposed
+  v2 configuration without writing to Postgres or R2.
+  """
+  previewOverlayDataTableCoverage(config: JSON!, maxTimelineColumns: Int, preferredResolution: String, siteMatrixDimensionColumn: String, tableId: Int!): JSON
   profileByUserId(userId: Int!): Profile
   project(id: Int!): Project
   projectAccessStatus(pid: Int): ProjectAccessStatus
@@ -16100,6 +16230,61 @@ type RollbackToArchivedSourcePayload {
     """The method to use when ordering `TableOfContentsItem`."""
     orderBy: [TableOfContentsItemsOrderBy!] = [PRIMARY_KEY_ASC]
   ): TableOfContentsItemsEdge
+}
+
+"""All input for the `saveOverlayDataTableV2Config` mutation."""
+input SaveOverlayDataTableV2ConfigInput {
+  additionalReplicateIdentifiers: [String]
+
+  """
+  An arbitrary string value with no semantic meaning. Will be included in the
+  payload verbatim. May be used to track mutations by the client.
+  """
+  clientMutationId: String
+  description: String
+  exclusionRules: JSON
+  filterColumnLabels: JSON
+  hiddenFilterColumns: [String]
+  name: String
+  nodataValues: JSON
+  observationDetailColumns: [String]
+  organism: JSON
+  replicateLabel: String
+  replicateLabelCustom: String
+  requiredFilterColumns: [String]
+  sentinelRules: JSON
+  subjectColumn: String
+  tableId: Int
+  temporal: JSON
+  visualizationColumns: [String]
+  withinReplicateOp: OverlayDataTableWithinReplicateOp
+  zeroPopulationMode: OverlayDataTableZeroPopulationMode
+}
+
+"""The output of our `saveOverlayDataTableV2Config` mutation."""
+type SaveOverlayDataTableV2ConfigPayload {
+  """
+  The exact same `clientMutationId` that was provided in the mutation input,
+  unchanged and unused. May be used by a client to track mutations.
+  """
+  clientMutationId: String
+  overlayDataTableUpload: OverlayDataTableUpload
+
+  """An edge for our `OverlayDataTableUpload`. May be used by Relay 1."""
+  overlayDataTableUploadEdge(
+    """The method to use when ordering `OverlayDataTableUpload`."""
+    orderBy: [OverlayDataTableUploadsOrderBy!] = [PRIMARY_KEY_ASC]
+  ): OverlayDataTableUploadsEdge
+
+  """
+  Reads a single `ProjectBackgroundJob` that is related to this `OverlayDataTableUpload`.
+  """
+  projectBackgroundJob: ProjectBackgroundJob
+
+  """
+  Our root query field type. Allows us to run any query from our mutation payload.
+  """
+  query: Query
 }
 
 type SearchResult {
@@ -21020,6 +21205,45 @@ type UpdateZIndexesPayload {
 
 """The `Upload` scalar type represents a file upload."""
 scalar Upload
+
+"""All input for the `uploadOverlayDataTableTaxonSource` mutation."""
+input UploadOverlayDataTableTaxonSourceInput {
+  """
+  An arbitrary string value with no semantic meaning. Will be included in the
+  payload verbatim. May be used to track mutations by the client.
+  """
+  clientMutationId: String
+  contentType: String
+  filename: String
+  organismConfig: JSON
+  tableId: Int
+}
+
+"""The output of our `uploadOverlayDataTableTaxonSource` mutation."""
+type UploadOverlayDataTableTaxonSourcePayload {
+  """
+  The exact same `clientMutationId` that was provided in the mutation input,
+  unchanged and unused. May be used by a client to track mutations.
+  """
+  clientMutationId: String
+  overlayDataTableUpload: OverlayDataTableUpload
+
+  """An edge for our `OverlayDataTableUpload`. May be used by Relay 1."""
+  overlayDataTableUploadEdge(
+    """The method to use when ordering `OverlayDataTableUpload`."""
+    orderBy: [OverlayDataTableUploadsOrderBy!] = [PRIMARY_KEY_ASC]
+  ): OverlayDataTableUploadsEdge
+
+  """
+  Reads a single `ProjectBackgroundJob` that is related to this `OverlayDataTableUpload`.
+  """
+  projectBackgroundJob: ProjectBackgroundJob
+
+  """
+  Our root query field type. Allows us to run any query from our mutation payload.
+  """
+  query: Query
+}
 
 type UploaderResponse {
   cloudflareImagesUploadUrl: String

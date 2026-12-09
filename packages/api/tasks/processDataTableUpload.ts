@@ -71,15 +71,19 @@ export default async function processDataTableUpload(
   helpers.logger.info(`Handling data table upload: ${jobId}`);
   await helpers.withPgClient(async (client) => {
     const timeoutQ = await client.query(
-      `select odtu.organism_config is not null as is_organism
+      `select
+         (
+           odtu.organism_config is not null
+           or odtu.processing_options->>'kind' in ('compile_v2', 'taxon_source')
+         ) as is_long_running
        from overlay_data_table_uploads odtu
        where odtu.project_background_job_id = $1
        limit 1`,
       [jobId],
     );
-    // Organism enrichment batches Wikidata SPARQL and iNat id fetches.
-    // Leave 15 minutes for WoRMS per-id details on large class tables.
-    const timeoutInterval = timeoutQ.rows[0]?.is_organism
+    // Organism enrichment and v2 compiles batch Wikidata SPARQL, WoRMS, and
+    // iNat id fetches. Leave 15 minutes for large class tables.
+    const timeoutInterval = timeoutQ.rows[0]?.is_long_running
       ? "15 minutes"
       : "60 seconds";
     await client.query(

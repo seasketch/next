@@ -1585,4 +1585,248 @@ describe("overlay_data_tables", () => {
       },
     );
   });
+
+  test("v2 config save, compile, taxon source, v1 write-guards, publish/copy, and visibility gate", async () => {
+    await projectTransaction(
+      pool,
+      "public",
+      async (conn, projectId, adminId) => {
+        await createSession(conn, adminId, true, false, projectId);
+        const { tocId, sourceId } = await createDraftLayer(
+          conn,
+          projectId,
+          adminId,
+        );
+        await asPostgres(
+          conn,
+          async () => {
+            await conn.any(sql`
+              update data_sources
+              set geostats = ${sql.json({
+                layers: [
+                  {
+                    attributes: [
+                      {
+                        attribute: "site_id",
+                        type: "string",
+                        countDistinct: 5,
+                      },
+                    ],
+                  },
+                ],
+              })}
+              where id = ${sourceId}`);
+          },
+          { userId: adminId, projectId },
+        );
+        await conn.any(sql`
+          update table_of_contents_items
+          set enable_data_tables = true, data_table_join_column = 'site_id'
+          where id = ${tocId}`);
+
+        const upload = await conn.one(sql`
+          select * from create_overlay_data_table_upload(
+            ${tocId}, 'obs.csv', 'text/csv',
+            ${sql.json({ joinColumn: "site", overlayJoinColumn: "site_id", name: "Fish" })}
+          )`);
+        let tableId = 0;
+        await asPostgres(
+          conn,
+          async () => {
+            tableId = await conn.oneFirst(sql`
+              select id from complete_overlay_data_table_upload(
+                ${upload.project_background_job_id}::uuid,
+                'Fish', 'site', 'site_id', 100,
+                'r2://bucket/v1/data.parquet',
+                'r2://bucket/v1/column-stats.json',
+                null, '[]'::jsonb,
+                'r2://bucket/v1/source.parquet',
+                'obs.csv'
+              )`);
+          },
+          { userId: adminId, projectId },
+        );
+
+        const initial = await conn.one(sql`
+          select derived_product_version, derived_product_revision, version
+          from overlay_data_tables where id = ${tableId}`);
+        expect(initial.derived_product_version).toBe(1);
+        expect(initial.derived_product_revision).toBe(0);
+        expect(initial.version).toBe(1);
+
+        // Save v2 config in-place (must not increment version)
+        const compileUpload = await conn.one(sql`
+          select * from save_overlay_data_table_v2_config(
+            table_id := ${tableId},
+            name := 'Fish',
+            description := 'v2 configured',
+            visualization_columns := array['count'],
+            subject_column := 'species',
+            within_replicate_op := 'mean'::overlay_data_table_within_replicate_op,
+            zero_population_mode := 'filtered_subjects_only'::overlay_data_table_zero_population_mode,
+            sentinel_rules := ${sql.json([
+              { column: "species", values: ["NO_ORG"], action: "zero" },
+            ])},
+            exclusion_rules := ${sql.json([
+              {
+                id: "e1",
+                conditions: [{ column: "flag", op: "eq", values: ["bad"] }],
+              },
+            ])},
+            nodata_values := ${sql.json([-999])}
+          )`);
+
+        await asPostgres(
+          conn,
+          async () => {
+            await conn.one(sql`
+              select * from complete_overlay_data_table_v2_compile(
+                ${compileUpload.project_background_job_id}::uuid,
+                1,
+                'r2://bucket/projects/p/public/s/dataTables/t/v2/1',
+                95,
+                null
+              )`);
+          },
+          { userId: adminId, projectId },
+        );
+
+        const v2Row = await conn.one(sql`
+          select version, replaced_by_id, derived_product_version,
+                 derived_product_revision, derived_product_remote,
+                 within_replicate_op, zero_population_mode,
+                 sentinel_rules, exclusion_rules, row_count
+          from overlay_data_tables where id = ${tableId}`);
+        expect(v2Row.version).toBe(1);
+        expect(v2Row.replaced_by_id).toBeNull();
+        expect(v2Row.derived_product_version).toBe(2);
+        expect(v2Row.derived_product_revision).toBe(1);
+        expect(v2Row.derived_product_remote).toBe(
+          "r2://bucket/projects/p/public/s/dataTables/t/v2/1",
+        );
+        expect(v2Row.within_replicate_op).toBe("mean");
+        expect(v2Row.zero_population_mode).toBe("filtered_subjects_only");
+        expect(v2Row.row_count).toBe(95);
+
+        // Independent taxon source upload / complete / clear
+        const taxonUpload = await conn.one(sql`
+          select * from upload_overlay_data_table_taxon_source(
+            ${tableId}, 'taxa.csv', 'text/csv', ${sql.json({ column: "species" })}
+          )`);
+        await asPostgres(
+          conn,
+          async () => {
+            await conn.one(sql`
+              select * from complete_overlay_data_table_taxon_source(
+                ${taxonUpload.project_background_job_id}::uuid,
+                'r2://bucket/projects/p/public/s/dataTables/t/taxon-source.csv',
+                ${sql.json({ column: "species", source: "class_csv", distinctCount: 10 })}
+              )`);
+          },
+          { userId: adminId, projectId },
+        );
+
+        // Legacy v1 edit mutations must reject v2 rows
+        await expectQueryFailure(
+          conn,
+          sql`select * from set_overlay_data_table_visualization_settings(${tableId}, array['count'], array['mean'])`,
+          "v2 configuration",
+        );
+        await expectQueryFailure(
+          conn,
+          sql`select * from create_overlay_data_table_reprocess(${tableId}, null, ${sql.json({ values: [] })}, false)`,
+          "v2 configuration",
+        );
+        await expectQueryFailure(
+          conn,
+          sql`select * from create_overlay_data_table_coverage_upload(${tableId}, 'c.json', 'application/json')`,
+          "v2 configuration",
+        );
+        await expectQueryFailure(
+          conn,
+          sql`select * from create_overlay_data_table_organism_reprocess(${tableId}, ${sql.json({ column: "species" })})`,
+          "v2 configuration",
+        );
+        await expectQueryFailure(
+          conn,
+          sql`select * from update_overlay_data_table_nodata(${tableId}, ${sql.json([])})`,
+          "v2 configuration",
+        );
+        await expectQueryFailure(
+          conn,
+          sql`select * from update_overlay_data_table_organism(${tableId}, null)`,
+          "v2 configuration",
+        );
+        await expectQueryFailure(
+          conn,
+          sql`select * from update_overlay_data_table_temporal(${tableId}, null)`,
+          "v2 configuration",
+        );
+
+        // Publish copies all 8 new columns and produces zero publish diff
+        await conn.any(sql`select publish_table_of_contents(${projectId})`);
+        const pubTocId = await conn.oneFirst<number>(sql`
+          select id from table_of_contents_items
+          where project_id = ${projectId} and is_draft = false and title = 'Sites'
+          limit 1`);
+        const pubRow = await conn.one(sql`
+          select id, derived_product_version, derived_product_revision,
+                 derived_product_remote, taxon_source_remote,
+                 within_replicate_op, zero_population_mode,
+                 sentinel_rules, exclusion_rules
+          from overlay_data_tables
+          where table_of_contents_item_id = ${pubTocId} and deleted_at is null`);
+        expect(pubRow.derived_product_version).toBe(2);
+        expect(pubRow.derived_product_revision).toBe(1);
+        expect(pubRow.derived_product_remote).toBe(
+          "r2://bucket/projects/p/public/s/dataTables/t/v2/1",
+        );
+        expect(pubRow.taxon_source_remote).toBe(
+          "r2://bucket/projects/p/public/s/dataTables/t/taxon-source.csv",
+        );
+        expect(pubRow.within_replicate_op).toBe("mean");
+        expect(pubRow.zero_population_mode).toBe("filtered_subjects_only");
+
+        let diffMismatch = true;
+        await asPostgres(
+          conn,
+          async () => {
+            diffMismatch = await conn.oneFirst<boolean>(sql`
+              select _publishable_data_tables(${tocId}) is distinct from _publishable_data_tables(${pubTocId})`);
+          },
+          { userId: adminId, projectId },
+        );
+        expect(diffMismatch).toBe(false);
+
+        // Visibility gate: derived_product_version = 0 hidden from non-admins, visible to admins
+        await asPostgres(
+          conn,
+          async () => {
+            await conn.any(sql`
+              update overlay_data_tables set derived_product_version = 0 where id = ${pubRow.id}`);
+          },
+          { userId: adminId, projectId },
+        );
+        const adminVisible = await conn.oneFirst<number>(sql`
+          select count(*)::int from table_of_contents_items_overlay_data_tables(
+            (select t from table_of_contents_items t where id = ${pubTocId})
+          )`);
+        expect(adminVisible).toBe(1);
+
+        await clearSession(conn);
+        const anonVisible = await conn.oneFirst<number>(sql`
+          select count(*)::int from table_of_contents_items_overlay_data_tables(
+            (select t from table_of_contents_items t where id = ${pubTocId})
+          )`);
+        expect(anonVisible).toBe(0);
+
+        await createSession(conn, adminId, true, false, projectId);
+        const cleared = await conn.one(sql`
+          select taxon_source_remote, organism
+          from clear_overlay_data_table_taxon_source(${tableId})`);
+        expect(cleared.taxon_source_remote).toBeNull();
+        expect(cleared.organism).toBeNull();
+      },
+    );
+  });
 });

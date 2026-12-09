@@ -1002,6 +1002,39 @@ export type ClearFormElementStylePayloadFormElementEdgeArgs = {
   orderBy?: Maybe<Array<FormElementsOrderBy>>;
 };
 
+/** All input for the `clearOverlayDataTableTaxonSource` mutation. */
+export type ClearOverlayDataTableTaxonSourceInput = {
+  /**
+   * An arbitrary string value with no semantic meaning. Will be included in the
+   * payload verbatim. May be used to track mutations by the client.
+   */
+  clientMutationId?: Maybe<Scalars['String']>;
+  tableId?: Maybe<Scalars['Int']>;
+};
+
+/** The output of our `clearOverlayDataTableTaxonSource` mutation. */
+export type ClearOverlayDataTableTaxonSourcePayload = {
+  __typename?: 'ClearOverlayDataTableTaxonSourcePayload';
+  /**
+   * The exact same `clientMutationId` that was provided in the mutation input,
+   * unchanged and unused. May be used by a client to track mutations.
+   */
+  clientMutationId?: Maybe<Scalars['String']>;
+  overlayDataTable?: Maybe<OverlayDataTable>;
+  /** An edge for our `OverlayDataTable`. May be used by Relay 1. */
+  overlayDataTableEdge?: Maybe<OverlayDataTablesEdge>;
+  /** Reads a single `Project` that is related to this `OverlayDataTable`. */
+  project?: Maybe<Project>;
+  /** Our root query field type. Allows us to run any query from our mutation payload. */
+  query?: Maybe<Query>;
+};
+
+
+/** The output of our `clearOverlayDataTableTaxonSource` mutation. */
+export type ClearOverlayDataTableTaxonSourcePayloadOverlayDataTableEdgeArgs = {
+  orderBy?: Maybe<Array<OverlayDataTablesOrderBy>>;
+};
+
 export type ClippingLayerInput = {
   /**
    * If provided, features used for clipping will be filtered based on this
@@ -7550,6 +7583,8 @@ export type Mutation = {
   archiveResponses?: Maybe<ArchiveResponsesPayload>;
   cancelBackgroundJob?: Maybe<CancelBackgroundJobPayload>;
   clearFormElementStyle?: Maybe<ClearFormElementStylePayload>;
+  /** Admin-only. Clears the attached v2 taxon source CSV remote and organism mapping on a draft data table independently of observation reprocessing. */
+  clearOverlayDataTableTaxonSource?: Maybe<ClearOverlayDataTableTaxonSourcePayload>;
   computeProjectGeographyHash?: Maybe<ComputeProjectGeographyHashPayload>;
   /** Confirm that a new user has seen any onboarding materials. Updates User.onboarded date. */
   confirmOnboarded?: Maybe<ConfirmOnboardedPayload>;
@@ -7904,6 +7939,8 @@ export type Mutation = {
   revokeApiKey?: Maybe<RevokeApiKeyPayload>;
   rollbackOverlayDataTableVersion?: Maybe<RollbackOverlayDataTableVersionPayload>;
   rollbackToArchivedSource?: Maybe<RollbackToArchivedSourcePayload>;
+  /** Admin-only. Atomically saves v2 data table configuration onto the draft row (without incrementing version or replacing the row) and enqueues a compileV2 background job. */
+  saveOverlayDataTableV2Config?: Maybe<SaveOverlayDataTableV2ConfigPayload>;
   /** Send all UNSENT invites in the current project. */
   sendAllProjectInvites?: Maybe<SendAllProjectInvitesPayload>;
   /**
@@ -8142,6 +8179,8 @@ export type Mutation = {
   updateZIndexes?: Maybe<UpdateZIndexesPayload>;
   /** Use to upload pdf documents for use with the Consent FormElement */
   uploadConsentDocument: FormElement;
+  /** Admin-only. Starts a v2 taxon-source CSV upload independent of observation table reprocessing. The client PUTs the CSV to the presigned URL, then calls submitOverlayDataTableUpload. */
+  uploadOverlayDataTableTaxonSource?: Maybe<UploadOverlayDataTableTaxonSourcePayload>;
   /** Upload mapbox-gl-style documents for use as basemaps */
   uploadStyle: Basemap;
 };
@@ -8214,6 +8253,12 @@ export type MutationCancelBackgroundJobArgs = {
 /** The root mutation type which contains root level fields which mutate data. */
 export type MutationClearFormElementStyleArgs = {
   input: ClearFormElementStyleInput;
+};
+
+
+/** The root mutation type which contains root level fields which mutate data. */
+export type MutationClearOverlayDataTableTaxonSourceArgs = {
+  input: ClearOverlayDataTableTaxonSourceInput;
 };
 
 
@@ -9268,6 +9313,12 @@ export type MutationRollbackToArchivedSourceArgs = {
 
 
 /** The root mutation type which contains root level fields which mutate data. */
+export type MutationSaveOverlayDataTableV2ConfigArgs = {
+  input: SaveOverlayDataTableV2ConfigInput;
+};
+
+
+/** The root mutation type which contains root level fields which mutate data. */
 export type MutationSendAllProjectInvitesArgs = {
   input: SendAllProjectInvitesInput;
 };
@@ -9972,6 +10023,12 @@ export type MutationUploadConsentDocumentArgs = {
 
 
 /** The root mutation type which contains root level fields which mutate data. */
+export type MutationUploadOverlayDataTableTaxonSourceArgs = {
+  input: UploadOverlayDataTableTaxonSourceInput;
+};
+
+
+/** The root mutation type which contains root level fields which mutate data. */
 export type MutationUploadStyleArgs = {
   id?: Maybe<Scalars['Int']>;
   name: Scalars['String'];
@@ -10266,12 +10323,21 @@ export type OverlayDataTable = Node & {
   createdAt?: Maybe<Scalars['Datetime']>;
   createdBy: Scalars['Int'];
   deletedAt?: Maybe<Scalars['Datetime']>;
+  /** R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/v2/<rev>) holding the active v2 compiled artifacts (manifest.json, dims.json, events.parquet, facts.parquet, surveyed.bin, column-stats.json, diagnostics.json, and optional organism sidecars). Null for v1 tables. */
+  derivedProductRemote?: Maybe<Scalars['String']>;
+  /** Monotonic compile revision for v2 derived products (0 until first v2 compile). Incremented on each compileV2 run so R2 artifacts live under an immutable prefix. */
+  derivedProductRevision: Scalars['Int'];
+  /** Schema version of the active derived query product: 0 = newly uploaded/uncompiled draft (hidden from non-admin end users), 1 = legacy v1 flat data.parquet product, 2 = compiled v2 star-schema product under derived_product_remote. */
+  derivedProductVersion: Scalars['Int'];
   /** Optional short description shown in the data table picker. Displayed on at most two lines. */
   description?: Maybe<Scalars['String']>;
+  diagnosticsUrl?: Maybe<Scalars['String']>;
   /** Nothing seen rows. Code name: effort_marker_values. Values in the subject or a detail column that mean the replicate was surveyed and nothing was seen. */
   effortMarkerValues: Array<Maybe<Scalars['String']>>;
   /** Rows to ignore. Code name: excluded_values. JSON object of column name to values whose rows are left out of replicates, observations, and effort. */
   excludedValues: Scalars['JSON'];
+  /** v2 JSON array of compound row-exclusion rules ({ id, label?, conditions: [{ column, op, values }] }) dropped before replicate aggregation during compileV2. */
+  exclusionRules: Scalars['JSON'];
   /** Custom display labels for filter columns, keyed by original column name. Empty or missing keys use the column name. */
   filterColumnLabels?: Maybe<Scalars['JSON']>;
   /** Filter columns omitted from the end-user Add filter list. Required filters cannot be hidden. */
@@ -10294,6 +10360,7 @@ export type OverlayDataTable = Node & {
   organism?: Maybe<Scalars['OrganismInfo']>;
   organismCatalogUrl?: Maybe<Scalars['String']>;
   organismPreviewUrl?: Maybe<Scalars['String']>;
+  originalCsvUrl?: Maybe<Scalars['String']>;
   overlayJoinColumn: Scalars['String'];
   parquetRemote: Scalars['String'];
   parquetUrl?: Maybe<Scalars['String']>;
@@ -10301,6 +10368,7 @@ export type OverlayDataTable = Node & {
   project?: Maybe<Project>;
   projectId: Scalars['Int'];
   queryUrl?: Maybe<Scalars['String']>;
+  queryV2Url?: Maybe<Scalars['String']>;
   replacedById?: Maybe<Scalars['Int']>;
   /** Replicate word shown in the legend. Code name: replicate_label. custom uses replicate_label_custom. */
   replicateLabel: Scalars['String'];
@@ -10309,7 +10377,9 @@ export type OverlayDataTable = Node & {
   /** Columns that must appear as filters when this table is displayed on the map. End users can change the filter values but cannot remove these filters. */
   requiredFilterColumns?: Maybe<Array<Maybe<Scalars['String']>>>;
   rowCount: Scalars['Int'];
-  /** Basename of the uploaded CSV. The original file is stored beside data.parquet under this name. Null when that file was not kept. @omit create,update */
+  /** v2 JSON array of sentinel rules ({ column, values, action: "zero" | "exclude" }) classifying effort-marker and sentinel rows during compileV2. */
+  sentinelRules: Scalars['JSON'];
+  /** Original uploaded CSV filename preserved for admin download (served via originalCsvUrl with ?download=<source_csv_filename>). Null when the original CSV was not stored. */
   sourceCsvFilename?: Maybe<Scalars['String']>;
   /** Immutable pre-nodata parquet used as the reprocess source so sentinels can be added or removed. @omit */
   sourceParquetRemote?: Maybe<Scalars['String']>;
@@ -10318,6 +10388,8 @@ export type OverlayDataTable = Node & {
   /** Subject column. Code name: subject_column. Names what each row is an observation of. organism.column must equal this when organism enrichment is set. */
   subjectColumn?: Maybe<Scalars['String']>;
   tableOfContentsItemId: Scalars['Int'];
+  /** R2 object URI for the uploaded taxonomy/species lookup CSV (taxon-source.csv) joined against subject_column during v2 compiles. Managed independently of observation table reprocessing. */
+  taxonSourceRemote?: Maybe<Scalars['String']>;
   /**
    * Temporal metadata for this data table: coverage, resolution, row
    * mapping, and availability. Null when the table has none.
@@ -10330,8 +10402,12 @@ export type OverlayDataTable = Node & {
   visualizationColumns?: Maybe<Array<Maybe<Scalars['String']>>>;
   /** Calculations. Code name: visualization_ops. Used when each row is already a summary. */
   visualizationOps?: Maybe<Array<Maybe<Scalars['String']>>>;
+  /** v2 within-replicate aggregation operation (sum or mean). Across-replicate aggregation is always mean. */
+  withinReplicateOp: OverlayDataTableWithinReplicateOp;
   /** Within a replicate. Code name: within_replicate_operations. JSON object of value column to sum|mean|min|max. Missing columns default to sum. */
   withinReplicateOperations: Scalars['JSON'];
+  /** v2 surveyed-event zero-population inference mode (any_missing_subjects or filtered_subjects_only). */
+  zeroPopulationMode: OverlayDataTableZeroPopulationMode;
 };
 
 /**
@@ -10416,6 +10492,18 @@ export enum OverlayDataTableUploadsOrderBy {
   PrimaryKeyDesc = 'PRIMARY_KEY_DESC',
   ProjectBackgroundJobIdAsc = 'PROJECT_BACKGROUND_JOB_ID_ASC',
   ProjectBackgroundJobIdDesc = 'PROJECT_BACKGROUND_JOB_ID_DESC'
+}
+
+/** How multiple observation rows inside the same replicate event are combined before averaging across replicates. sum sums counts/biomass per replicate (with surveyed zero-row replicates contributing 0); mean averages measurements per replicate (with surveyed zero-row replicates excluded as noValue). */
+export enum OverlayDataTableWithinReplicateOp {
+  Mean = 'MEAN',
+  Sum = 'SUM'
+}
+
+/** Controls how surveyed-event zero-population is inferred for subjects without an observed row in an event. any_missing_subjects treats every surveyed event with at least one non-null measurement or zero-sentinel as surveyed for all subjects; filtered_subjects_only treats only events with a non-null row for that subject as surveyed (absent and explicit NULL rows remain unsurveyed). */
+export enum OverlayDataTableZeroPopulationMode {
+  AnyMissingSubjects = 'ANY_MISSING_SUBJECTS',
+  FilteredSubjectsOnly = 'FILTERED_SUBJECTS_ONLY'
 }
 
 /** A connection to a list of `OverlayDataTable` values. */
@@ -12302,6 +12390,12 @@ export type Query = Node & {
   postByNodeId?: Maybe<Post>;
   /** Reads and enables pagination through a set of `Post`. */
   postsConnection?: Maybe<PostsConnection>;
+  /**
+   * Admin-only authoring preview. Runs a synchronous, read-only DuckDB
+   * coverage summary against the draft table's source.parquet for a proposed
+   * v2 configuration without writing to Postgres or R2.
+   */
+  previewOverlayDataTableCoverage?: Maybe<Scalars['JSON']>;
   profileByUserId?: Maybe<Profile>;
   project?: Maybe<Project>;
   projectAccessStatus?: Maybe<ProjectAccessStatus>;
@@ -13273,6 +13367,16 @@ export type QueryPostsConnectionArgs = {
   last?: Maybe<Scalars['Int']>;
   offset?: Maybe<Scalars['Int']>;
   orderBy?: Maybe<Array<PostsOrderBy>>;
+};
+
+
+/** The root query type which gives access points into the data universe. */
+export type QueryPreviewOverlayDataTableCoverageArgs = {
+  config: Scalars['JSON'];
+  maxTimelineColumns?: Maybe<Scalars['Int']>;
+  preferredResolution?: Maybe<Scalars['String']>;
+  siteMatrixDimensionColumn?: Maybe<Scalars['String']>;
+  tableId: Scalars['Int'];
 };
 
 
@@ -14556,6 +14660,57 @@ export type RollbackToArchivedSourcePayload = {
 /** The output of our `rollbackToArchivedSource` mutation. */
 export type RollbackToArchivedSourcePayloadTableOfContentsItemEdgeArgs = {
   orderBy?: Maybe<Array<TableOfContentsItemsOrderBy>>;
+};
+
+/** All input for the `saveOverlayDataTableV2Config` mutation. */
+export type SaveOverlayDataTableV2ConfigInput = {
+  additionalReplicateIdentifiers?: Maybe<Array<Maybe<Scalars['String']>>>;
+  /**
+   * An arbitrary string value with no semantic meaning. Will be included in the
+   * payload verbatim. May be used to track mutations by the client.
+   */
+  clientMutationId?: Maybe<Scalars['String']>;
+  description?: Maybe<Scalars['String']>;
+  exclusionRules?: Maybe<Scalars['JSON']>;
+  filterColumnLabels?: Maybe<Scalars['JSON']>;
+  hiddenFilterColumns?: Maybe<Array<Maybe<Scalars['String']>>>;
+  name?: Maybe<Scalars['String']>;
+  nodataValues?: Maybe<Scalars['JSON']>;
+  observationDetailColumns?: Maybe<Array<Maybe<Scalars['String']>>>;
+  organism?: Maybe<Scalars['JSON']>;
+  replicateLabel?: Maybe<Scalars['String']>;
+  replicateLabelCustom?: Maybe<Scalars['String']>;
+  requiredFilterColumns?: Maybe<Array<Maybe<Scalars['String']>>>;
+  sentinelRules?: Maybe<Scalars['JSON']>;
+  subjectColumn?: Maybe<Scalars['String']>;
+  tableId?: Maybe<Scalars['Int']>;
+  temporal?: Maybe<Scalars['JSON']>;
+  visualizationColumns?: Maybe<Array<Maybe<Scalars['String']>>>;
+  withinReplicateOp?: Maybe<OverlayDataTableWithinReplicateOp>;
+  zeroPopulationMode?: Maybe<OverlayDataTableZeroPopulationMode>;
+};
+
+/** The output of our `saveOverlayDataTableV2Config` mutation. */
+export type SaveOverlayDataTableV2ConfigPayload = {
+  __typename?: 'SaveOverlayDataTableV2ConfigPayload';
+  /**
+   * The exact same `clientMutationId` that was provided in the mutation input,
+   * unchanged and unused. May be used by a client to track mutations.
+   */
+  clientMutationId?: Maybe<Scalars['String']>;
+  overlayDataTableUpload?: Maybe<OverlayDataTableUpload>;
+  /** An edge for our `OverlayDataTableUpload`. May be used by Relay 1. */
+  overlayDataTableUploadEdge?: Maybe<OverlayDataTableUploadsEdge>;
+  /** Reads a single `ProjectBackgroundJob` that is related to this `OverlayDataTableUpload`. */
+  projectBackgroundJob?: Maybe<ProjectBackgroundJob>;
+  /** Our root query field type. Allows us to run any query from our mutation payload. */
+  query?: Maybe<Query>;
+};
+
+
+/** The output of our `saveOverlayDataTableV2Config` mutation. */
+export type SaveOverlayDataTableV2ConfigPayloadOverlayDataTableUploadEdgeArgs = {
+  orderBy?: Maybe<Array<OverlayDataTableUploadsOrderBy>>;
 };
 
 export type SearchResult = {
@@ -18710,6 +18865,42 @@ export type UpdateZIndexesPayload = {
   query?: Maybe<Query>;
 };
 
+
+/** All input for the `uploadOverlayDataTableTaxonSource` mutation. */
+export type UploadOverlayDataTableTaxonSourceInput = {
+  /**
+   * An arbitrary string value with no semantic meaning. Will be included in the
+   * payload verbatim. May be used to track mutations by the client.
+   */
+  clientMutationId?: Maybe<Scalars['String']>;
+  contentType?: Maybe<Scalars['String']>;
+  filename?: Maybe<Scalars['String']>;
+  organismConfig?: Maybe<Scalars['JSON']>;
+  tableId?: Maybe<Scalars['Int']>;
+};
+
+/** The output of our `uploadOverlayDataTableTaxonSource` mutation. */
+export type UploadOverlayDataTableTaxonSourcePayload = {
+  __typename?: 'UploadOverlayDataTableTaxonSourcePayload';
+  /**
+   * The exact same `clientMutationId` that was provided in the mutation input,
+   * unchanged and unused. May be used by a client to track mutations.
+   */
+  clientMutationId?: Maybe<Scalars['String']>;
+  overlayDataTableUpload?: Maybe<OverlayDataTableUpload>;
+  /** An edge for our `OverlayDataTableUpload`. May be used by Relay 1. */
+  overlayDataTableUploadEdge?: Maybe<OverlayDataTableUploadsEdge>;
+  /** Reads a single `ProjectBackgroundJob` that is related to this `OverlayDataTableUpload`. */
+  projectBackgroundJob?: Maybe<ProjectBackgroundJob>;
+  /** Our root query field type. Allows us to run any query from our mutation payload. */
+  query?: Maybe<Query>;
+};
+
+
+/** The output of our `uploadOverlayDataTableTaxonSource` mutation. */
+export type UploadOverlayDataTableTaxonSourcePayloadOverlayDataTableUploadEdgeArgs = {
+  orderBy?: Maybe<Array<OverlayDataTableUploadsOrderBy>>;
+};
 
 export type UploaderResponse = {
   __typename?: 'UploaderResponse';
