@@ -1,0 +1,333 @@
+/**
+ * Pure authoring helpers shared between the DuckDB preview/compiler and the
+ * client Preview tab:
+ *   - Automatic cosine-corrected N-S vs W-E site ordering
+ *   - Dense, gap-preserving UTC calendar grid generation (`day | week | month | quarter | year`)
+ */
+import { SiteOrientation, TimelineResolution } from "./diagnostics.js";
+
+export interface OverlaySitePoint {
+  joinKey: string;
+  label?: string;
+  lon: number;
+  lat: number;
+}
+
+export interface SiteOrientationResult<T extends OverlaySitePoint = OverlaySitePoint> {
+  orientation: SiteOrientation;
+  latSpanKm: number;
+  lonSpanKm: number;
+  orderedSites: T[];
+}
+
+const KM_PER_DEG_LAT = 111.32;
+
+/**
+ * Determines whether a set of geographic sites is oriented primarily
+ * north-south (`latSpanKm >= lonSpanKm`) or west-east (`lonSpanKm > latSpanKm`)
+ * using cosine-corrected longitude span at the midpoint latitude, and returns
+ * a deterministically sorted copy (`lat DESC` for N-S, `lon ASC` for W-E).
+ */
+export function computeSiteOrientation<T extends OverlaySitePoint>(
+  sites: readonly T[]
+): SiteOrientationResult<T> {
+  if (sites.length === 0) {
+    return {
+      orientation: "north-south",
+      latSpanKm: 0,
+      lonSpanKm: 0,
+      orderedSites: [],
+    };
+  }
+
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+
+  for (const s of sites) {
+    if (Number.isFinite(s.lat)) {
+      if (s.lat < minLat) minLat = s.lat;
+      if (s.lat > maxLat) maxLat = s.lat;
+    }
+    if (Number.isFinite(s.lon)) {
+      if (s.lon < minLon) minLon = s.lon;
+      if (s.lon > maxLon) maxLon = s.lon;
+    }
+  }
+
+  const latSpanKm =
+    Number.isFinite(minLat) && Number.isFinite(maxLat)
+      ? Math.max(0, maxLat - minLat) * KM_PER_DEG_LAT
+      : 0;
+  const midLatRad =
+    Number.isFinite(minLat) && Number.isFinite(maxLat)
+      ? (((minLat + maxLat) / 2) * Math.PI) / 180
+      : 0;
+  const lonSpanKm =
+    Number.isFinite(minLon) && Number.isFinite(maxLon)
+      ? Math.max(0, maxLon - minLon) * KM_PER_DEG_LAT * Math.abs(Math.cos(midLatRad))
+      : 0;
+
+  const orientation: SiteOrientation =
+    latSpanKm >= lonSpanKm ? "north-south" : "west-east";
+
+  const orderedSites = [...sites].sort((a, b) => {
+    if (orientation === "north-south") {
+      if (b.lat !== a.lat) return b.lat - a.lat;
+      if (a.lon !== b.lon) return a.lon - b.lon;
+    } else {
+      if (a.lon !== b.lon) return a.lon - b.lon;
+      if (b.lat !== a.lat) return b.lat - a.lat;
+    }
+    return a.joinKey < b.joinKey ? -1 : a.joinKey > b.joinKey ? 1 : 0;
+  });
+
+  return {
+    orientation,
+    latSpanKm,
+    lonSpanKm,
+    orderedSites,
+  };
+}
+
+export interface CalendarPeriod {
+  key: string;
+  startIso: string;
+  endIso: string;
+  startSec: number;
+  endSec: number;
+}
+
+const RESOLUTION_ORDER: readonly TimelineResolution[] = [
+  "day",
+  "week",
+  "month",
+  "quarter",
+  "year",
+];
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+function pad4(n: number): string {
+  return String(n).padStart(4, "0");
+}
+
+function parseUtcDate(iso: string): Date {
+  const trimmed = iso.trim();
+  // Accept YYYY, YYYY-MM, YYYY-MM-DD, or full ISO timestamps.
+  if (/^\d{4}$/.test(trimmed)) {
+    return new Date(Date.UTC(Number(trimmed), 0, 1));
+  }
+  if (/^\d{4}-\d{2}$/.test(trimmed)) {
+    const [y, m] = trimmed.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, 1));
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const [y, m, d] = trimmed.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d));
+  }
+  const ms = Date.parse(trimmed);
+  if (Number.isNaN(ms)) {
+    throw new RangeError(`Invalid ISO date string: "${iso}"`);
+  }
+  return new Date(ms);
+}
+
+function floorToPeriodStartUtc(date: Date, resolution: TimelineResolution): Date {
+  const y = date.getUTCFullYear();
+  const m = date.getUTCMonth();
+  const d = date.getUTCDate();
+  switch (resolution) {
+    case "year":
+      return new Date(Date.UTC(y, 0, 1));
+    case "quarter": {
+      const qMonth = Math.floor(m / 3) * 3;
+      return new Date(Date.UTC(y, qMonth, 1));
+    }
+    case "month":
+      return new Date(Date.UTC(y, m, 1));
+    case "week": {
+      // ISO week: Monday = 0 .. Sunday = 6
+      const dow = (date.getUTCDay() + 6) % 7;
+      return new Date(Date.UTC(y, m, d - dow));
+    }
+    case "day":
+      return new Date(Date.UTC(y, m, d));
+  }
+}
+
+function advancePeriodUtc(start: Date, resolution: TimelineResolution): Date {
+  const y = start.getUTCFullYear();
+  const m = start.getUTCMonth();
+  const d = start.getUTCDate();
+  switch (resolution) {
+    case "year":
+      return new Date(Date.UTC(y + 1, 0, 1));
+    case "quarter":
+      return new Date(Date.UTC(y, m + 3, 1));
+    case "month":
+      return new Date(Date.UTC(y, m + 1, 1));
+    case "week":
+      return new Date(Date.UTC(y, m, d + 7));
+    case "day":
+      return new Date(Date.UTC(y, m, d + 1));
+  }
+}
+
+/** ISO-8601 week year and week number for a UTC date. */
+function isoWeekParts(date: Date): { isoYear: number; isoWeek: number } {
+  const utc = new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
+  );
+  // Shift to Thursday of the same ISO week.
+  const dow = (utc.getUTCDay() + 6) % 7;
+  utc.setUTCDate(utc.getUTCDate() + 3 - dow);
+  const isoYear = utc.getUTCFullYear();
+  const jan4 = new Date(Date.UTC(isoYear, 0, 4));
+  const jan4Dow = (jan4.getUTCDay() + 6) % 7;
+  const week1Mon = new Date(Date.UTC(isoYear, 0, 4 - jan4Dow));
+  const diffDays = Math.round((utc.getTime() - week1Mon.getTime()) / 86400000);
+  const isoWeek = Math.floor(diffDays / 7) + 1;
+  return { isoYear, isoWeek };
+}
+
+function formatPeriodKey(start: Date, resolution: TimelineResolution): string {
+  const y = start.getUTCFullYear();
+  const m = start.getUTCMonth() + 1;
+  const d = start.getUTCDate();
+  switch (resolution) {
+    case "year":
+      return pad4(y);
+    case "quarter":
+      return `${pad4(y)}-Q${Math.floor((m - 1) / 3) + 1}`;
+    case "month":
+      return `${pad4(y)}-${pad2(m)}`;
+    case "week": {
+      const { isoYear, isoWeek } = isoWeekParts(start);
+      return `${pad4(isoYear)}-W${pad2(isoWeek)}`;
+    }
+    case "day":
+      return `${pad4(y)}-${pad2(m)}-${pad2(d)}`;
+  }
+}
+
+function estimatePeriodCount(
+  minDate: Date,
+  maxDate: Date,
+  resolution: TimelineResolution
+): number {
+  const start = floorToPeriodStartUtc(minDate, resolution);
+  const end = floorToPeriodStartUtc(maxDate, resolution);
+  const diffMs = Math.max(0, end.getTime() - start.getTime());
+  const diffDays = diffMs / 86400000;
+  switch (resolution) {
+    case "day":
+      return Math.floor(diffDays) + 1;
+    case "week":
+      return Math.floor(diffDays / 7) + 1;
+    case "month":
+      return (
+        (end.getUTCFullYear() - start.getUTCFullYear()) * 12 +
+        (end.getUTCMonth() - start.getUTCMonth()) +
+        1
+      );
+    case "quarter":
+      return (
+        (end.getUTCFullYear() - start.getUTCFullYear()) * 4 +
+        (Math.floor(end.getUTCMonth() / 3) -
+          Math.floor(start.getUTCMonth() / 3)) +
+        1
+      );
+    case "year":
+      return end.getUTCFullYear() - start.getUTCFullYear() + 1;
+  }
+}
+
+/**
+ * Picks the finest calendar resolution (starting at `preferredResolution`,
+ * defaulting to `"year"` for multi-year spans or finest that fits) whose dense
+ * uniform grid has at most `maxColumns` periods (default 120).
+ */
+export function chooseTimelineResolution(
+  minIso: string,
+  maxIso: string,
+  preferredResolution?: TimelineResolution,
+  maxColumns = 120
+): TimelineResolution {
+  const dMin = parseUtcDate(minIso);
+  const dMax = parseUtcDate(maxIso);
+  const lo = dMin.getTime() <= dMax.getTime() ? dMin : dMax;
+  const hi = dMin.getTime() <= dMax.getTime() ? dMax : dMin;
+
+  const startIdx = preferredResolution
+    ? RESOLUTION_ORDER.indexOf(preferredResolution)
+    : 0;
+  for (let i = Math.max(0, startIdx); i < RESOLUTION_ORDER.length; i++) {
+    const res = RESOLUTION_ORDER[i];
+    if (estimatePeriodCount(lo, hi, res) <= maxColumns) {
+      return res;
+    }
+  }
+  return "year";
+}
+
+/**
+ * Generates a dense, uniform, gap-preserving UTC calendar period sequence
+ * covering `[minIso, maxIso]` at `resolution`. Empty calendar periods are
+ * always emitted so histograms and Site x Time matrices never collapse gaps.
+ */
+export function generateCalendarPeriods(
+  minIso: string,
+  maxIso: string,
+  resolution: TimelineResolution
+): CalendarPeriod[] {
+  const dMin = parseUtcDate(minIso);
+  const dMax = parseUtcDate(maxIso);
+  const lo = dMin.getTime() <= dMax.getTime() ? dMin : dMax;
+  const hi = dMin.getTime() <= dMax.getTime() ? dMax : dMin;
+
+  const firstStart = floorToPeriodStartUtc(lo, resolution);
+  const lastStart = floorToPeriodStartUtc(hi, resolution);
+
+  const periods: CalendarPeriod[] = [];
+  let cursor = firstStart;
+  while (cursor.getTime() <= lastStart.getTime()) {
+    const next = advancePeriodUtc(cursor, resolution);
+    periods.push({
+      key: formatPeriodKey(cursor, resolution),
+      startIso: cursor.toISOString(),
+      endIso: next.toISOString(),
+      startSec: Math.floor(cursor.getTime() / 1000),
+      endSec: Math.floor(next.getTime() / 1000),
+    });
+    cursor = next;
+  }
+  return periods;
+}
+
+/**
+ * Binary-searches a dense sorted `CalendarPeriod[]` array for the period
+ * containing `epochSec` (`startSec <= epochSec < endSec`). Returns `-1` if out of bounds.
+ */
+export function binEpochToPeriodIndex(
+  epochSec: number,
+  periods: readonly CalendarPeriod[]
+): number {
+  let lo = 0;
+  let hi = periods.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const p = periods[mid];
+    if (epochSec < p.startSec) {
+      hi = mid - 1;
+    } else if (epochSec >= p.endSec) {
+      lo = mid + 1;
+    } else {
+      return mid;
+    }
+  }
+  return -1;
+}

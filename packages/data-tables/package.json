@@ -1,0 +1,32 @@
+{
+  "name": "@seasketch/data-tables",
+  "version": "1.0.0",
+  "description": "Shared types, defensive type guards, surveyed.bin codec, v2 query wire contract, and pure authoring helpers for SeaSketch Data Tables",
+  "author": "Chad Burt <chad@underbluewaters.net>",
+  "homepage": "https://github.com/seasketch/next#readme",
+  "license": "BSD-3-Clause",
+  "main": "dist/lib/index.js",
+  "directories": {
+    "lib": "dist/lib",
+    "test": "__tests__"
+  },
+  "types": "dist/lib/index.d.ts",
+  "files": [
+    "dist/lib"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/seasketch/next.git"
+  },
+  "scripts": {
+    "test": "tsx --test __tests__/*.test.ts",
+    "build": "tsc -b",
+    "watch": "tsc -b --watch"
+  },
+  "bugs": {
+    "url": "https://github.com/seasketch/next/issues"
+  },
+  "dependencies": {
+    "@seasketch/geostats-types": "^1.0.0"
+  }
+}

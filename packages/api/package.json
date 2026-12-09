@@ -61,6 +61,7 @@
     "@graphile/pg-pubsub": "4.14.1",
     "@mapbox/mapbox-gl-style-spec": "^14.3.0",
     "@mapbox/tilebelt": "^1.0.2",
+    "@seasketch/data-tables": "^1.0.0",
     "@seasketch/geostats-types": "^1.0.0",
     "@seasketch/map-tile-cache-calculator": "^1.0.0",
     "@seasketch/mapbox-gl-esri-sources": "^0.9.0",

@@ -25,6 +25,7 @@
     "dev:uploads": "node bin/dev.mjs uploads"
   },
   "dependencies": {
+    "@seasketch/data-tables": "^1.0.0",
     "@seasketch/geostats-types": "^1.0.0",
     "flatbuffers": "^25.9.23",
     "flatgeobuf": "^4.4.0",

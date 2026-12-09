@@ -21,6 +21,7 @@
   // Every workspace package this package imports. `tsc -b` builds them first.
   "references": [
     { "path": "../geostats-types" },
+    { "path": "../data-tables" },
     { "path": "../gl-style-builder" },
     { "path": "../map-tile-cache-calculator" },
     { "path": "../mapbox-gl-esri-sources" },

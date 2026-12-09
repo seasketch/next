@@ -5,6 +5,7 @@
   "files": [],
   "references": [
     { "path": "packages/geostats-types" },
+    { "path": "packages/data-tables" },
     { "path": "packages/metadata-parser" },
     { "path": "packages/ai-data-analyst" },
     { "path": "packages/gl-style-builder" },
