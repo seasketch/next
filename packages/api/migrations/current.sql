@@ -2175,7 +2175,8 @@ CREATE OR REPLACE FUNCTION public.complete_overlay_data_table_v2_compile(
   p_derived_product_revision integer,
   p_derived_product_remote text,
   p_row_count integer DEFAULT NULL::integer,
-  p_organism jsonb DEFAULT NULL::jsonb
+  p_organism jsonb DEFAULT NULL::jsonb,
+  p_temporal jsonb DEFAULT NULL::jsonb
 ) RETURNS public.overlay_data_tables
   LANGUAGE plpgsql SECURITY DEFINER
   SET search_path TO 'public', 'pg_temp'
@@ -2232,10 +2233,13 @@ begin
   end;
 
   if v_cfg is not null then
-    v_temporal := case
-      when v_cfg->'temporal' is null or v_cfg->'temporal' = 'null'::jsonb then null
-      else v_cfg->'temporal'
-    end;
+    v_temporal := coalesce(
+      p_temporal,
+      case
+        when v_cfg->'temporal' is null or v_cfg->'temporal' = 'null'::jsonb then null
+        else v_cfg->'temporal'
+      end
+    );
     v_organism := coalesce(
       p_organism,
       case
@@ -2299,6 +2303,7 @@ begin
         derived_product_remote = btrim(p_derived_product_remote),
         row_count = coalesce(p_row_count, row_count),
         organism = coalesce(p_organism, organism),
+        temporal = coalesce(p_temporal, temporal),
         updated_at = now()
     where id = v_old.id
       and deleted_at is null
@@ -2383,7 +2388,7 @@ end;
 $$;
 
 COMMENT ON FUNCTION public.complete_overlay_data_table_v2_compile(
-  uuid, integer, text, integer, jsonb
+  uuid, integer, text, integer, jsonb, jsonb
 ) IS '@omit';
 
 CREATE OR REPLACE FUNCTION public.upload_overlay_data_table_taxon_source(

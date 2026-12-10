@@ -3,6 +3,27 @@
 Related design doc: [zero-populated-storage-and-query-analysis.md](zero-populated-storage-and-query-analysis.md)  
 Related issue: [seasketch/next#1145](https://github.com/seasketch/next/issues/1145)
 
+## Current Status & Handoff
+
+- **Active branch:** `data-tables-refactor` (do **not** merge to `master` or run `npm run db:commit` until the user explicitly asks; keep all SQL in `packages/api/migrations/current.sql`).
+- **Smoke-artifacts branch:** `origin/data-tables-v2-smoke-artifacts` holds the Phase 0 DuckDB primary-source oracle, baseline California snapshots, and taxon source manifest.
+- **Completed phases:**
+  - **Phase 0** — Baseline oracle & artifacts pushed to `origin/data-tables-v2-smoke-artifacts`.
+  - **Phase 1** — `@seasketch/data-tables` (`packages/data-tables`) built with `tsc -b`, unit-tested (28/28), wired into root `tsconfig.json` and Dockerfiles.
+  - **Phase 2** — Additive DB schema (`overlay_data_table_within_replicate_op`, `overlay_data_table_zero_population_mode`, `derived_product_version`/`revision`/`remote`, `pending_v2_config`, `taxon_source_remote`, `diagnostics_remote`), v1 write-guards, and v2 GraphQL API surface (`previewOverlayDataTableCoverage`, `saveOverlayDataTableV2Config`, `migrateOverlayDataTableToV2`, `createOverlayDataTableTaxonUpload`, `originalCsvUrl`). Note: `complete_overlay_data_table_v2_compile` (`@omit`) was extended in Phase 3 with optional 6th arg `p_temporal jsonb DEFAULT NULL::jsonb` to update `temporal` on compile.
+  - **Phase 3** — DuckDB compiler & authoring coverage service in `packages/data-tables-handler/src/v2/` (`sourcePipeline.ts`, `authoringCoverage.ts`, `compileV2.ts`, `overlayFeatureIndex.ts`, `taxonSource.ts`, `cache.ts`) + handler/R2 wiring. Unit-tested (108/108) and smoke-tested against the local California replica:
+    - **Fish Transects** (`id=65`, 15.2M rows, 94 MB source): 96,538 events / 40,795 replicates / 543,319 obs; `universalSubjectCount = 155` (`ALL_ONES`, 2.3 KB `surveyed.bin`), `neverObservedSubjectCount = 4` (`NO_ORG`, `HSTE`, `AHEX`, `PANINT`), `UNIFORM_SUBJECT_CHECKLIST` + `SUBJECTS_NEVER_OBSERVED`, `SUMB` statewide `surveyedSpan` vs Southern CA `observedSpan`, `NO_ORG` top sentinel candidate with notes; compiled v2 total **4.68 MB** (`events` 1.01 MB, `obs` 3.63 MB); warm `authoringCoverage` **~2.9s**.
+    - **Benthic Swath** (`id=63`, 4.38M rows): 40,873 events / 19,457 replicates / 373,709 obs / 722,985 null pairs; `universalSubjectCount = 25/188` (no `UNIFORM_SUBJECT_CHECKLIST`); `siteMatrix` `surveyedSubjectCount` 49–123; compiled v2 total **3.30 MB**.
+    - **Human Use** (`id=50`, summary, no `subjectColumn`): 60,253 events = replicates = obs, no `surveyed.bin`, **5.17 MB**.
+    - **Fish (Seine)** (`id=48`): subject-attribute columns (`species_code`, `common_name`, `family`, etc.) auto-promote to `observations.parquet` → 2,611 events = 2,611 hauls.
+    - *Deferred live-R2/DB end-to-end checks (can be exercised alongside Phase 4/6):* Draft vs Published `v2/{rev}` pruning when a Published copy still references `v2/1/`, `originalCsvUrl` `Content-Disposition` download, and automatic taxon re-enrichment on a second `compileV2` run.
+- **Next step:** **Phase 4 — Greenfield Minimal v2 Query Engine (`packages/pmtiles-server/src/dataTablesV2/`)** and primary-source parity verification against the Phase 0 oracle.
+- **Picking up on another machine (with local California DB/R2 clone):**
+  1. `git checkout data-tables-refactor && git pull`
+  2. `npm ci && npm run build`
+  3. Apply `packages/api/migrations/current.sql` to local DB (`cd packages/api && npx graphile-migrate watch --once`, and `IN_TESTS=1 npx graphile-migrate watch --once --shadow` for tests — do **not** run `db:commit`).
+  4. Verify `npm test --workspace=@seasketch/data-tables && npm test --workspace=data-tables-handler`.
+
 ## Core Rollout Strategy
 
 - **Parallel v1 / v2 via `derived_product_version` (`integer DEFAULT 0 NOT NULL`):**

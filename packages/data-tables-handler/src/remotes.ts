@@ -11,6 +11,9 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  DeleteObjectsCommand,
+  HeadObjectCommand,
+  ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import bytes from "bytes";
@@ -58,10 +61,27 @@ function getR2Client() {
   return r2Client;
 }
 
+export interface PutObjectOptions {
+  contentDisposition?: string;
+}
+
+/**
+ * Formats an RFC 6266 `attachment` Content-Disposition header for an uploaded
+ * CSV filename, stripping control characters and quotes.
+ */
+export function buildCsvContentDisposition(filename: string): string {
+  const safe = storedCsvObjectName(filename)
+    .replace(/["\\\r\n]/g, "_")
+    .trim();
+  const encoded = encodeURIComponent(safe);
+  return `attachment; filename="${safe}"; filename*=UTF-8''${encoded}`;
+}
+
 export async function putObject(
   filepath: string,
   remote: string,
   contentType?: string,
+  options?: PutObjectOptions,
 ) {
   if (!/r2:/.test(remote) && !/s3:/.test(remote)) {
     throw new Error(`Invalid remote ${remote}`);
@@ -73,10 +93,17 @@ export async function putObject(
   const Key = parts.slice(1).join("/");
   const fileSizeBytes = statSync(filepath).size;
   const fileStream = createReadStream(filepath);
+  const ContentDisposition = options?.contentDisposition;
   if (fileSizeBytes > 500 * 1024 * 1024) {
     const upload = new Upload({
       client,
-      params: { Bucket, Key, Body: fileStream, ContentType: contentType },
+      params: {
+        Bucket,
+        Key,
+        Body: fileStream,
+        ContentType: contentType,
+        ...(ContentDisposition ? { ContentDisposition } : {}),
+      },
     });
     await upload.done();
   } else {
@@ -86,6 +113,7 @@ export async function putObject(
         Key,
         Body: fileStream,
         ContentType: contentType,
+        ...(ContentDisposition ? { ContentDisposition } : {}),
       }),
     );
   }
@@ -236,13 +264,159 @@ export function buildR2Remote(
   uploadId: string,
   filename: string,
 ) {
-  const bucket = process.env.R2_TILES_BUCKET || process.env.TILES_REMOTE?.replace("r2://", "").split("/")[0];
-  if (!bucket) {
-    throw new Error("R2_TILES_BUCKET or TILES_REMOTE must be set");
-  }
+  const bucket = resolveTilesBucket();
   if (!sourceUuid) {
     throw new Error("sourceUuid is required to store data tables under the parent layer path");
   }
   const key = `projects/${slug}/public/${sourceUuid}/dataTables/${uploadId}/${filename}`;
   return { remote: `r2://${bucket}/${key}`, key, bucket };
+}
+
+function resolveTilesBucket(): string {
+  const bucket =
+    process.env.R2_TILES_BUCKET ||
+    process.env.TILES_REMOTE?.replace("r2://", "").split("/")[0];
+  if (!bucket) {
+    throw new Error("R2_TILES_BUCKET or TILES_REMOTE must be set");
+  }
+  return bucket;
+}
+
+/**
+ * Versioned source storage under a table's `stableId`:
+ * `projects/{slug}/public/{sourceUuid}/dataTables/{stableId}/sources/{uploadId}/{filename}`
+ */
+export function buildV2SourceRemote(
+  slug: string,
+  sourceUuid: string,
+  stableId: string,
+  uploadId: string,
+  filename: string,
+) {
+  const bucket = resolveTilesBucket();
+  if (!sourceUuid || !stableId) {
+    throw new Error("sourceUuid and stableId are required for v2 source remotes");
+  }
+  const key = `projects/${slug}/public/${sourceUuid}/dataTables/${stableId}/sources/${uploadId}/${filename}`;
+  return { remote: `r2://${bucket}/${key}`, key, bucket };
+}
+
+/**
+ * Immutable v2 derived revision directory (or a file inside it):
+ * `projects/{slug}/public/{sourceUuid}/dataTables/{stableId}/v2/{revision}[/{filename}]`
+ */
+export function buildV2RevisionRemote(
+  slug: string,
+  sourceUuid: string,
+  stableId: string,
+  revision: number,
+  filename?: string,
+) {
+  const bucket = resolveTilesBucket();
+  if (!sourceUuid || !stableId) {
+    throw new Error("sourceUuid and stableId are required for v2 revision remotes");
+  }
+  if (!Number.isInteger(revision) || revision <= 0) {
+    throw new Error(`Invalid v2 revision: ${revision}`);
+  }
+  const baseKey = `projects/${slug}/public/${sourceUuid}/dataTables/${stableId}/v2/${revision}`;
+  const key = filename ? `${baseKey}/${filename}` : baseKey;
+  return { remote: `r2://${bucket}/${key}`, key, bucket };
+}
+
+/**
+ * Persisted normalized taxonomy DB for a table:
+ * `projects/{slug}/public/{sourceUuid}/dataTables/{stableId}/taxon/taxon-source.parquet`
+ */
+export function buildTaxonSourceRemote(
+  slug: string,
+  sourceUuid: string,
+  stableId: string,
+) {
+  const bucket = resolveTilesBucket();
+  if (!sourceUuid || !stableId) {
+    throw new Error("sourceUuid and stableId are required for taxon source remote");
+  }
+  const key = `projects/${slug}/public/${sourceUuid}/dataTables/${stableId}/taxon/taxon-source.parquet`;
+  return { remote: `r2://${bucket}/${key}`, key, bucket };
+}
+
+/**
+ * Fetch ETag / ContentLength metadata for an R2 object without downloading its body.
+ * Returns `null` if the object does not exist.
+ */
+export async function headR2Object(
+  remote: string,
+): Promise<{ etag?: string; contentLength?: number } | null> {
+  if (!/^r2:\/\//.test(remote)) {
+    throw new Error(`Expected r2:// remote, got ${remote}`);
+  }
+  assertOwned(remote);
+  const parts = remote.replace(/^r2:\/\//, "").split("/");
+  const Bucket = parts[0];
+  const Key = parts.slice(1).join("/");
+  try {
+    const res = await getR2Client().send(
+      new HeadObjectCommand({ Bucket, Key }),
+    );
+    return {
+      etag: res.ETag?.replace(/^"+|"+$/g, ""),
+      contentLength:
+        typeof res.ContentLength === "number" ? res.ContentLength : undefined,
+    };
+  } catch (error) {
+    const name = (error as { name?: string }).name;
+    const status = (error as { $metadata?: { httpStatusCode?: number } })
+      .$metadata?.httpStatusCode;
+    if (name === "NoSuchKey" || name === "NotFound" || status === 404) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Recursively deletes every R2 object under a `v2/{rev}` directory prefix.
+ * Refuses to run unless the prefix ends in `/v2/<positive-int>` as a safety rail.
+ */
+export async function deleteR2Prefix(prefixRemote: string): Promise<number> {
+  if (!/^r2:\/\//.test(prefixRemote)) {
+    throw new Error(`Expected r2:// prefix, got ${prefixRemote}`);
+  }
+  assertOwned(prefixRemote);
+  const normalized = prefixRemote.replace(/\/+$/, "");
+  if (!/\/v2\/[1-9][0-9]*$/.test(normalized)) {
+    throw new Error(
+      `Refusing to delete non-revision prefix: ${prefixRemote}`,
+    );
+  }
+  const parts = normalized.replace(/^r2:\/\//, "").split("/");
+  const Bucket = parts[0];
+  const Prefix = `${parts.slice(1).join("/")}/`;
+  const client = getR2Client();
+  let deleted = 0;
+  let ContinuationToken: string | undefined;
+  do {
+    const list = await client.send(
+      new ListObjectsV2Command({ Bucket, Prefix, ContinuationToken }),
+    );
+    const keys = (list.Contents || [])
+      .map((item) => item.Key)
+      .filter((k): k is string => Boolean(k));
+    if (keys.length > 0) {
+      if (keys.length === 1) {
+        await client.send(new DeleteObjectCommand({ Bucket, Key: keys[0] }));
+      } else {
+        await client.send(
+          new DeleteObjectsCommand({
+            Bucket,
+            Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+          }),
+        );
+      }
+      deleted += keys.length;
+    }
+    ContinuationToken = list.IsTruncated ? list.NextContinuationToken : undefined;
+  } while (ContinuationToken);
+  return deleted;
 }

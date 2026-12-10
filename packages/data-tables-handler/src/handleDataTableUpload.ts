@@ -14,7 +14,9 @@ import {
 } from "@seasketch/geostats-types";
 import { getClient } from "./lambda-db-client";
 import {
+  buildCsvContentDisposition,
   buildR2Remote,
+  buildV2SourceRemote,
   copySiblingObject,
   CSV_CONTENT_TYPE,
   getR2Object,
@@ -23,6 +25,8 @@ import {
   storedCsvObjectName,
   tryGetR2Object,
 } from "./remotes";
+import { handleCompileV2 } from "./v2/compileV2";
+import { handleTaxonSourceUpload } from "./v2/taxonSource";
 import {
   copyCoverageSidecar,
   copyOrganismSidecars,
@@ -232,6 +236,80 @@ export default async function handleDataTableUpload(
     const organismConfig = isDataTableOrganismConfig(upload.organism_config)
       ? upload.organism_config
       : null;
+
+    if (processingOptions.kind === "compile_v2") {
+      const targetTableId =
+        Number(processingOptions.tableId) ||
+        Number(upload.reprocess_of_overlay_data_table_id);
+      if (!targetTableId) {
+        throw new Error("compile_v2 job is missing target tableId");
+      }
+      const compiled = await handleCompileV2({
+        pgClient,
+        taskId,
+        uploadId,
+        slug,
+        sourceUuid,
+        tableId: targetTableId,
+        targetRevision: processingOptions.targetRevision,
+        pendingConfig: processingOptions.pendingConfig,
+        uploadOrganismConfig: upload.organism_config,
+        tmpDir: tmpobj.name,
+        updateProgress,
+      });
+      return {
+        success: {
+          uploadId,
+          rowCount: compiled.rowCount,
+          derivedProductRevision: compiled.derivedProductRevision,
+          derivedProductRemote: compiled.derivedProductRemote,
+          ...(compiled.organism ? { organism: compiled.organism } : {}),
+        },
+      };
+    }
+
+    if (processingOptions.kind === "taxon_source") {
+      const targetTableId =
+        Number(processingOptions.tableId) ||
+        Number(upload.reprocess_of_overlay_data_table_id);
+      if (!targetTableId) {
+        throw new Error("taxon_source job is missing target tableId");
+      }
+      if (!organismConfig) {
+        throw new Error("taxon_source job is missing valid organism_config");
+      }
+      let stableId = processingOptions.stableId;
+      if (!stableId) {
+        const sQ = await pgClient.query(
+          `select stable_id from overlay_data_tables where id = $1`,
+          [targetTableId],
+        );
+        stableId = sQ.rows[0]?.stable_id;
+      }
+      if (!stableId) {
+        throw new Error("taxon_source job could not resolve table stable_id");
+      }
+      const result = await handleTaxonSourceUpload({
+        pgClient,
+        taskId,
+        uploadId,
+        objectKey,
+        slug,
+        sourceUuid,
+        tableId: targetTableId,
+        stableId,
+        organismConfig,
+        tmpDir: tmpobj.name,
+        updateProgress,
+      });
+      return {
+        success: {
+          uploadId,
+          taxonSourceRemote: result.taxonSourceRemote,
+          organism: result.organism,
+        },
+      };
+    }
 
     if (processingOptions.kind === "coverage") {
       if (!upload.reprocess_of_overlay_data_table_id) {
@@ -796,6 +874,77 @@ export default async function handleDataTableUpload(
 
     await updateProgress("running", "uploading", 0.8);
 
+    const isV2DraftUpload =
+      String(processingOptions.initialDerivedProductVersion ?? "") === "0";
+    const csvContentDisposition = buildCsvContentDisposition(sourceCsvName);
+
+    if (isV2DraftUpload) {
+      let stableIdForSource = processingOptions.stableId;
+      if (!stableIdForSource && upload.replace_overlay_data_table_id) {
+        const prevStableQ = await pgClient.query(
+          `select stable_id from overlay_data_tables where id = $1`,
+          [upload.replace_overlay_data_table_id],
+        );
+        stableIdForSource = prevStableQ.rows[0]?.stable_id;
+      }
+      const sourceGroupId = stableIdForSource || uploadId;
+      const sourceTarget = buildV2SourceRemote(
+        slug,
+        sourceUuid,
+        sourceGroupId,
+        uploadId,
+        "source.parquet",
+      );
+      const statsTarget = buildV2SourceRemote(
+        slug,
+        sourceUuid,
+        sourceGroupId,
+        uploadId,
+        "column-stats.json",
+      );
+      const sourceCsvTarget = buildV2SourceRemote(
+        slug,
+        sourceUuid,
+        sourceGroupId,
+        uploadId,
+        "original.csv",
+      );
+      await putObject(
+        sourceParquetPath,
+        sourceTarget.remote,
+        PARQUET_CONTENT_TYPE,
+      );
+      await putObject(statsPath, statsTarget.remote, JSON_CONTENT_TYPE);
+      await putObject(sourceCsvPath, sourceCsvTarget.remote, CSV_CONTENT_TYPE, {
+        contentDisposition: csvContentDisposition,
+      });
+
+      const result = {
+        uploadId,
+        name: tableName,
+        joinColumn,
+        overlayJoinColumn,
+        rowCount,
+        parquetRemote: sourceTarget.remote,
+        columnStatsRemote: statsTarget.remote,
+        sourceParquetRemote: sourceTarget.remote,
+        sourceCsvFilename: sourceCsvName,
+        ...(derivedTemporal ? { temporal: derivedTemporal } : {}),
+        nodataValues: appliedNodata,
+      };
+      logDebug("v2 draft upload complete, enqueueing outputs job", {
+        taskId,
+        uploadId,
+        rowCount: result.rowCount,
+        sourceParquetRemote: result.sourceParquetRemote,
+      });
+      await pgClient.query(
+        `SELECT graphile_worker.add_job('processDataTableUploadOutputs', $1::json)`,
+        [JSON.stringify({ jobId: taskId, data: result })],
+      );
+      return { success: result };
+    }
+
     const parquetTarget = buildR2Remote(
       slug,
       sourceUuid,
@@ -823,7 +972,9 @@ export default async function handleDataTableUpload(
     await putObject(sourceParquetPath, sourceTarget.remote, PARQUET_CONTENT_TYPE);
     await putObject(parquetPath, parquetTarget.remote, PARQUET_CONTENT_TYPE);
     await putObject(statsPath, statsTarget.remote, JSON_CONTENT_TYPE);
-    await putObject(sourceCsvPath, sourceCsvTarget.remote, CSV_CONTENT_TYPE);
+    await putObject(sourceCsvPath, sourceCsvTarget.remote, CSV_CONTENT_TYPE, {
+      contentDisposition: csvContentDisposition,
+    });
     if (upload.replace_overlay_data_table_id) {
       const prevRemoteQ = await pgClient.query(
         `select parquet_remote from overlay_data_tables where id = $1`,

@@ -1,3 +1,5 @@
+import type { AuthoringCoverageRequest } from "@seasketch/data-tables";
+
 export interface DataTableUploadProcessingOptions {
   delimiter?: "," | "\t" | ";" | "|";
   hasHeaderRow?: boolean;
@@ -9,10 +11,25 @@ export interface DataTableUploadProcessingOptions {
   clusterOnly?: boolean;
   replicateColumns?: string[];
   subjectColumn?: string | null;
-  /** Coverage-file upload. The staged object is coverage JSON, not a CSV. */
-  kind?: "coverage";
+  /**
+   * Non-CSV or v2 job kinds:
+   * - `"coverage"`: legacy v1 coverage JSON upload.
+   * - `"compile_v2"`: v2 DuckDB compilation job staged by `saveOverlayDataTableV2Config`.
+   * - `"taxon_source"`: v2 normalized taxon-source CSV upload staged by `uploadOverlayDataTableTaxonSource`.
+   */
+  kind?: "coverage" | "compile_v2" | "taxon_source";
   detailColumns?: string[];
   visualizationColumns?: string[];
+  /** Explicit `0` when uploading under the v2-default admin flow (`derived_product_version = 0`). */
+  initialDerivedProductVersion?: 0 | 1 | "0" | "1";
+  /** Target table ID for `compile_v2` / `taxon_source`. */
+  tableId?: number;
+  /** Table `stable_id` UUID for `compile_v2` / `taxon_source` / versioned source layout. */
+  stableId?: string;
+  /** Monotonic target revision number (`derived_product_revision + 1`) for `compile_v2`. */
+  targetRevision?: number;
+  /** Staged v2 configuration JSON validated by `saveOverlayDataTableV2Config`. */
+  pendingConfig?: Record<string, unknown>;
 }
 
 export interface DataTablesHandlerRequest {
@@ -26,6 +43,17 @@ export interface DataTablesHandlerRequest {
   skipLoggingProgress?: boolean;
 }
 
+/** Synchronous, read-only authoring coverage request invoked directly via Lambda RequestResponse. */
+export interface AuthoringCoverageLambdaEvent extends AuthoringCoverageRequest {
+  action: "authoringCoverage";
+  tableId?: number;
+  stableId?: string;
+}
+
+export type DataTablesLambdaEvent =
+  | DataTablesHandlerRequest
+  | AuthoringCoverageLambdaEvent;
+
 export interface DataTablesHandlerSuccess {
   uploadId: string;
   name?: string;
@@ -38,6 +66,9 @@ export interface DataTablesHandlerSuccess {
   temporal?: unknown;
   organism?: unknown;
   coverageRemote?: string;
+  derivedProductRevision?: number;
+  derivedProductRemote?: string;
+  taxonSourceRemote?: string;
 }
 
 export interface DataTablesHandlerResponse {

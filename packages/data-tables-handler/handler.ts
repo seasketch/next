@@ -1,12 +1,33 @@
 import handleDataTableUpload from "./src/handleDataTableUpload";
-import type { DataTablesHandlerRequest } from "./src/types";
+import { handleAuthoringCoverage } from "./src/v2/authoringCoverage";
+import type {
+  AuthoringCoverageLambdaEvent,
+  DataTablesLambdaEvent,
+} from "./src/types";
 
-export type { DataTablesHandlerRequest, DataTablesHandlerResponse } from "./src/types";
+export type {
+  AuthoringCoverageLambdaEvent,
+  DataTablesHandlerRequest,
+  DataTablesHandlerResponse,
+  DataTablesLambdaEvent,
+} from "./src/types";
 
-export const processDataTableUpload = async (
-  event: DataTablesHandlerRequest,
-) => {
+function isAuthoringCoverageEvent(
+  event: DataTablesLambdaEvent,
+): event is AuthoringCoverageLambdaEvent {
+  return (
+    event !== null &&
+    typeof event === "object" &&
+    "action" in event &&
+    event.action === "authoringCoverage"
+  );
+}
+
+export const processDataTableUpload = async (event: DataTablesLambdaEvent) => {
   try {
+    if (isAuthoringCoverageEvent(event)) {
+      return await handleAuthoringCoverage(event);
+    }
     return await handleDataTableUpload(event);
   } catch (e) {
     return { error: (e as Error).message };
