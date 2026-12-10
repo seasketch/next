@@ -341,7 +341,7 @@ function DownloadFormatDescription({ type }: { type: DataUploadOutputType }) {
             );
           case DataUploadOutputType.EsriJson:
             return t(
-              "Esri JSON is an ArcGIS feature-set export. It is not GeoJSON, and its coordinates are often in a projected coordinate system."
+              "Esri JSON is an ArcGIS feature-set export."
             );
           default:
             return null;
