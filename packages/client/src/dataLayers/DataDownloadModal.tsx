@@ -339,6 +339,10 @@ function DownloadFormatDescription({ type }: { type: DataUploadOutputType }) {
             return t(
               "Delimited text file (e.g. CSV), compatible with excel and other spreadsheet software."
             );
+          case DataUploadOutputType.EsriJson:
+            return t(
+              "Esri JSON is an ArcGIS feature-set export."
+            );
           default:
             return null;
         }

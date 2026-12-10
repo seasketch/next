@@ -10,6 +10,7 @@ import type { AiDataAnalystNotes } from "ai-data-analyst";
  */
 export type SupportedTypes =
   | "GeoJSON"
+  | "EsriJSON"
   | "FlatGeobuf"
   | "ZippedShapefile"
   | "GeoTIFF"

@@ -43,12 +43,23 @@ describe("vectorTypeFromOgrInfo", () => {
     ).toBe("ZippedShapefile");
     expect(vectorTypeFromOgrInfo(WGS84)).toBe("GeoParquet");
     expect(vectorTypeFromOgrInfo("using driver `GPKG' successful.")).toBeNull();
+    expect(vectorTypeFromOgrInfo("using driver `ESRIJSON' successful.")).toBe(
+      "EsriJSON",
+    );
   });
 
   test("does not treat a field named parquet as the Parquet driver", () => {
     expect(
       vectorTypeFromOgrInfo("using driver `GeoJSON' successful.\nparquet: String"),
     ).toBe("GeoJSON");
+  });
+
+  test("does not treat a .GeoJSON filename as the GeoJSON driver", () => {
+    expect(
+      vectorTypeFromOgrInfo(
+        "INFO: Open of `/tmp/Fishing Zones.GeoJSON'\n      using driver `ESRIJSON' successful.",
+      ),
+    ).toBe("EsriJSON");
   });
 });
 

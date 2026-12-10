@@ -404,6 +404,8 @@ export function humanizeOutputType(
       return "CSV";
     case DataUploadOutputType.GeoParquet:
       return "GeoParquet";
+    case DataUploadOutputType.EsriJson:
+      return "Esri JSON";
     case "Archives":
       return "Archived Versions";
     case DataUploadOutputType.Xmlmetadata:

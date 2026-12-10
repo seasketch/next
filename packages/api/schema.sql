@@ -333,7 +333,8 @@ CREATE TYPE public.data_upload_output_type AS ENUM (
     'ReportingFlatgeobufV1',
     'ReportingCOG',
     'CSV',
-    'GeoParquet'
+    'GeoParquet',
+    'EsriJSON'
 );
 
 
