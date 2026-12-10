@@ -154,6 +154,7 @@ export default function ReportCardLoadingIndicator({
   sourceProcessingJobs,
   className,
   showWhenComplete,
+  forceLoading,
 }: {
   display: boolean;
   metrics: Pick<CompatibleSpatialMetric, "id" | "state" | "progress" | "eta">[];
@@ -163,6 +164,8 @@ export default function ReportCardLoadingIndicator({
   >[];
   className?: string;
   showWhenComplete?: boolean;
+  /** Keep showing an indeterminate indicator when parent context is still loading even if current jobs list is empty or settled. */
+  forceLoading?: boolean;
 }) {
   const { t } = useTranslation("sketching");
   const sourceJobs = useMemo(() => {
@@ -188,8 +191,9 @@ export default function ReportCardLoadingIndicator({
     );
   }, [stage, sourceJobs, metricJobs]);
 
-  const isComplete =
+  const jobsComplete =
     !anySourceInProgress && computeCombinedProgress(metricJobs).allSettled;
+  const isComplete = !forceLoading && jobsComplete;
 
   // Enforce monotonic non-decreasing visual progress with phase-aware reset
   const prevPercentRef = useRef<number>(0);
@@ -214,6 +218,8 @@ export default function ReportCardLoadingIndicator({
 
   const targetPercent = isComplete
     ? 100
+    : jobsComplete
+    ? 0
     : typeof progressPercent === "number"
     ? Math.max(0, Math.min(94, progressPercent))
     : prevPercentRef.current; // hold if unknown
@@ -226,6 +232,8 @@ export default function ReportCardLoadingIndicator({
   let normalizedProgress: number | null;
   if (isComplete) {
     normalizedProgress = 1;
+  } else if (jobsComplete) {
+    normalizedProgress = null;
   } else if (prevPercentRef.current === 0 && progressPercent == null) {
     normalizedProgress = null; // indeterminate until we have some signal
   } else {
@@ -273,7 +281,7 @@ export default function ReportCardLoadingIndicator({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={
-        typeof progressPercent === "number"
+        normalizedProgress !== null && typeof progressPercent === "number"
           ? Math.round(progressPercent)
           : undefined
       }

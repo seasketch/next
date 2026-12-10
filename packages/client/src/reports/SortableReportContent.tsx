@@ -59,7 +59,10 @@ export function ReportCardWithToolbarContext({
   // Dependencies are now fetched inside ReportCard via useCardDependencies
   // We'll determine hasMetrics based on the card's dependency configuration
   const cardDependencies = useCardDependencies(cardId);
-  const hasMetrics = cardDependencies.metrics.length > 0;
+  const hasMetrics =
+    cardDependencies.metrics.length > 0 ||
+    cardDependencies.overlaySources.length > 0 ||
+    Object.keys(cardDependencies.errors).length > 0;
 
   const toolbarContextValue = useMemo(() => {
     return {

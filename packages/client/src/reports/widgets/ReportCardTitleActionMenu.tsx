@@ -109,12 +109,16 @@ const ReportCardTitleActionMenu = memo(function ReportCardTitleActionMenu({
     ]
   );
 
+  const hasMenuItems =
+    adminMode || Boolean(hasMetrics && openCalculationDetailsModal);
+
   return (
     <ReportCardActionMenu
       open={menuOpen}
       onOpenChange={setMenuOpen}
       label={t("Card actions")}
       loading={loading}
+      hasMenuItems={hasMenuItems}
     >
       {adminMode && (
         <ReportCardActionMenu.Item

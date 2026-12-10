@@ -5,6 +5,8 @@ import { LayerTreeContext, MapManagerContext } from "../../dataLayers/MapContext
 import { ReportWidget } from "./reportWidgetShared";
 import { ReportWidgetTooltipControls } from "../../editor/TooltipMenu";
 import { LayerToggleTooltipControlsBase } from "./LayerToggleControls";
+import { useOverlayLayerAvailability } from "../hooks/useOverlayLayerAvailability";
+import RestrictedLayerTogglePopover from "../components/RestrictedLayerTogglePopover";
 
 type InlineLayerToggleSettings = {
   stableId?: string;
@@ -17,6 +19,8 @@ export const InlineLayerToggle: ReportWidget<InlineLayerToggleSettings> = ({
 }) => {
   const mapContext = useContext(LayerTreeContext);
   const { manager } = useContext(MapManagerContext);
+  const { hasCatalog, catalogReady, isLayerAvailable } =
+    useOverlayLayerAvailability();
   const { t } = useTranslation("reports");
   const stableId = componentSettings?.stableId;
 
@@ -52,7 +56,33 @@ export const InlineLayerToggle: ReportWidget<InlineLayerToggleSettings> = ({
     return null;
   }
 
+  const isInaccessible =
+    hasCatalog && catalogReady && !isLayerAvailable(stableId);
+  const isWaitingForCatalog = hasCatalog && !catalogReady;
+
+  if (isInaccessible) {
+    return (
+      <RestrictedLayerTogglePopover>
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 align-middle text-gray-500 cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
+          data-testid="inline-layer-toggle-locked"
+        >
+          <VisibilityCheckboxAnimated
+            id={stableId}
+            disabled={true}
+            visibility={false}
+            loading={false}
+            className="flex-none opacity-60"
+          />
+          <span className="text-sm text-gray-500 select-none">{label}</span>
+        </button>
+      </RestrictedLayerTogglePopover>
+    );
+  }
+
   const handleToggle = () => {
+    if (isWaitingForCatalog) return;
     if (isVisible) {
       manager?.hideTocItems?.([stableId]);
     } else {
@@ -64,8 +94,8 @@ export const InlineLayerToggle: ReportWidget<InlineLayerToggleSettings> = ({
     <span className="inline-flex items-center gap-1 align-middle">
       <VisibilityCheckboxAnimated
         id={stableId}
-        onClick={handleToggle}
-        disabled={false}
+        onClick={isWaitingForCatalog ? undefined : handleToggle}
+        disabled={isWaitingForCatalog}
         visibility={isVisible}
         loading={isLoading}
         error={error || undefined}
@@ -73,8 +103,13 @@ export const InlineLayerToggle: ReportWidget<InlineLayerToggleSettings> = ({
       />
       <button
         type="button"
-        onClick={handleToggle}
-        className="text-sm text-gray-700 cursor-pointer select-none hover:underline"
+        onClick={isWaitingForCatalog ? undefined : handleToggle}
+        disabled={isWaitingForCatalog}
+        className={`text-sm select-none ${
+          isWaitingForCatalog
+            ? "text-gray-500"
+            : "text-gray-700 cursor-pointer hover:underline"
+        }`}
       >
         {label}
       </button>

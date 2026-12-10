@@ -1,6 +1,6 @@
 import { useContext, useMemo, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { LayersIcon } from "@radix-ui/react-icons";
+import { LayersIcon, LockClosedIcon } from "@radix-ui/react-icons";
 import VisibilityCheckboxAnimated from "../../dataLayers/tableOfContents/VisibilityCheckboxAnimated";
 import {
   LayerTreeContext,
@@ -9,6 +9,7 @@ import {
 import { ReportWidget } from "./reportWidgetShared";
 import { ReportWidgetTooltipControls } from "../../editor/TooltipMenu";
 import { LayerToggleTooltipControlsBase } from "./LayerToggleControls";
+import { useOverlayLayerAvailability } from "../hooks/useOverlayLayerAvailability";
 
 type BlockLayerToggleSettings = {
   stableId?: string;
@@ -21,6 +22,8 @@ export const BlockLayerToggle: ReportWidget<BlockLayerToggleSettings> = ({
 }) => {
   const mapContext = useContext(LayerTreeContext);
   const { manager } = useContext(MapManagerContext);
+  const { hasCatalog, catalogReady, isLayerAvailable } =
+    useOverlayLayerAvailability();
   const { t } = useTranslation("reports");
   const stableId = componentSettings?.stableId;
 
@@ -52,17 +55,50 @@ export const BlockLayerToggle: ReportWidget<BlockLayerToggleSettings> = ({
     return { isVisible: visible, isLoading: loading, error: errorString };
   }, [stableId, mapContext?.layerStatesByTocStaticId]);
 
+  const isInaccessible =
+    hasCatalog && catalogReady && !isLayerAvailable(stableId);
+  const isWaitingForCatalog = hasCatalog && !catalogReady;
+
   const handleToggle = useCallback(() => {
-    if (!manager || !stableId) return;
+    if (!manager || !stableId || isInaccessible || isWaitingForCatalog) return;
     if (isVisible) {
       manager.hideTocItems([stableId]);
     } else {
       manager.showTocItems([stableId]);
     }
-  }, [manager, stableId, isVisible]);
+  }, [manager, stableId, isVisible, isInaccessible, isWaitingForCatalog]);
 
   if (!stableId) {
     return null;
+  }
+
+  if (isInaccessible) {
+    return (
+      <div
+        className="flex items-start space-x-2 px-4 py-2 mt-2 -mx-4 text-gray-500"
+        data-testid="block-layer-toggle-locked"
+      >
+        <LockClosedIcon
+          className="w-4 h-4 text-gray-400 flex-shrink-0 mt-0.5"
+          aria-hidden
+        />
+        <VisibilityCheckboxAnimated
+          id={stableId}
+          disabled={true}
+          visibility={false}
+          loading={false}
+          className="flex-none mt-0.5 opacity-60"
+        />
+        <div className="flex-1 min-w-0 select-none">
+          <div className="text-sm text-gray-500">{label}</div>
+          <div className="text-xs text-gray-500 mt-0.5">
+            {t(
+              "This layer cannot be toggled because you do not have access to visualize it due to access control settings."
+            )}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -70,16 +106,20 @@ export const BlockLayerToggle: ReportWidget<BlockLayerToggleSettings> = ({
       <LayersIcon className="w-4 h-4 text-gray-600 flex-shrink-0" />
       <VisibilityCheckboxAnimated
         id={stableId}
-        onClick={handleToggle}
-        disabled={false}
+        onClick={isWaitingForCatalog ? undefined : handleToggle}
+        disabled={isWaitingForCatalog}
         visibility={isVisible}
         loading={isLoading}
         error={error || undefined}
         className="flex-none"
       />
       <label
-        className="text-sm text-gray-700 cursor-pointer select-none flex-1"
-        onClick={handleToggle}
+        className={`text-sm select-none flex-1 ${
+          isWaitingForCatalog
+            ? "text-gray-500"
+            : "text-gray-700 cursor-pointer"
+        }`}
+        onClick={isWaitingForCatalog ? undefined : handleToggle}
       >
         {label}
       </label>

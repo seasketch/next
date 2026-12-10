@@ -14151,6 +14151,12 @@ export type ReportOverlayDependencies = {
 export type ReportOverlaySource = {
   __typename?: 'ReportOverlaySource';
   /**
+   * True when the current session does not have direct TOC access to view
+   * this layer on the map (e.g. admins-only or group-restricted ACL), even
+   * though the report is permitted to compute summary metrics from it.
+   */
+  accessRestricted?: Maybe<Scalars['Boolean']>;
+  /**
    * When determining what column to use for an inline metric or block
    * widget, it may be that no categorical or continuous column is available.
    * In that case, we need at least one column to use for the metric. It's
@@ -24863,7 +24869,7 @@ export type OverlaySourceListDetailsFragment = (
 
 export type OverlaySourceDetailsFragment = (
   { __typename?: 'ReportOverlaySource' }
-  & Pick<ReportOverlaySource, 'tableOfContentsItemId' | 'stableId' | 'containsOverlappingFeatures' | 'temporal' | 'geostats' | 'mapboxGlStyles' | 'sourceUrl' | 'anyColumn' | 'bestCategoryColumn' | 'bestContinuousColumn' | 'bestLabelColumn' | 'vectorGeometryType' | 'rasterBandCount'>
+  & Pick<ReportOverlaySource, 'tableOfContentsItemId' | 'stableId' | 'accessRestricted' | 'containsOverlappingFeatures' | 'temporal' | 'geostats' | 'mapboxGlStyles' | 'sourceUrl' | 'anyColumn' | 'bestCategoryColumn' | 'bestContinuousColumn' | 'bestLabelColumn' | 'vectorGeometryType' | 'rasterBandCount'>
   & { tableOfContentsItem: (
     { __typename?: 'TableOfContentsItem' }
     & Pick<TableOfContentsItem, 'title' | 'stableId'>
@@ -29150,6 +29156,7 @@ export const OverlaySourceDetailsFragmentDoc = /*#__PURE__*/ gql`
     fragment OverlaySourceDetails on ReportOverlaySource {
   tableOfContentsItemId
   stableId
+  accessRestricted
   containsOverlappingFeatures
   temporal
   tableOfContentsItem {

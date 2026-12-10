@@ -687,6 +687,7 @@ fragment OverlaySourceListDetails on ReportOverlaySource {
 fragment OverlaySourceDetails on ReportOverlaySource {
   tableOfContentsItemId
   stableId
+  accessRestricted
   containsOverlappingFeatures
   temporal
   tableOfContentsItem {

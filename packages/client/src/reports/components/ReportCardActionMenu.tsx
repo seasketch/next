@@ -13,6 +13,8 @@ export type ReportCardActionMenuProps = {
   triggerClassName?: string;
   children: React.ReactNode;
   loading: boolean;
+  /** When false, avoids rendering an empty dropdown menu popover. Defaults to true. */
+  hasMenuItems?: boolean;
 };
 
 export type ReportCardActionMenuItemProps = {
@@ -30,7 +32,7 @@ function classNames(...classes: Array<string | undefined | false>) {
 
 export function ReportCardActionMenu(
   props: ReportCardActionMenuProps
-): JSX.Element {
+): JSX.Element | null {
   const {
     open,
     onOpenChange,
@@ -39,9 +41,37 @@ export function ReportCardActionMenu(
     triggerClassName,
     children,
     loading,
+    hasMenuItems = true,
   } = props;
 
   const context = useCardDependenciesContext();
+  const isLoading = loading || context.loading;
+  const sourceProcessingJobs = context.sources
+    .map((s) => s.sourceProcessingJob)
+    .filter(
+      (j) => j !== undefined && j !== null
+    ) as SourceProcessingJobDetailsFragment[];
+
+  if (!hasMenuItems) {
+    if (!isLoading) {
+      return null;
+    }
+    return (
+      <div
+        className={classNames(
+          "p-1 rounded-full flex items-center justify-center text-gray-500",
+          triggerClassName
+        )}
+      >
+        <ReportCardLoadingIndicator
+          display={true}
+          forceLoading={isLoading}
+          metrics={context.metrics}
+          sourceProcessingJobs={sourceProcessingJobs}
+        />
+      </div>
+    );
+  }
 
   return (
     <DropdownMenu.Root open={open} onOpenChange={onOpenChange}>
@@ -53,10 +83,10 @@ export function ReportCardActionMenu(
           className={classNames(
             "p-1 rounded-full flex items-center justify-center",
             open
-              ? loading || context.loading
+              ? isLoading
                 ? "text-gray-600 "
                 : "text-gray-600 bg-black/5"
-              : loading || context.loading
+              : isLoading
               ? " text-gray-500 "
               : " text-gray-500 hover:text-gray-600 hover:bg-black/5",
             triggerClassName
@@ -64,17 +94,12 @@ export function ReportCardActionMenu(
           aria-label={label}
           title={label}
         >
-          {context.loading ? (
+          {isLoading ? (
             <ReportCardLoadingIndicator
               display={true}
+              forceLoading={isLoading}
               metrics={context.metrics}
-              sourceProcessingJobs={
-                context.sources
-                  .map((s) => s.sourceProcessingJob)
-                  .filter(
-                    (j) => j !== undefined && j !== null
-                  ) as SourceProcessingJobDetailsFragment[]
-              }
+              sourceProcessingJobs={sourceProcessingJobs}
             />
           ) : (
             <DotsHorizontalIcon className="w-4 h-4" />

@@ -10258,6 +10258,10 @@ select{
   border-color:rgb(255 255 255 / 0.1)
 }
 
+.border-white\/15{
+  border-color:rgb(255 255 255 / 0.15)
+}
+
 .border-white\/20{
   border-color:rgb(255 255 255 / 0.2)
 }
@@ -10811,6 +10815,10 @@ select{
 
 .bg-gray-900\/40{
   background-color:rgb(17 24 39 / 0.4)
+}
+
+.bg-gray-900\/50{
+  background-color:rgb(17 24 39 / 0.5)
 }
 
 .bg-gray-900\/80{
@@ -12710,6 +12718,11 @@ select{
   color:rgb(253 230 138 / 0.9)
 }
 
+.text-amber-300{
+  --tw-text-opacity:1;
+  color:rgb(252 211 77 / var(--tw-text-opacity, 1))
+}
+
 .text-amber-400\/80{
   color:rgb(251 191 36 / 0.8)
 }
@@ -13468,6 +13481,10 @@ select{
   opacity:0.5
 }
 
+.opacity-55{
+  opacity:0.55
+}
+
 .opacity-60{
   opacity:0.6
 }
@@ -13942,6 +13959,11 @@ select{
 
 .blur-\[2px\]{
   --tw-blur:blur(2px);
+  filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)
+}
+
+.blur-\[4px\]{
+  --tw-blur:blur(4px);
   filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)
 }
 

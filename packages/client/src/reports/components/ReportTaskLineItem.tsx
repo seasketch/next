@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { SpatialMetricState } from "../../generated/graphql";
 import CircularProgressIndicator from "./CircularProgressIndicator";
 import ETACountdown from "./ETACountdown";
-import { ClockIcon } from "@radix-ui/react-icons";
+import { ClockIcon, LockClosedIcon } from "@radix-ui/react-icons";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   CheckCircleIcon,
@@ -156,6 +156,13 @@ interface ReportTaskLineItemProps {
   /** Admin: re-run source preprocessing (optimized layer). `true` runs make_valid repair. */
   onReprocessSource?: (repairInvalid: boolean) => void;
   reprocessLoading?: boolean;
+  /**
+   * True when this layer or metric derives from an access-restricted overlay
+   * layer that the current viewer cannot access directly. Hides source URLs,
+   * raw metric values, parameters, and layer output details behind a locked,
+   * blurred placeholder.
+   */
+  restricted?: boolean;
 }
 
 export default function ReportTaskLineItem({
@@ -184,25 +191,31 @@ export default function ReportTaskLineItem({
   containsOverlappingFeatures,
   onReprocessSource,
   reprocessLoading,
+  restricted = false,
 }: ReportTaskLineItemProps) {
   const { t } = useTranslation("sketching");
+  const isRestrictedView = restricted && !isAdmin;
   const { data: projectMeta } = useCurrentProjectMetadata();
   const mapAccessToken = projectMeta?.project?.mapAccessToken;
-  const authorizedOutputUrl = outputUrl
-    ? withHostedDownloadAuth(outputUrl, mapAccessToken) || outputUrl
-    : outputUrl;
+  const authorizedOutputUrl =
+    !isRestrictedView && outputUrl
+      ? withHostedDownloadAuth(outputUrl, mapAccessToken) || outputUrl
+      : undefined;
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const hasTopologyIssues =
+    !isRestrictedView &&
     state === SpatialMetricState.Complete &&
     numInvalidFeatures != null &&
     numInvalidFeatures > 0;
   const hasOverlappingFeatures =
+    !isRestrictedView &&
     state === SpatialMetricState.Complete &&
     containsOverlappingFeatures === true;
   const hasTooltipInfo =
     (state === SpatialMetricState.Complete ||
       state === SpatialMetricState.Error) &&
-    (completedAt ||
+    (isRestrictedView ||
+      completedAt ||
       durationSeconds ||
       errorMessage ||
       outputSize ||
@@ -239,29 +252,42 @@ export default function ReportTaskLineItem({
           </div>
         </div>
       )}
-      {parameters && hasParameters(parameters) && (
+      {!isRestrictedView && parameters && hasParameters(parameters) && (
         <div>
           <div className="font-semibold text-white mb-1">{t("Parameters")}</div>
           <JsonPreview value={formatParameters(parameters)} />
         </div>
       )}
       {state === SpatialMetricState.Error &&
-        (errorMessage || (isAdmin && onReprocessSource)) && (
+        (isRestrictedView || errorMessage || (isAdmin && onReprocessSource)) && (
           <div>
-            {errorMessage && (
+            {isRestrictedView ? (
               <>
                 <div className="font-semibold text-red-400 mb-1">
                   {t("Error")}
                 </div>
-                <div className="text-gray-300">{errorMessage}</div>
-                {tooltipOpen && (
-                  <MetricErrorSuggestedFixes
-                    errorMessage={errorMessage}
-                    metricType={metricType}
-                    parameters={parameters}
-                  />
-                )}
+                <div className="text-gray-300">
+                  {t(
+                    "Calculation failed on a layer with restricted access. Contact a project administrator for details."
+                  )}
+                </div>
               </>
+            ) : (
+              errorMessage && (
+                <>
+                  <div className="font-semibold text-red-400 mb-1">
+                    {t("Error")}
+                  </div>
+                  <div className="text-gray-300">{errorMessage}</div>
+                  {tooltipOpen && (
+                    <MetricErrorSuggestedFixes
+                      errorMessage={errorMessage}
+                      metricType={metricType}
+                      parameters={parameters}
+                    />
+                  )}
+                </>
+              )
             )}
             {isAdmin && onReprocessSource && (
               <div className={errorMessage ? "mt-2" : ""}>
@@ -274,7 +300,7 @@ export default function ReportTaskLineItem({
             )}
           </div>
         )}
-      {state === SpatialMetricState.Complete && outputSize && (
+      {!isRestrictedView && state === SpatialMetricState.Complete && outputSize && (
         <div>
           <div className="font-semibold text-white">{t("Output")}</div>
           <div className="text-gray-300 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -428,14 +454,40 @@ export default function ReportTaskLineItem({
           </div>
         </div>
       )}
-      {state === SpatialMetricState.Complete &&
+      {isRestrictedView ? (
+        <div
+          className="relative rounded-md border border-white/10 bg-gray-800/80 px-3 py-2.5 overflow-hidden"
+          data-testid="restricted-details-overlay"
+        >
+          <div
+            aria-hidden="true"
+            className="space-y-1.5 font-mono text-xs text-gray-300 select-none pointer-events-none blur-[4px] opacity-55"
+          >
+            {/* eslint-disable-next-line i18next/no-literal-string */}
+            <div>source: ••••••••••••••••</div>
+            {/* eslint-disable-next-line i18next/no-literal-string */}
+            <div>value: &#123; &quot;••••&quot;: •••••• &#125;</div>
+          </div>
+          <div className="absolute inset-0 flex items-center justify-center bg-gray-900/50 px-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-gray-900/90 px-2.5 py-1 text-xs font-medium text-gray-100 shadow-sm">
+              <LockClosedIcon
+                className="w-3.5 h-3.5 text-amber-300 flex-shrink-0"
+                aria-hidden
+              />
+              {t("Hidden by access controls")}
+            </span>
+          </div>
+        </div>
+      ) : (
+        state === SpatialMetricState.Complete &&
         value !== null &&
         value !== undefined && (
           <div>
             <div className="font-semibold text-white mb-1">{t("Value")}</div>
             <JsonPreview value={value} />
           </div>
-        )}
+        )
+      )}
     </div>
   );
 

@@ -94,6 +94,10 @@ type ReportOverlaySourcePartial = {
   anyColumn?: string;
   hasOusDemographicsColumns?: boolean;
   temporal?: TemporalInfo | null;
+  accessRestricted?: boolean;
+  _trustedReportOverlayRead?: boolean;
+  _projectId?: number;
+  _isDraft?: boolean;
 };
 
 /**
@@ -308,6 +312,12 @@ const ReportsPlugin = makeExtendSchemaPlugin((build) => {
         outputId: Int!
         output: DataUploadOutput
         sourceUrl: String
+        """
+        True when the current session does not have direct TOC access to view
+        this layer on the map (e.g. admins-only or group-restricted ACL), even
+        though the report is permitted to compute summary metrics from it.
+        """
+        accessRestricted: Boolean
         # Whether the source contains overlapping features. This is used to
         # determine if the source should be processed with the overlapping
         # features flag set. Only applicable to polygon sources.
@@ -585,10 +595,18 @@ const ReportsPlugin = makeExtendSchemaPlugin((build) => {
           );
         },
         async overlaySources(report, args, context) {
+          await assertSessionCanLoadReportDependencies(
+            context.pgClient,
+            report.projectId,
+            null,
+          );
           return await getReportOverlaySources(
             report.id,
             context.pgClient,
             report.projectId,
+            {
+              trustedTocRlsBypass: true,
+            },
           );
         },
       },
@@ -599,6 +617,23 @@ const ReportsPlugin = makeExtendSchemaPlugin((build) => {
           context,
           { graphile: { selectGraphQLResultFromTable } },
         ) {
+          if (
+            reportOverlaySource._trustedReportOverlayRead &&
+            reportOverlaySource._projectId != null &&
+            typeof reportOverlaySource._isDraft === "boolean"
+          ) {
+            const rows = await selectGraphQLResultFromTable(
+              sql.fragment`report_overlay_table_of_contents_item(${sql.value(
+                reportOverlaySource._projectId,
+              )}::integer, ${sql.value(
+                reportOverlaySource.tableOfContentsItemId,
+              )}::integer, ${sql.value(
+                reportOverlaySource._isDraft,
+              )}::boolean)`,
+              () => {},
+            );
+            return rows[0];
+          }
           const rows = await selectGraphQLResultFromTable(
             sql.fragment`table_of_contents_items`,
             (tableAlias, sqlBuilder) => {
@@ -640,6 +675,28 @@ const ReportsPlugin = makeExtendSchemaPlugin((build) => {
           context,
           { graphile: { selectGraphQLResultFromTable } },
         ) {
+          if (reportOverlaySource.outputId == null) {
+            return null;
+          }
+          if (
+            reportOverlaySource._trustedReportOverlayRead &&
+            reportOverlaySource._projectId != null &&
+            typeof reportOverlaySource._isDraft === "boolean"
+          ) {
+            const rows = await selectGraphQLResultFromTable(
+              sql.fragment`report_overlay_data_upload_output(${sql.value(
+                reportOverlaySource._projectId,
+              )}::integer, ${sql.value(
+                reportOverlaySource.tableOfContentsItemId,
+              )}::integer, ${sql.value(
+                reportOverlaySource.outputId,
+              )}::integer, ${sql.value(
+                reportOverlaySource._isDraft,
+              )}::boolean)`,
+              () => {},
+            );
+            return rows[0];
+          }
           const rows = await selectGraphQLResultFromTable(
             sql.fragment`data_upload_outputs`,
             (tableAlias, sqlBuilder) => {
@@ -744,6 +801,7 @@ const ReportsPlugin = makeExtendSchemaPlugin((build) => {
             pgClient,
             args.input.nodeDependencies,
             true,
+            { projectId: sketchRows[0].project_id },
           );
           const overlaySources = Object.values(overlaySourcesMap);
 
@@ -985,6 +1043,9 @@ async function getReportOverlaySources(
   reportId: number,
   pool: Pool | PoolClient,
   projectId: number,
+  options?: {
+    trustedTocRlsBypass?: boolean;
+  },
 ): Promise<ReportOverlaySourcePartial[]> {
   const isDraft = await isDraftReport(reportId, projectId, pool);
 
@@ -1015,6 +1076,10 @@ async function getReportOverlaySources(
     pool,
     allDependencies,
     isDraft,
+    {
+      projectId,
+      trustedTocRlsBypass: options?.trustedTocRlsBypass === true,
+    },
   );
 
   return Object.values(overlaySourcesMap);
@@ -1262,11 +1327,42 @@ export default ReportsPlugin;
  * @param isDraft
  * @returns A map of stable ids to overlay source objectss
  */
+type OverlaySourceTrustedRow = {
+  table_of_contents_item_id: number;
+  stable_id: string;
+  source_url: string | null;
+  source_processing_job_id: string | null;
+  output_id: number | null;
+  geostats: ({ layers: GeostatsLayer[] } | RasterInfo) | null;
+  temporal: TemporalInfo | null;
+  mapbox_gl_styles: AnyLayer[] | null;
+  contains_overlapping_features: boolean | null;
+  raster_band_count: number | null;
+  vector_geometry_type: string | null;
+  feature_count: number | null;
+  ai_best_label_column: string | null;
+  ai_best_category_column: string | null;
+  ai_best_numeric_column: string | null;
+  access_restricted: boolean | null;
+};
+
+type OverlaySourceQueryRow = ReportOverlaySourcePartial & {
+  geostats?: { layers: GeostatsLayer[] } | RasterInfo;
+  mapboxGlStyles?: AnyLayer[];
+  ai_best_label_column?: string;
+  ai_best_category_column?: string;
+  ai_best_numeric_column?: string;
+};
+
 async function getOverlaySourcesByStableIds(
   pool: Pool | PoolClient,
   stableIds: string[],
   isDraft: boolean,
   keepHistogram?: { [stableId: string]: boolean },
+  overlayOpts?: {
+    projectId?: number;
+    trustedTocRlsBypass?: boolean;
+  },
 ): Promise<{
   [stableId: string]: ReportOverlaySourcePartial;
 }> {
@@ -1274,17 +1370,52 @@ async function getOverlaySourcesByStableIds(
     [stableId: string]: ReportOverlaySourcePartial;
   } = {};
   if (stableIds.length > 0) {
-    const { rows: overlaySourceRows } = await pool.query<
-      ReportOverlaySourcePartial & {
-        geostats?: { layers: GeostatsLayer[] } | RasterInfo;
-        mapboxGlStyles?: AnyLayer[];
-        ai_best_label_column?: string;
-        ai_best_category_column?: string;
-        ai_best_numeric_column?: string;
-      }
-    >(
-      `
-      select
+    const projectId = overlayOpts?.projectId;
+    const trustedBypass =
+      overlayOpts?.trustedTocRlsBypass === true && projectId != null;
+
+    let overlaySourceRows: OverlaySourceQueryRow[];
+
+    if (trustedBypass) {
+      const { rows: trustedRows } = await pool.query<OverlaySourceTrustedRow>(
+        `
+          select *
+          from report_overlay_sources_by_stable_ids($1::integer, $2::text[], $3::boolean)
+        `,
+        [projectId, stableIds, isDraft],
+      );
+      overlaySourceRows = trustedRows.map((r) => ({
+        tableOfContentsItemId: r.table_of_contents_item_id,
+        stableId: r.stable_id,
+        sourceUrl: r.source_url ?? undefined,
+        sourceProcessingJobId: r.source_processing_job_id ?? undefined,
+        outputId: r.output_id ?? undefined,
+        geostats: r.geostats ?? undefined,
+        temporal: r.temporal,
+        mapboxGlStyles: r.mapbox_gl_styles ?? undefined,
+        containsOverlappingFeatures:
+          r.contains_overlapping_features ?? undefined,
+        rasterBandCount: r.raster_band_count ?? undefined,
+        vectorGeometryType: r.vector_geometry_type ?? undefined,
+        featureCount: r.feature_count ?? undefined,
+        ai_best_label_column: r.ai_best_label_column ?? undefined,
+        ai_best_category_column: r.ai_best_category_column ?? undefined,
+        ai_best_numeric_column: r.ai_best_numeric_column ?? undefined,
+        accessRestricted: Boolean(r.access_restricted),
+        _trustedReportOverlayRead: true,
+        _projectId: projectId,
+        _isDraft: isDraft,
+      }));
+    } else {
+      const projectFilter =
+        projectId != null ? `and items.project_id = $3` : "";
+      const params: unknown[] =
+        projectId != null
+          ? [stableIds, isDraft, projectId]
+          : [stableIds, isDraft];
+      const { rows } = await pool.query<OverlaySourceQueryRow>(
+        `
+      select distinct on (items.stable_id)
         items.id as "tableOfContentsItemId",
         items.stable_id as "stableId",
         coalesce(reporting_output.url, upstream.url) as "sourceUrl",
@@ -1299,13 +1430,20 @@ async function getOverlaySourcesByStableIds(
         sources.feature_count as "featureCount",
         ai.best_label_column as "ai_best_label_column",
         ai.best_category_column as "ai_best_category_column",
-        ai.best_numeric_column as "ai_best_numeric_column"
+        ai.best_numeric_column as "ai_best_numeric_column",
+        false as "accessRestricted"
       from
         table_of_contents_items items
         join data_layers layers on layers.id = items.data_layer_id
         join data_sources sources on sources.id = layers.data_source_id
         left join lateral table_of_contents_items_reporting_output(items.*) as reporting_output on true
-        left join source_processing_jobs jobs on jobs.data_source_id = sources.id
+        left join lateral (
+          select spj.job_key
+          from source_processing_jobs spj
+          where spj.data_source_id = sources.id
+          order by spj.created_at desc
+          limit 1
+        ) jobs on true
         -- offset 0 keeps the gate a one-time filter, so the lookup only runs
         -- for items with neither an output nor a job.
         left join lateral (
@@ -1317,9 +1455,15 @@ async function getOverlaySourcesByStableIds(
         left join ai_data_analyst_notes ai on ai.data_source_id = sources.id
       where
         items.stable_id = ANY($1::text[]) and items.is_draft = $2
+        ${projectFilter}
+      order by
+        items.stable_id,
+        coalesce(reporting_output.id, upstream.output_id, 0) desc
       `,
-      [stableIds, isDraft],
-    );
+        params,
+      );
+      overlaySourceRows = rows;
+    }
     for (const row of overlaySourceRows) {
       // Untrusted jsonb; never surface a malformed stored document.
       row.temporal = isTemporalInfo(row.temporal) ? row.temporal : null;
@@ -1516,6 +1660,10 @@ async function getOverlaySourcesForDependencies(
   pool: Pool | PoolClient,
   dependencies: MetricDependency[],
   isDraft: boolean,
+  overlayOpts?: {
+    projectId?: number;
+    trustedTocRlsBypass?: boolean;
+  },
 ): Promise<{ [stableId: string]: ReportOverlaySourcePartial }> {
   const overlaySourceStableIds = Array.from(
     new Set(dependencies.filter((d) => d.stableId).map((d) => d.stableId!)),
@@ -1538,6 +1686,7 @@ async function getOverlaySourcesForDependencies(
     overlaySourceStableIds,
     isDraft,
     keepHistogram,
+    overlayOpts,
   );
 }
 

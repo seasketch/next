@@ -22,6 +22,7 @@ import {
   ChevronDownIcon,
   ClockIcon,
   ExternalLinkIcon,
+  LockClosedIcon,
   QuestionMarkCircledIcon,
 } from "@radix-ui/react-icons";
 import {
@@ -352,6 +353,7 @@ function CollapsibleMetricTaskGroup({
     key: string;
     overlayName: string;
     operationLabel: string;
+    isRestricted?: boolean;
     metrics: CompatibleSpatialMetricDetailsFragment[];
   };
   renderItems: () => React.ReactNode;
@@ -378,7 +380,13 @@ function CollapsibleMetricTaskGroup({
 
   const headerBadges = (
     <div className="min-w-0 inline-flex flex-wrap items-center gap-1.5">
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-medium">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-medium">
+        {group.isRestricted && (
+          <LockClosedIcon
+            className="h-3 w-3 flex-shrink-0 text-slate-500"
+            aria-hidden
+          />
+        )}
         {group.overlayName}
       </span>
       <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-blue-50 text-blue-500 text-xs font-medium">
@@ -654,14 +662,24 @@ export default function ReportMetricsProgressDetails({
     };
   }, [allMetrics, draftReportContext.draftOverlaySources, context.sources]);
 
+  const hasRestrictedSources = useMemo(
+    () =>
+      !isAdmin &&
+      state.relatedOverlaySources.some((layer) =>
+        Boolean(layer.accessRestricted)
+      ),
+    [isAdmin, state.relatedOverlaySources]
+  );
+
   const groupedGeographyMetrics = useMemo(
     () =>
       groupMetricsBySourceAndOperation(
         state.geographyMetrics,
         state.relatedOverlaySources,
-        t
+        t,
+        { isAdmin }
       ),
-    [state.geographyMetrics, state.relatedOverlaySources, t]
+    [state.geographyMetrics, state.relatedOverlaySources, t, isAdmin]
   );
 
   const groupedFragmentMetrics = useMemo(
@@ -669,9 +687,10 @@ export default function ReportMetricsProgressDetails({
       groupMetricsBySourceAndOperation(
         state.fragmentMetrics,
         state.relatedOverlaySources,
-        t
+        t,
+        { isAdmin }
       ),
-    [state.fragmentMetrics, state.relatedOverlaySources, t]
+    [state.fragmentMetrics, state.relatedOverlaySources, t, isAdmin]
   );
 
   const uniqueFragmentHashes = useMemo(
@@ -760,6 +779,19 @@ export default function ReportMetricsProgressDetails({
   return (
     <Tooltip.Provider>
       <div className="space-y-2 bg-white">
+        {hasRestrictedSources && (
+          <div className="flex items-start gap-2.5 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            <LockClosedIcon
+              className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-slate-500"
+              aria-hidden
+            />
+            <span>
+              {t(
+                "Some data layers used in this card have restricted access. Source URLs and detailed calculation values are hidden."
+              )}
+            </span>
+          </div>
+        )}
         {unresolvedDependencies.length > 0 && (
           <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
             <div className="font-semibold">
@@ -817,8 +849,10 @@ export default function ReportMetricsProgressDetails({
                   (jobState === SpatialMetricState.Complete ||
                     Boolean(layer.output));
                 const tocId = layer.tableOfContentsItemId;
+                const isRestrictedLayer =
+                  !isAdmin && Boolean(layer.accessRestricted);
                 const attribution =
-                  tocId != null
+                  !isRestrictedLayer && tocId != null
                     ? overlayAttributionByTocId.get(tocId)
                     : undefined;
                 const layerTitle =
@@ -844,44 +878,71 @@ export default function ReportMetricsProgressDetails({
                       <span className="text-sm font-medium min-w-0 truncate">
                         {layerTitle}
                       </span>
-                      <OverlaySourceInfoTooltip
-                        title={layerTitle}
-                        sourceTypeLabel={
-                          attribution?.sourceTypeLabel ??
-                          (layer.rasterBandCount != null
-                            ? t("Raster")
-                            : layer.vectorGeometryType
-                            ? t("Vector")
-                            : undefined)
-                        }
-                        geometryTypeLabel={
-                          attribution?.geometryTypeLabel ??
-                          geometryTypeLabel(
-                            {
-                              vectorGeometryType: layer.vectorGeometryType,
-                              rasterBandCount: layer.rasterBandCount,
-                            },
-                            t
-                          )
-                        }
-                        version={attribution?.version}
-                        createdAt={attribution?.createdAt}
-                        isHostedUpload={attribution?.isHostedUpload ?? true}
-                        profile={attribution?.profile}
-                        attribution={attribution?.attribution}
-                        folderTitle={attribution?.folderTitle}
-                        epsg={layer.output?.epsg}
-                        adminHref={
-                          isAdmin && tocId != null
-                            ? layerAdminUrl(getSlug(), tocId)
-                            : undefined
-                        }
-                      />
+                      {isRestrictedLayer ? (
+                        <Tooltip.Root delayDuration={200}>
+                          <Tooltip.Trigger asChild>
+                            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 flex-shrink-0 cursor-help">
+                              <LockClosedIcon
+                                className="h-3 w-3 text-slate-500 flex-shrink-0"
+                                aria-hidden
+                              />
+                              {t("Restricted")}
+                            </span>
+                          </Tooltip.Trigger>
+                          <Tooltip.Portal>
+                            <Tooltip.Content
+                              className="z-[80] max-w-xs rounded-lg bg-gray-900 px-3 py-2 text-xs text-gray-200 shadow-lg"
+                              sideOffset={6}
+                              side="top"
+                            >
+                              {t(
+                                "Access to this layer is restricted. Source URLs and detailed layer metadata are hidden."
+                              )}
+                              <Tooltip.Arrow className="fill-gray-900" />
+                            </Tooltip.Content>
+                          </Tooltip.Portal>
+                        </Tooltip.Root>
+                      ) : (
+                        <OverlaySourceInfoTooltip
+                          title={layerTitle}
+                          sourceTypeLabel={
+                            attribution?.sourceTypeLabel ??
+                            (layer.rasterBandCount != null
+                              ? t("Raster")
+                              : layer.vectorGeometryType
+                              ? t("Vector")
+                              : undefined)
+                          }
+                          geometryTypeLabel={
+                            attribution?.geometryTypeLabel ??
+                            geometryTypeLabel(
+                              {
+                                vectorGeometryType: layer.vectorGeometryType,
+                                rasterBandCount: layer.rasterBandCount,
+                              },
+                              t
+                            )
+                          }
+                          version={attribution?.version}
+                          createdAt={attribution?.createdAt}
+                          isHostedUpload={attribution?.isHostedUpload ?? true}
+                          profile={attribution?.profile}
+                          attribution={attribution?.attribution}
+                          folderTitle={attribution?.folderTitle}
+                          epsg={layer.output?.epsg}
+                          adminHref={
+                            isAdmin && tocId != null
+                              ? layerAdminUrl(getSlug(), tocId)
+                              : undefined
+                          }
+                        />
+                      )}
                     </span>
                     <span className="flex-shrink-0 ml-auto flex items-center">
                       <ReportTaskLineItem
                         onlyStatus
                         title=""
+                        restricted={isRestrictedLayer}
                         state={
                           isComplete
                             ? SpatialMetricState.Complete
@@ -907,13 +968,23 @@ export default function ReportMetricsProgressDetails({
                             ? undefined
                             : layer.sourceProcessingJob?.durationSeconds
                         }
-                        errorMessage={layer.sourceProcessingJob?.errorMessage}
-                        outputSize={
-                          jobIsRunning ? undefined : layer.output?.size
+                        errorMessage={
+                          isRestrictedLayer
+                            ? undefined
+                            : layer.sourceProcessingJob?.errorMessage
                         }
-                        outputUrl={jobIsRunning ? undefined : layer.output?.url}
+                        outputSize={
+                          isRestrictedLayer || jobIsRunning
+                            ? undefined
+                            : layer.output?.size
+                        }
+                        outputUrl={
+                          isRestrictedLayer || jobIsRunning
+                            ? undefined
+                            : layer.output?.url
+                        }
                         outputType={
-                          jobIsRunning
+                          isRestrictedLayer || jobIsRunning
                             ? undefined
                             : layer.output?.url &&
                               layer.output?.url.endsWith(".fgb")
@@ -926,23 +997,29 @@ export default function ReportMetricsProgressDetails({
                         isAdmin={isAdmin}
                         estimatedCompletionTime={layer.sourceProcessingJob?.eta}
                         numInvalidFeatures={
-                          jobIsRunning
+                          isRestrictedLayer || jobIsRunning
                             ? undefined
                             : layer.output?.numInvalidFeatures
                         }
                         numFeatures={
-                          jobIsRunning ? undefined : layer.output?.numFeatures
+                          isRestrictedLayer || jobIsRunning
+                            ? undefined
+                            : layer.output?.numFeatures
                         }
                         numRepairedFeatures={
-                          jobIsRunning
+                          isRestrictedLayer || jobIsRunning
                             ? undefined
                             : layer.output?.numRepairedFeatures
                         }
                         wasRepaired={
-                          jobIsRunning ? undefined : layer.output?.wasRepaired
+                          isRestrictedLayer || jobIsRunning
+                            ? undefined
+                            : layer.output?.wasRepaired
                         }
                         containsOverlappingFeatures={
-                          layer.containsOverlappingFeatures
+                          isRestrictedLayer
+                            ? undefined
+                            : layer.containsOverlappingFeatures
                         }
                         onReprocessSource={
                           isAdmin && layer.sourceProcessingJob?.jobKey
@@ -988,6 +1065,7 @@ export default function ReportMetricsProgressDetails({
                     group.metrics.map((metric) => (
                       <ReportTaskLineItem
                         key={"rtli-" + metric.id}
+                        restricted={group.isRestricted}
                         title={nameForGeography(
                           metric.subject as unknown as {
                             type: "geography";
@@ -1001,12 +1079,16 @@ export default function ReportMetricsProgressDetails({
                         progressPercent={metric.progress || null}
                         completedAt={metric.updatedAt}
                         durationSeconds={metric.durationSeconds}
-                        errorMessage={metric.errorMessage}
+                        errorMessage={
+                          group.isRestricted ? undefined : metric.errorMessage
+                        }
                         estimatedCompletionTime={metric.eta}
                         isAdmin={isAdmin}
-                        value={metric.value}
+                        value={group.isRestricted ? undefined : metric.value}
                         metricType={metric.type}
-                        parameters={metric.parameters}
+                        parameters={
+                          group.isRestricted ? undefined : metric.parameters
+                        }
                         sourcesReady={state.relatedOverlaySources.every(
                           (layer) =>
                             layer.output ||
@@ -1079,8 +1161,11 @@ export default function ReportMetricsProgressDetails({
                     group.metrics.map((metric) => (
                       <ReportTaskLineItem
                         key={"rmtli-" + metric.id}
+                        restricted={group.isRestricted}
                         metricType={metric.type}
-                        parameters={metric.parameters}
+                        parameters={
+                          group.isRestricted ? undefined : metric.parameters
+                        }
                         title={fragmentMetricLineTitle(metric, {
                           sketchNameById,
                           t,
@@ -1091,10 +1176,12 @@ export default function ReportMetricsProgressDetails({
                         progressPercent={metric.progress || null}
                         completedAt={metric.updatedAt}
                         durationSeconds={metric.durationSeconds}
-                        errorMessage={metric.errorMessage}
+                        errorMessage={
+                          group.isRestricted ? undefined : metric.errorMessage
+                        }
                         estimatedCompletionTime={metric.eta}
                         isAdmin={isAdmin}
-                        value={metric.value}
+                        value={group.isRestricted ? undefined : metric.value}
                         sourcesReady={state.relatedOverlaySources.every(
                           (layer) =>
                             layer.output ||
@@ -1415,24 +1502,57 @@ function sourceTypeLabel(
   return t("Vector");
 }
 
+function urlMatchesRestrictedSet(
+  url: string,
+  restrictedUrls: Set<string>
+): boolean {
+  if (restrictedUrls.has(url)) {
+    return true;
+  }
+  for (const restrictedUrl of restrictedUrls) {
+    if (restrictedUrl.includes(url) || url.includes(restrictedUrl)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function groupMetricsBySourceAndOperation(
   metrics: CompatibleSpatialMetricDetailsFragment[],
   overlaySources: Array<{
     tableOfContentsItem?: { title?: string | null } | null;
     output?: { url?: string | null } | null;
+    sourceUrl?: string | null;
     sourceProcessingJob?: { jobKey: string } | null;
+    accessRestricted?: boolean | null;
   }>,
-  t: (key: string) => string
+  t: (key: string) => string,
+  options?: { isAdmin?: boolean }
 ) {
+  const isAdmin = Boolean(options?.isAdmin);
   const sourceNameByUrl = new Map<string, string>();
   const sourceNameByJobKey = new Map<string, string>();
+  const restrictedUrls = new Set<string>();
+  const restrictedJobKeys = new Set<string>();
   for (const source of overlaySources) {
     const name = source.tableOfContentsItem?.title || t("Untitled overlay");
     if (source.output?.url) {
       sourceNameByUrl.set(source.output.url, name);
+      if (!isAdmin && source.accessRestricted) {
+        restrictedUrls.add(source.output.url);
+      }
+    }
+    if (source.sourceUrl) {
+      sourceNameByUrl.set(source.sourceUrl, name);
+      if (!isAdmin && source.accessRestricted) {
+        restrictedUrls.add(source.sourceUrl);
+      }
     }
     if (source.sourceProcessingJob?.jobKey) {
       sourceNameByJobKey.set(source.sourceProcessingJob.jobKey, name);
+      if (!isAdmin && source.accessRestricted) {
+        restrictedJobKeys.add(source.sourceProcessingJob.jobKey);
+      }
     }
   }
 
@@ -1442,17 +1562,26 @@ function groupMetricsBySourceAndOperation(
       key: string;
       overlayName: string;
       operationLabel: string;
+      isRestricted: boolean;
       metrics: CompatibleSpatialMetricDetailsFragment[];
     }
   >();
 
   for (const metric of metrics) {
     const operationLabel = metricTypeLabel(metric.type, t);
+    const metricIsRestricted =
+      !isAdmin &&
+      metric.type !== "total_area" &&
+      ((metric.sourceUrl != null &&
+        urlMatchesRestrictedSet(metric.sourceUrl, restrictedUrls)) ||
+        (metric.sourceProcessingJobDependency != null &&
+          restrictedJobKeys.has(metric.sourceProcessingJobDependency)));
     const overlayName = sourceLabelForMetric(
       metric,
       sourceNameByUrl,
       sourceNameByJobKey,
-      t
+      t,
+      { isAdmin, isRestricted: metricIsRestricted }
     );
     const key = `${overlayName}::${operationLabel}`;
     if (!groups.has(key)) {
@@ -1460,8 +1589,11 @@ function groupMetricsBySourceAndOperation(
         key,
         overlayName,
         operationLabel,
+        isRestricted: metricIsRestricted,
         metrics: [],
       });
+    } else if (metricIsRestricted) {
+      groups.get(key)!.isRestricted = true;
     }
     groups.get(key)!.metrics.push(metric);
   }
@@ -1477,7 +1609,8 @@ function sourceLabelForMetric(
   metric: CompatibleSpatialMetricDetailsFragment,
   sourceNameByUrl: Map<string, string>,
   sourceNameByJobKey: Map<string, string>,
-  t: (key: string) => string
+  t: (key: string) => string,
+  options?: { isAdmin?: boolean; isRestricted?: boolean }
 ) {
   if (metric.type === "total_area") {
     return t("Sketch geometry");
@@ -1496,6 +1629,10 @@ function sourceLabelForMetric(
     if (url.includes(metric.sourceUrl) || metric.sourceUrl.includes(url)) {
       return name;
     }
+  }
+
+  if (!options?.isAdmin || options?.isRestricted) {
+    return options?.isRestricted ? t("Restricted layer") : t("Overlay layer");
   }
 
   try {
