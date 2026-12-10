@@ -341,7 +341,7 @@ function DownloadFormatDescription({ type }: { type: DataUploadOutputType }) {
             );
           case DataUploadOutputType.EsriJson:
             return t(
-              "Esri JSON is the feature format exported from ArcGIS. This is the original file. SeaSketch also converts it to WGS 84 GeoJSON and FlatGeobuf."
+              "Esri JSON is an ArcGIS feature-set export. It is not GeoJSON, and its coordinates are often in a projected coordinate system."
             );
           default:
             return null;
