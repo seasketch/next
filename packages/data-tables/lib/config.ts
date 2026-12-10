@@ -6,6 +6,12 @@
  */
 import { TemporalInfo, isTemporalInfo } from "@seasketch/geostats-types";
 
+/**
+ * Active derived-product schema version stored on `overlay_data_tables.derived_product_version`:
+ * - `0` (`UNCONFIGURED`): newly uploaded draft table not yet compiled; hidden from non-admin map users.
+ * - `1` (`LEGACY_V1`): legacy single-file `data.parquet` table served by v1 query endpoints.
+ * - `2` (`SPLIT_V2`): compiled star-schema v2 table (`events.parquet`, `observations.parquet`, `surveyed.bin`, `diagnostics.json`).
+ */
 export const DERIVED_PRODUCT_VERSION = {
   UNCONFIGURED: 0,
   LEGACY_V1: 1,
@@ -63,6 +69,7 @@ export function isZeroPopulationMode(
   );
 }
 
+/** Comparison operator supported by a single `ExclusionCondition`. */
 export type ExclusionOp =
   | "in"
   | "notIn"
@@ -93,16 +100,32 @@ export function isExclusionOp(value: unknown): value is ExclusionOp {
   );
 }
 
+/**
+ * Single column predicate inside an `ExclusionRule`.
+ * - `"in"` / `"notIn"` use `values`.
+ * - `"lt"` / `"lte"` / `"gt"` / `"gte"` use `value`.
+ * - `"between"` uses inclusive `[min, max]`.
+ * - `"isNull"` / `"notNull"` take no operand.
+ */
 export interface ExclusionCondition {
   column: string;
   op: ExclusionOp;
+  /** Target set for `"in"` and `"notIn"` operators. */
   values?: (string | number)[];
+  /** Threshold value for `"lt"`, `"lte"`, `"gt"`, and `"gte"` operators. */
   value?: string | number;
+  /** Inclusive lower bound for `"between"`. */
   min?: number;
+  /** Inclusive upper bound for `"between"`. */
   max?: number;
+  /** Applies to string comparisons (`"in"`, `"notIn"`, string bounds). */
   caseInsensitive?: boolean;
 }
 
+/**
+ * Row-exclusion rule evaluated on raw `source.parquet` before replicate
+ * aggregation, event registration, or `surveyed.bin` construction.
+ */
 export interface ExclusionRule {
   id: string;
   label?: string;
@@ -110,6 +133,11 @@ export interface ExclusionRule {
   conditions: ExclusionCondition[];
 }
 
+/**
+ * How a matched sentinel row affects event registration and `surveyed.bin`:
+ * - `"zero"`: marks the replicate event as surveyed with nothing seen (`_any_subject = 1`).
+ * - `"null"`: marks the event as aborted / unsurveyed and excludes it from `events.parquet`.
+ */
 export type SentinelEffect = "zero" | "null";
 
 export const SENTINEL_EFFECTS: readonly SentinelEffect[] = ["zero", "null"];
@@ -118,11 +146,16 @@ export function isSentinelEffect(value: unknown): value is SentinelEffect {
   return value === "zero" || value === "null";
 }
 
+/**
+ * Classifies special non-observation rows (e.g. `NO_ORG`, `NOT_SURVEYED`,
+ * `ABORTED`) so they are not treated as real subjects or dropped as errors.
+ */
 export interface SentinelRule {
   id: string;
   label?: string;
   /** Subject column or a detail/notes column whose matching values mark a sentinel row. */
   column: string;
+  /** Exact cell strings matched against `column` (optionally case-insensitively). */
   values: string[];
   /**
    * - `"zero"`: surveyed and nothing seen (registers event + `_any_subject = 1`;
@@ -134,23 +167,51 @@ export interface SentinelRule {
   caseInsensitive?: boolean;
 }
 
+/**
+ * Full authoring and compilation configuration for a Data Tables v2 table.
+ * Passed to `previewOverlayDataTableCoverage` (unsaved draft config) and
+ * persisted via `saveOverlayDataTableV2Config` to drive `compileV2`.
+ */
 export interface DataTableV2Config {
+  /** Column in the observation table that joins to overlay features (e.g. `site_id`). */
   joinColumn: string;
+  /** Matching feature property on the parent overlay layer. */
   overlayJoinColumn: string;
+  /** Numeric measurement columns users can visualize/aggregate on the map. */
   visualizationColumns: string[];
+  /** Categorical subject/taxon column (e.g. `species_code`), or `null` if the table has no subjects. */
   subjectColumn: string | null;
+  /**
+   * Columns that vary per observation row within an event (e.g. `size_class`, `sex`, `life_stage`),
+   * stored in `observations.parquet` and filtered via `v.<col>` rather than `q.<col>`.
+   */
   observationDetailColumns: string[];
+  /**
+   * Columns (beyond `joinColumn` and date/time) that uniquely identify a single replicate
+   * sampling event (e.g. `transect`, `zone`, `quadrat`).
+   */
   additionalReplicateIdentifiers: string[];
+  /** Singular unit preset shown in the legend/UI (e.g. `"transect"`, `"quadrat"`, `"custom"`). */
   replicateLabel?: string;
+  /** Free-text replicate unit label when `replicateLabel === "custom"` (max 40 chars). */
   replicateLabelCustom?: string | null;
+  /** How multiple rows inside one replicate are reduced before averaging across replicates. */
   withinReplicateOp: WithinReplicateOp;
+  /** How missing `(event, subject)` pairs are treated when building `surveyed.bin`. */
   zeroPopulationMode: ZeroPopulationMode;
+  /** Rules classifying effort-marker (`"zero"`) and aborted-event (`"null"`) rows. */
   sentinelRules: SentinelRule[];
+  /** Compound row filters dropped prior to compilation. */
   exclusionRules: ExclusionRule[];
+  /** Raw placeholder values (e.g. `-999`, `-88`, `"NA"`) coerced to `NULL` before aggregation. */
   nodataValues: (string | number)[];
+  /** Temporal column mapping (single timestamp or split year/month/day), or `null` if non-temporal. */
   temporal: TemporalInfo | null;
+  /** Survey/observation columns hidden from the end-user filter picker (must not overlap `requiredFilterColumns`). */
   hiddenFilterColumns?: string[];
+  /** Filter columns pinned as required controls in the map UI (users can change values, not remove them). */
   requiredFilterColumns?: string[];
+  /** Optional display-name overrides (`{ [columnName]: label }`) for end-user filter chips. */
   filterColumnLabels?: Record<string, string>;
 }
 

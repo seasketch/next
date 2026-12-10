@@ -22,7 +22,7 @@ WORKDIR /home/seasketch/src
 # npm ci --workspace still installs every workspace. Keep the packages the
 # API build compiles (its tsconfig references), then npm install from the
 # root lockfile. Dev dependencies of those packages supply tsup and esbuild.
-RUN node -e 'const fs=require("fs"); const keep=new Set(["api","geostats-types","fgb-source","h3-land","ai-data-analyst","metadata-parser","gl-style-builder","vector-data-source","map-tile-cache-calculator","mapbox-gl-esri-sources","overlay-engine","overlay-worker","spatial-uploads-handler"]); for (const name of fs.readdirSync("packages")) { if (!keep.has(name)) fs.rmSync("packages/"+name,{recursive:true,force:true}); }' \
+RUN node -e 'const fs=require("fs"); const keep=new Set(["api","geostats-types","data-tables","fgb-source","h3-land","ai-data-analyst","metadata-parser","gl-style-builder","vector-data-source","map-tile-cache-calculator","mapbox-gl-esri-sources","overlay-engine","overlay-worker","spatial-uploads-handler"]); for (const name of fs.readdirSync("packages")) { if (!keep.has(name)) fs.rmSync("packages/"+name,{recursive:true,force:true}); }' \
  && npm install --no-audit --no-fund \
  && npm run build:api
 WORKDIR /home/seasketch/src/packages/api

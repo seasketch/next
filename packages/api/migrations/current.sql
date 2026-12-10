@@ -62,10 +62,10 @@ COMMENT ON COLUMN public.overlay_data_tables.derived_product_revision IS
   'Monotonic compile revision for v2 derived products (0 until first v2 compile). Incremented on each compileV2 run so R2 artifacts live under an immutable prefix.';
 
 COMMENT ON COLUMN public.overlay_data_tables.derived_product_remote IS
-  'R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/v2/<rev>) holding the active v2 compiled artifacts (manifest.json, dims.json, events.parquet, facts.parquet, surveyed.bin, column-stats.json, diagnostics.json, and optional organism sidecars). Null for v1 tables.';
+  'R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/v2/<rev>) holding the active v2 compiled artifacts (events.parquet, observations.parquet, surveyed.bin, column-stats.json, diagnostics.json, and optional organism sidecars). Null for v1 tables.';
 
 COMMENT ON COLUMN public.overlay_data_tables.taxon_source_remote IS
-  'R2 object URI for the uploaded taxonomy/species lookup CSV (taxon-source.csv) joined against subject_column during v2 compiles. Managed independently of observation table reprocessing.';
+  'R2 object URI for the persisted normalized taxonomy lookup table (taxon/taxon-source.parquet) joined against subject_column during v2 compiles. Managed independently of observation table reprocessing.';
 
 COMMENT ON COLUMN public.overlay_data_tables.within_replicate_op IS
   'v2 within-replicate aggregation operation (sum or mean). Across-replicate aggregation is always mean.';
@@ -74,21 +74,15 @@ COMMENT ON COLUMN public.overlay_data_tables.zero_population_mode IS
   'v2 surveyed-event zero-population inference mode (any_missing_subjects or filtered_subjects_only).';
 
 COMMENT ON COLUMN public.overlay_data_tables.sentinel_rules IS
-  'v2 JSON array of sentinel rules ({ column, values, action: "zero" | "exclude" }) classifying effort-marker and sentinel rows during compileV2.';
+  'v2 JSON array of sentinel rules ({ id, label?, column, values, effect: "zero" | "null", caseInsensitive? }) classifying effort-marker and aborted-event rows during compileV2.';
 
 COMMENT ON COLUMN public.overlay_data_tables.exclusion_rules IS
-  'v2 JSON array of compound row-exclusion rules ({ id, label?, conditions: [{ column, op, values }] }) dropped before replicate aggregation during compileV2.';
+  'v2 JSON array of compound row-exclusion rules ({ id, label?, conditions: [{ column, op, values?, value?, min?, max?, caseInsensitive? }] }) dropped before replicate aggregation during compileV2.';
 
 COMMENT ON COLUMN public.overlay_data_tables.source_csv_filename IS
   'Original uploaded CSV filename preserved for admin download (served via originalCsvUrl with ?download=<source_csv_filename>). Null when the original CSV was not stored.';
 
--- 3. Tag existing v1 rows without copying stale v1 config into v2 columns
-UPDATE public.overlay_data_tables
-SET derived_product_version = 1
-WHERE parquet_remote IS NOT NULL
-  AND derived_product_version = 0;
-
--- 4. Update copy/publish/diff functions to preserve all 8 new columns
+-- 3. Update copy/publish/diff functions to preserve all 8 new columns
 
 CREATE OR REPLACE FUNCTION public._publish_copy_draft_toc_item(
   p_draft_id integer,
@@ -586,6 +580,32 @@ AS $$
     and odt.deleted_at is null;
 $$;
 
+-- 4. Tag existing v1 rows without copying stale v1 config into v2 columns,
+--    then recompute draft_table_of_contents_has_changes so the row-level
+--    AFTER UPDATE trigger does not leave false "Unpublished changes" flags.
+DO $$
+DECLARE
+  v_pid integer;
+  v_affected_pids integer[];
+BEGIN
+  WITH updated AS (
+    UPDATE public.overlay_data_tables
+    SET derived_product_version = 1
+    WHERE parquet_remote IS NOT NULL
+      AND derived_product_version = 0
+    RETURNING project_id
+  )
+  SELECT array_agg(DISTINCT project_id)
+  INTO v_affected_pids
+  FROM updated;
+
+  IF v_affected_pids IS NOT NULL THEN
+    FOREACH v_pid IN ARRAY v_affected_pids LOOP
+      PERFORM public.refresh_draft_table_of_contents_has_changes(v_pid);
+    END LOOP;
+  END IF;
+END $$;
+
 CREATE OR REPLACE FUNCTION public.complete_overlay_data_table_upload(
   job_id uuid,
   p_name text,
@@ -646,10 +666,10 @@ begin
   -- Legacy v1 upload/replace/reprocess always writes a v1 flat data.parquet
   -- product (derived_product_version = 1) unless processing_options explicitly
   -- requests an uncompiled v2 draft (initialDerivedProductVersion = 0).
-  next_derived_version := coalesce(
-    nullif(upload.processing_options->>'initialDerivedProductVersion', '')::integer,
-    1
-  );
+  next_derived_version := case
+    when upload.processing_options->>'initialDerivedProductVersion' = '0' then 0
+    else 1
+  end;
 
   insert into overlay_data_tables (
     table_of_contents_item_id,
@@ -1385,12 +1405,6 @@ begin
   if tbl is null then
     raise exception 'Data table not found or not active';
   end if;
-  if tbl.derived_product_version >= 2 then
-    raise exception 'Data table uses v2 configuration; coverage files are superseded by v2 surveyed masks';
-  end if;
-  if tbl.subject_column is null then
-    raise exception 'Choose a subject column in Display settings first';
-  end if;
   select project_id, enable_data_tables, data_table_join_column
     into pid, enabled, join_col
   from table_of_contents_items
@@ -1402,6 +1416,12 @@ begin
   end if;
   if not session_is_admin(pid) then
     raise exception 'permission denied';
+  end if;
+  if tbl.derived_product_version >= 2 then
+    raise exception 'Data table uses v2 configuration; coverage files are superseded by v2 surveyed masks';
+  end if;
+  if tbl.subject_column is null then
+    raise exception 'Choose a subject column in Display settings first';
   end if;
   if not coalesce(enabled, false) then
     raise exception 'Data tables are not enabled for this layer';
@@ -1863,7 +1883,6 @@ CREATE OR REPLACE FUNCTION public.save_overlay_data_table_v2_config(
   SET search_path TO 'public', 'pg_temp'
 AS $$
 declare
-  tbl overlay_data_tables;
   old_tbl overlay_data_tables;
   upload overlay_data_table_uploads;
   job project_background_jobs;
@@ -1887,6 +1906,9 @@ declare
   new_exclusions jsonb;
   new_nodata jsonb;
   new_organism jsonb;
+  new_within_op public.overlay_data_table_within_replicate_op;
+  new_zero_mode public.overlay_data_table_zero_population_mode;
+  pending_config jsonb;
   target_revision int;
 begin
   select * into old_tbl
@@ -2029,91 +2051,42 @@ begin
     new_organism := jsonb_set(new_organism, '{column}', to_jsonb(new_subject));
   end if;
 
-  update overlay_data_tables
-  set name = new_name,
-      description = new_description,
-      visualization_columns = new_viz_cols,
-      subject_column = new_subject,
-      observation_detail_columns = new_details,
-      additional_replicate_identifiers = new_identifiers,
-      replicate_label = new_label,
-      replicate_label_custom = new_label_custom,
-      within_replicate_op = coalesce(save_overlay_data_table_v2_config.within_replicate_op, 'sum'::public.overlay_data_table_within_replicate_op),
-      zero_population_mode = coalesce(save_overlay_data_table_v2_config.zero_population_mode, 'any_missing_subjects'::public.overlay_data_table_zero_population_mode),
-      sentinel_rules = new_sentinels,
-      exclusion_rules = new_exclusions,
-      nodata_values = new_nodata,
-      temporal = save_overlay_data_table_v2_config.temporal,
-      hidden_filter_columns = new_hidden,
-      required_filter_columns = new_required,
-      filter_column_labels = new_labels,
-      organism = new_organism,
-      updated_at = now()
-  where id = old_tbl.id
-  returning * into tbl;
+  new_within_op := coalesce(
+    save_overlay_data_table_v2_config.within_replicate_op,
+    'sum'::public.overlay_data_table_within_replicate_op
+  );
+  new_zero_mode := coalesce(
+    save_overlay_data_table_v2_config.zero_population_mode,
+    'any_missing_subjects'::public.overlay_data_table_zero_population_mode
+  );
+
+  -- Stage the validated v2 configuration on the compile job instead of
+  -- mutating overlay_data_tables before compileV2 succeeds. This guarantees
+  -- the live table row always matches its active R2 artifacts while a compile
+  -- is running or if it fails, while keeping the failed draft recoverable.
+  pending_config := jsonb_build_object(
+    'name', new_name,
+    'description', new_description,
+    'visualizationColumns', to_jsonb(new_viz_cols),
+    'subjectColumn', new_subject,
+    'observationDetailColumns', to_jsonb(new_details),
+    'additionalReplicateIdentifiers', to_jsonb(new_identifiers),
+    'replicateLabel', new_label,
+    'replicateLabelCustom', new_label_custom,
+    'withinReplicateOp', new_within_op,
+    'zeroPopulationMode', new_zero_mode,
+    'sentinelRules', new_sentinels,
+    'exclusionRules', new_exclusions,
+    'nodataValues', new_nodata,
+    'temporal', save_overlay_data_table_v2_config.temporal,
+    'hiddenFilterColumns', to_jsonb(new_hidden),
+    'requiredFilterColumns', to_jsonb(new_required),
+    'filterColumnLabels', new_labels,
+    'organism', new_organism
+  );
 
   editor_id := nullif(current_setting('session.user_id', true), '')::int;
-  if editor_id is not null then
-    perform record_changelog(
-      tbl.project_id,
-      editor_id,
-      'overlay_data_table',
-      tbl.id,
-      'data_table:visualization_settings_updated'::change_log_field_group,
-      jsonb_build_object(
-        'name', old_tbl.name,
-        'description', old_tbl.description,
-        'version', old_tbl.version,
-        'derivedProductVersion', old_tbl.derived_product_version,
-        'visualizationColumns', old_tbl.visualization_columns,
-        'subjectColumn', old_tbl.subject_column,
-        'observationDetailColumns', old_tbl.observation_detail_columns,
-        'additionalReplicateIdentifiers', old_tbl.additional_replicate_identifiers,
-        'replicateLabel', old_tbl.replicate_label,
-        'replicateLabelCustom', old_tbl.replicate_label_custom,
-        'withinReplicateOp', old_tbl.within_replicate_op,
-        'zeroPopulationMode', old_tbl.zero_population_mode,
-        'sentinelRules', old_tbl.sentinel_rules,
-        'exclusionRules', old_tbl.exclusion_rules,
-        'nodataValues', old_tbl.nodata_values,
-        'temporal', old_tbl.temporal,
-        'hiddenFilterColumns', old_tbl.hidden_filter_columns,
-        'requiredFilterColumns', old_tbl.required_filter_columns,
-        'filterColumnLabels', old_tbl.filter_column_labels,
-        'organism', old_tbl.organism
-      ),
-      jsonb_build_object(
-        'name', tbl.name,
-        'description', tbl.description,
-        'version', tbl.version,
-        'derivedProductVersion', tbl.derived_product_version,
-        'visualizationColumns', tbl.visualization_columns,
-        'subjectColumn', tbl.subject_column,
-        'observationDetailColumns', tbl.observation_detail_columns,
-        'additionalReplicateIdentifiers', tbl.additional_replicate_identifiers,
-        'replicateLabel', tbl.replicate_label,
-        'replicateLabelCustom', tbl.replicate_label_custom,
-        'withinReplicateOp', tbl.within_replicate_op,
-        'zeroPopulationMode', tbl.zero_population_mode,
-        'sentinelRules', tbl.sentinel_rules,
-        'exclusionRules', tbl.exclusion_rules,
-        'nodataValues', tbl.nodata_values,
-        'temporal', tbl.temporal,
-        'hiddenFilterColumns', tbl.hidden_filter_columns,
-        'requiredFilterColumns', tbl.required_filter_columns,
-        'filterColumnLabels', tbl.filter_column_labels,
-        'organism', tbl.organism
-      ),
-      null, null,
-      jsonb_build_object(
-        'table_of_contents_item_id', tbl.table_of_contents_item_id,
-        'version', tbl.version,
-        'v2Config', true
-      )
-    );
-  end if;
-
-  target_revision := tbl.derived_product_revision + 1;
+  target_revision := old_tbl.derived_product_revision + 1;
 
   insert into project_background_jobs (
     project_id,
@@ -2123,7 +2096,7 @@ begin
     timeout_at
   ) values (
     pid,
-    'Compile data table ' || tbl.name,
+    'Compile data table ' || new_name,
     editor_id,
     'data_table_upload',
     timezone('utc', now()) + interval '15 minutes'
@@ -2144,25 +2117,26 @@ begin
     organism_config
   ) values (
     job.id,
-    tbl.table_of_contents_item_id,
-    'compile-v2-' || tbl.stable_id::text || '-r' || target_revision::text || '.parquet',
+    old_tbl.table_of_contents_item_id,
+    'compile-v2-' || old_tbl.stable_id::text || '-r' || target_revision::text || '.parquet',
     'application/vnd.apache.parquet',
     jsonb_build_object(
       'kind', 'compile_v2',
-      'tableId', tbl.id,
-      'stableId', tbl.stable_id,
+      'tableId', old_tbl.id,
+      'stableId', old_tbl.stable_id,
       'targetRevision', target_revision,
-      'joinColumn', tbl.join_column,
-      'overlayJoinColumn', tbl.overlay_join_column,
-      'name', tbl.name
+      'joinColumn', old_tbl.join_column,
+      'overlayJoinColumn', old_tbl.overlay_join_column,
+      'name', new_name,
+      'pendingConfig', pending_config
     ),
     geostats,
-    coalesce(join_col, tbl.overlay_join_column),
-    tbl.id,
-    tbl.id,
-    tbl.temporal,
-    jsonb_build_object('values', tbl.nodata_values),
-    tbl.organism
+    coalesce(join_col, old_tbl.overlay_join_column),
+    old_tbl.id,
+    old_tbl.id,
+    save_overlay_data_table_v2_config.temporal,
+    jsonb_build_object('values', new_nodata),
+    new_organism
   ) returning * into upload;
 
   update project_background_jobs
@@ -2187,7 +2161,7 @@ COMMENT ON FUNCTION public.save_overlay_data_table_v2_config(
   public.overlay_data_table_within_replicate_op,
   public.overlay_data_table_zero_population_mode,
   jsonb, jsonb, jsonb, jsonb, text[], text[], jsonb, jsonb
-) IS 'Admin-only. Atomically saves v2 data table configuration onto the draft row (without incrementing version or replacing the row) and enqueues a compileV2 background job.';
+) IS 'Admin-only. Validates and stages v2 data table configuration on a compileV2 background job (leaving the live row untouched until compileV2 succeeds) and enqueues compilation.';
 
 GRANT ALL ON FUNCTION public.save_overlay_data_table_v2_config(
   integer, text, text, text[], text, text[], text[], text, text,
@@ -2211,6 +2185,10 @@ declare
   job project_background_jobs;
   v_old overlay_data_tables;
   v_row overlay_data_tables;
+  v_cfg jsonb;
+  v_temporal jsonb;
+  v_organism jsonb;
+  editor_id int;
 begin
   select * into upload
   from overlay_data_table_uploads
@@ -2242,20 +2220,155 @@ begin
   if v_old is null then
     raise exception 'Source data table is no longer active';
   end if;
+  if p_derived_product_revision <= v_old.derived_product_revision then
+    raise exception 'p_derived_product_revision (%) must be greater than current revision (%)',
+      p_derived_product_revision, v_old.derived_product_revision;
+  end if;
 
-  update overlay_data_tables
-  set derived_product_version = 2,
-      derived_product_revision = p_derived_product_revision,
-      derived_product_remote = btrim(p_derived_product_remote),
-      row_count = coalesce(p_row_count, row_count),
-      organism = coalesce(p_organism, organism),
-      updated_at = now()
-  where id = v_old.id
-    and deleted_at is null
-  returning * into v_row;
+  v_cfg := case
+    when jsonb_typeof(upload.processing_options->'pendingConfig') = 'object'
+      then upload.processing_options->'pendingConfig'
+    else null
+  end;
+
+  if v_cfg is not null then
+    v_temporal := case
+      when v_cfg->'temporal' is null or v_cfg->'temporal' = 'null'::jsonb then null
+      else v_cfg->'temporal'
+    end;
+    v_organism := coalesce(
+      p_organism,
+      case
+        when v_cfg->'organism' is null or v_cfg->'organism' = 'null'::jsonb then null
+        else v_cfg->'organism'
+      end
+    );
+
+    update overlay_data_tables
+    set name = coalesce(nullif(btrim(v_cfg->>'name'), ''), v_old.name),
+        description = nullif(btrim(coalesce(v_cfg->>'description', '')), ''),
+        visualization_columns = coalesce(
+          (select array_agg(elem) from jsonb_array_elements_text(v_cfg->'visualizationColumns') as elem),
+          '{}'::text[]
+        ),
+        subject_column = nullif(btrim(coalesce(v_cfg->>'subjectColumn', '')), ''),
+        observation_detail_columns = coalesce(
+          (select array_agg(elem) from jsonb_array_elements_text(v_cfg->'observationDetailColumns') as elem),
+          '{}'::text[]
+        ),
+        additional_replicate_identifiers = coalesce(
+          (select array_agg(elem) from jsonb_array_elements_text(v_cfg->'additionalReplicateIdentifiers') as elem),
+          '{}'::text[]
+        ),
+        replicate_label = coalesce(nullif(btrim(v_cfg->>'replicateLabel'), ''), 'replicate'),
+        replicate_label_custom = nullif(btrim(coalesce(v_cfg->>'replicateLabelCustom', '')), ''),
+        within_replicate_op = coalesce(
+          nullif(v_cfg->>'withinReplicateOp', '')::public.overlay_data_table_within_replicate_op,
+          v_old.within_replicate_op
+        ),
+        zero_population_mode = coalesce(
+          nullif(v_cfg->>'zeroPopulationMode', '')::public.overlay_data_table_zero_population_mode,
+          v_old.zero_population_mode
+        ),
+        sentinel_rules = coalesce(v_cfg->'sentinelRules', '[]'::jsonb),
+        exclusion_rules = coalesce(v_cfg->'exclusionRules', '[]'::jsonb),
+        nodata_values = coalesce(v_cfg->'nodataValues', '[]'::jsonb),
+        temporal = v_temporal,
+        hidden_filter_columns = coalesce(
+          (select array_agg(elem) from jsonb_array_elements_text(v_cfg->'hiddenFilterColumns') as elem),
+          '{}'::text[]
+        ),
+        required_filter_columns = coalesce(
+          (select array_agg(elem) from jsonb_array_elements_text(v_cfg->'requiredFilterColumns') as elem),
+          '{}'::text[]
+        ),
+        filter_column_labels = coalesce(v_cfg->'filterColumnLabels', '{}'::jsonb),
+        organism = v_organism,
+        derived_product_version = 2,
+        derived_product_revision = p_derived_product_revision,
+        derived_product_remote = btrim(p_derived_product_remote),
+        row_count = coalesce(p_row_count, row_count),
+        updated_at = now()
+    where id = v_old.id
+      and deleted_at is null
+    returning * into v_row;
+  else
+    update overlay_data_tables
+    set derived_product_version = 2,
+        derived_product_revision = p_derived_product_revision,
+        derived_product_remote = btrim(p_derived_product_remote),
+        row_count = coalesce(p_row_count, row_count),
+        organism = coalesce(p_organism, organism),
+        updated_at = now()
+    where id = v_old.id
+      and deleted_at is null
+    returning * into v_row;
+  end if;
 
   if not found or v_row.id is null then
     raise exception 'Source data table is no longer active';
+  end if;
+
+  editor_id := coalesce(job.user_id, nullif(current_setting('session.user_id', true), '')::int);
+  if editor_id is not null and v_cfg is not null then
+    perform record_changelog(
+      v_row.project_id,
+      editor_id,
+      'overlay_data_table',
+      v_row.id,
+      'data_table:visualization_settings_updated'::change_log_field_group,
+      jsonb_build_object(
+        'name', v_old.name,
+        'description', v_old.description,
+        'version', v_old.version,
+        'derivedProductVersion', v_old.derived_product_version,
+        'visualizationColumns', v_old.visualization_columns,
+        'subjectColumn', v_old.subject_column,
+        'observationDetailColumns', v_old.observation_detail_columns,
+        'additionalReplicateIdentifiers', v_old.additional_replicate_identifiers,
+        'replicateLabel', v_old.replicate_label,
+        'replicateLabelCustom', v_old.replicate_label_custom,
+        'withinReplicateOp', v_old.within_replicate_op,
+        'zeroPopulationMode', v_old.zero_population_mode,
+        'sentinelRules', v_old.sentinel_rules,
+        'exclusionRules', v_old.exclusion_rules,
+        'nodataValues', v_old.nodata_values,
+        'temporal', v_old.temporal,
+        'hiddenFilterColumns', v_old.hidden_filter_columns,
+        'requiredFilterColumns', v_old.required_filter_columns,
+        'filterColumnLabels', v_old.filter_column_labels,
+        'organism', v_old.organism
+      ),
+      jsonb_build_object(
+        'name', v_row.name,
+        'description', v_row.description,
+        'version', v_row.version,
+        'derivedProductVersion', v_row.derived_product_version,
+        'visualizationColumns', v_row.visualization_columns,
+        'subjectColumn', v_row.subject_column,
+        'observationDetailColumns', v_row.observation_detail_columns,
+        'additionalReplicateIdentifiers', v_row.additional_replicate_identifiers,
+        'replicateLabel', v_row.replicate_label,
+        'replicateLabelCustom', v_row.replicate_label_custom,
+        'withinReplicateOp', v_row.within_replicate_op,
+        'zeroPopulationMode', v_row.zero_population_mode,
+        'sentinelRules', v_row.sentinel_rules,
+        'exclusionRules', v_row.exclusion_rules,
+        'nodataValues', v_row.nodata_values,
+        'temporal', v_row.temporal,
+        'hiddenFilterColumns', v_row.hidden_filter_columns,
+        'requiredFilterColumns', v_row.required_filter_columns,
+        'filterColumnLabels', v_row.filter_column_labels,
+        'organism', v_row.organism
+      ),
+      null, null,
+      jsonb_build_object(
+        'table_of_contents_item_id', v_row.table_of_contents_item_id,
+        'version', v_row.version,
+        'derivedProductRevision', v_row.derived_product_revision,
+        'v2Config', true
+      )
+    );
   end if;
 
   update project_background_jobs

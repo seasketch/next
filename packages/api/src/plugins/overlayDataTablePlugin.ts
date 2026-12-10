@@ -123,7 +123,7 @@ function isSafeFilename(filename: string | null | undefined): filename is string
     trimmed === "." ||
     trimmed === ".." ||
     trimmed.includes("..") ||
-    /[\\/]/.test(trimmed)
+    /[\\/\x00-\x1f\x7f]/.test(trimmed)
   ) {
     return false;
   }
@@ -145,7 +145,7 @@ function originalCsvUrl(table: {
   );
   const csvKey = key.replace(
     /\/source\.parquet$/,
-    `/${isVersionedSourceLayout ? "original.csv" : filename}`
+    `/${isVersionedSourceLayout ? "original.csv" : encodeURIComponent(filename)}`
   );
   const url = new URL(`${origin}/${csvKey}`);
   url.searchParams.set("download", filename);
@@ -169,10 +169,6 @@ async function invokeAuthoringCoverageLambda(
     action: "authoringCoverage";
     tableId: number;
     stableId: string;
-    sourceParquetRemote: string;
-    taxonSourceRemote: string | null;
-    overlayGeometryRemote: string | null;
-    overlayJoinColumn: string;
   }
 ): Promise<unknown> {
   if (process.env.DATA_TABLES_LAMBDA_DEV_HANDLER) {
@@ -441,9 +437,13 @@ const OverlayDataTablePlugin = makeExtendSchemaPlugin(() => ({
             : undefined;
         if (
           maxTimelineColumns !== undefined &&
-          (!Number.isInteger(maxTimelineColumns) || maxTimelineColumns <= 0)
+          (!Number.isInteger(maxTimelineColumns) ||
+            maxTimelineColumns <= 0 ||
+            maxTimelineColumns > 1000)
         ) {
-          throw new Error("maxTimelineColumns must be a positive integer");
+          throw new Error(
+            "maxTimelineColumns must be a positive integer <= 1000"
+          );
         }
         const siteMatrixDimensionColumn =
           args.siteMatrixDimensionColumn != null

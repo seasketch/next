@@ -82,6 +82,28 @@ function makeValidSummary() {
       positiveRowCount: 543319,
       negativeRowCount: 0,
       modeMismatchSuggested: null,
+      universalSubjectCount: 155,
+      subjectCoverageQuantiles: {
+        min: 1,
+        p25: 1,
+        p50: 1,
+        p75: 1,
+        max: 1,
+      },
+      neverObservedSubjectCount: 4,
+      subjectSummaries: [
+        {
+          subject: "NO_ORG",
+          surveyedEvents: 96538,
+          surveyedEventShare: 1,
+          observedEvents: 0,
+          surveyedSites: 393,
+          observedSites: 0,
+          surveyedSpan: { min: 32.6, max: 41.8 },
+          observedSpan: null,
+        },
+      ],
+      subjectSummariesTruncated: false,
     },
     sentinels: {
       applied: [],
@@ -129,6 +151,13 @@ describe("diagnostics type guards", () => {
       isAuthoringCoverageSummary({
         ...summary,
         siteMatrix: { ...summary.siteMatrix, orientation: "diagonal" },
+      }),
+      false
+    );
+    assert.equal(
+      isAuthoringCoverageSummary({
+        ...summary,
+        coverage: { ...summary.coverage, subjectSummaries: "invalid" },
       }),
       false
     );

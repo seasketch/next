@@ -1,7 +1,107 @@
 /**
  * Binary encoder and decoder for `v2/{rev}/surveyed.bin` (`SSSV` format).
  *
- * Layout (little-endian):
+ * ## Purpose & Why This File Exists
+ *
+ * Ecological survey tables must distinguish between two very different cases when
+ * a subject (e.g. a species) has no positive observation in a replicate event:
+ *
+ *   1. **Surveyed, saw 0**: the observer looked for this subject and found none.
+ *      For `within = "sum"` (counts, density, % cover), this replicate contributes
+ *      `0` to the across-replicate mean denominator.
+ *   2. **Not surveyed / no data**: the observer did not look for this subject
+ *      during that event (or the cell was explicitly `NULL` / nodata). This
+ *      replicate must be excluded from the denominator.
+ *
+ * Storing every `(event, subject)` zero row in `observations.parquet` inflates
+ * file size and query scan cost by 10x-100x on zero-populated tables. Instead,
+ * `compileV2` strips zero rows from `observations.parquet` (storing only
+ * non-zero observations) and records the exact `subject x event` surveyed matrix
+ * here as one bit per `(subject, event_id)` pair.
+ *
+ * ## What It Contains
+ *
+ * - **Per-subject bitsets**: for each subject key (sorted by UTF-8 lexical
+ *   order), a bit vector of length `eventCount` indexed by `event_id`
+ *   (`0..eventCount-1` matching `events.parquet`). Bit `e = 1` means the subject
+ *   was surveyed in event `e`; bit `e = 0` means not surveyed.
+ * - **`_any_subject` bitset** (optional, stored in the fixed header): union of
+ *   all valid surveyed events across the table, including `"zero"` sentinel
+ *   events (e.g. `NO_ORG`) where a survey happened and nothing was seen. Used
+ *   for unfiltered queries (no subject filter) or tables without a subject column.
+ *
+ * How `zeroPopulationMode` populates bits during `compileV2`:
+ * - `"any_missing_subjects"` (presence-only tables): every valid event with at
+ *   least one non-null measurement or `"zero"` sentinel sets bit `1` for all
+ *   subjects (typically compressing to 0-byte `ALL_ONES` slices).
+ * - `"filtered_subjects_only"` (zero-populated tables): only events with an
+ *   explicit non-null row (`>0`, `<0`, or `=0`) for a subject set bit `1` for
+ *   that subject; absent rows and explicit `NULL` rows stay `0` (unsurveyed).
+ *   `"zero"` sentinels set `_any_subject = 1` without flipping absent subjects.
+ *
+ * ## How the Query Worker Uses It
+ *
+ * 1. Read the 32-byte header + directory once (cached in memory / Cache API).
+ * 2. On an unfiltered query, fetch and decode only the `_any_subject` slice.
+ * 3. On a subject-filtered query (`v.<subject>=in.(A,B)`), look up only the
+ *    requested subjects in the directory, HTTP-range-fetch just their byte
+ *    slices, and bitwise-OR them into one `eventCount`-bit mask (an event is
+ *    surveyed if *any* selected subject was surveyed in it).
+ * 4. Combine with `events.parquet` (filtered by `q.*` and `when.*`) and
+ *    `observations.parquet`: surveyed events with no matching non-zero rows
+ *    resolve to `0` (`within = "sum"`) or `noValue` (`within = "mean"`);
+ *    unsurveyed events are excluded from the denominator.
+ *
+ * Each slice automatically selects the smallest of 4 encodings (`ALL_ONES`,
+ * `ALL_ZEROS`, `SPARSE_EVENT_IDS`, or `DENSE_BITSET`) so both dense tables and
+ * rare species stay tiny on R2 and fast to range-read.
+ *
+ * ## Storage Size & Growth Characteristics
+ *
+ * Let `N` = raw observation rows, `E` = distinct compiled events, and
+ * `S` = distinct subjects.
+ *
+ * - **Independent of row count `N`**: multiple detail rows, length measurements,
+ *   or repeated records within the same `(event, subject)` collapse to a single
+ *   bit. Growing `N` while holding `E` and `S` fixed adds **0 bytes**.
+ * - **Fixed header**: `32` bytes.
+ * - **Directory** (cached once by the Worker): `S * (11 + avgSubjectNameUtf8Bytes)`
+ *   bytes — roughly **25–35 bytes per subject** (`~3 KB` for 100 subjects,
+ *   `~30 KB` for 1,000 subjects).
+ * - **Per-subject slice payload**:
+ *   - `ALL_ONES` / `ALL_ZEROS`: **`0` bytes** (used for every subject when all
+ *     events are surveyed, e.g. `any_missing_subjects` mode).
+ *   - `SPARSE_EVENT_IDS` (chosen when surveyed events `k < E / 32`, i.e. `< 3.1%`
+ *     prevalence): **`4 * k` bytes** (`uint32` event IDs).
+ *   - `DENSE_BITSET` (hard upper bound per subject, `k >= E / 32`):
+ *     **`ceil(E / 8)` bytes** (1 bit per event).
+ *
+ * ### Concrete Size Estimates
+ *
+ * 1. **`any_missing_subjects` tables** (all subjects compress to `ALL_ONES`):
+ *    Total file size is just `header + directory` (`~30 B * S`), regardless of
+ *    `E` or `N` — e.g. `E = 100,000, S = 1,000` is **~30 KB total** (0-byte
+ *    query range reads).
+ * 2. **`filtered_subjects_only` tables** (upper bound assuming every subject
+ *    is dense; real files are smaller whenever subjects are rare or universal):
+ *    - `E = 5,000, S = 100` (typical local survey):
+ *      directory `~3 KB`, slice `<= 625 B/subject`, total **`<= 66 KB`**.
+ *    - `E = 25,000, S = 300` (large regional program, e.g. California kelp/benthic):
+ *      directory `~9 KB`, slice `<= 3.1 KB/subject`, total **`<= 950 KB`**;
+ *      a 1-subject query range-reads **`<= 3.1 KB`**.
+ *    - `E = 100,000, S = 1,000` (multi-decade statewide dataset):
+ *      directory `~30 KB`, slice `<= 12.5 KB/subject`, total **`<= 12.5 MB`** on R2;
+ *      a 1-subject query range-reads **`<= 12.5 KB`** (10 subjects `<= 125 KB`).
+ *    - `E = 1,000,000, S = 1,000` (extreme stress case):
+ *      directory `~30 KB`, slice `<= 125 KB/subject`, total **`<= 125 MB`** on R2;
+ *      a 1-subject query still range-reads only **`<= 125 KB`**.
+ *
+ * **Query-time Worker memory**: regardless of how many subjects `M` are selected,
+ * all `M` slices are ORed into a single reusable `ceil(E / 8)`-byte bitset buffer
+ * (`12.5 KB` for `E = 100,000`, `125 KB` for `E = 1,000,000`).
+ *
+ * ## Binary Layout (little-endian)
+ *
  *   Header (32 bytes):
  *     [0..3]   Magic "SSSV"
  *     [4..5]   version: uint16 (1)
@@ -31,6 +131,13 @@ export const SURVEYED_BIN_VERSION = 1;
 export const SURVEYED_BIN_HEADER_BYTES = 32;
 export const SURVEYED_BIN_FLAG_HAS_ANY_SUBJECT = 1;
 
+/**
+ * Per-subject bitmask compression encoding stored in each `surveyed.bin` directory entry:
+ * - `0` (`DENSE_BITSET`): `ceil(eventCount / 8)` raw bitset bytes (LSB = lower `event_id`).
+ * - `1` (`SPARSE_EVENT_IDS`): sorted little-endian `uint32[]` of surveyed `event_id`s (chosen when strictly smaller than dense).
+ * - `2` (`ALL_ONES`): 0-byte slice; every event `0..eventCount-1` was surveyed.
+ * - `3` (`ALL_ZEROS`): 0-byte slice; no events were surveyed.
+ */
 export const SURVEYED_SLICE_ENCODING = {
   DENSE_BITSET: 0,
   SPARSE_EVENT_IDS: 1,
@@ -40,43 +147,65 @@ export const SURVEYED_SLICE_ENCODING = {
 
 export type SurveyedSliceEncoding = 0 | 1 | 2 | 3;
 
+/** Parsed fixed 32-byte header from the start of `surveyed.bin`. */
 export interface SurveyedBinHeader {
   version: number;
+  /** Bitfield (`bit 0` = `hasAnySubject`). */
   flags: number;
+  /** Whether the file includes an `_any_subject` fallback slice for unfiltered queries. */
   hasAnySubject: boolean;
+  /** Total number of compiled events (`event_id`s are `0..eventCount-1`). */
   eventCount: number;
+  /** Number of per-subject entries in the directory. */
   subjectCount: number;
+  /** Byte length of the subject directory immediately following the 32-byte header. */
   directoryLength: number;
+  /** Absolute byte offset of the `_any_subject` slice payload (`0` if absent). */
   anySubjectOffset: number;
+  /** Byte length of the `_any_subject` slice payload (`0` for `ALL_ONES`/`ALL_ZEROS`/absent). */
   anySubjectLength: number;
   anySubjectEncoding: SurveyedSliceEncoding;
 }
 
+/** One subject's directory entry locating its encoded surveyed-event slice inside `surveyed.bin`. */
 export interface SurveyedSubjectEntry {
+  /** Raw subject key string (matching `subjectColumn` values). */
   subject: string;
   encoding: SurveyedSliceEncoding;
+  /** Absolute byte offset from the start of `surveyed.bin`. */
   offset: number;
+  /** Byte length to range-read (`0` for `ALL_ONES`/`ALL_ZEROS`). */
   length: number;
 }
 
+/** Parsed header + subject directory used by the query Worker to resolve HTTP byte ranges. */
 export interface SurveyedBinIndex {
   header: SurveyedBinHeader;
   subjects: Map<string, SurveyedSubjectEntry>;
+  /** Subject names in UTF-8 lexical directory order. */
   subjectOrder: string[];
 }
 
+/** Single byte range to fetch and decode from `surveyed.bin`. */
 export interface SurveyedSliceRange {
-  subject: string | null; // null represents `_any_subject`
+  /** Subject key, or `null` when this range is the `_any_subject` slice. */
+  subject: string | null;
   encoding: SurveyedSliceEncoding;
+  /** Absolute byte offset from the start of `surveyed.bin`. */
   offset: number;
+  /** Byte length (`0` when `encoding` is `ALL_ONES` or `ALL_ZEROS`, requiring no range fetch). */
   length: number;
 }
 
+/** Input passed to `encodeSurveyedBin` during `compileV2`. */
 export interface EncodeSurveyedBinInput {
+  /** Total number of compiled events in `events.parquet` (`0..eventCount-1`). */
   eventCount: number;
+  /** Per-subject dense bitsets of length `ceil(eventCount / 8)`. */
   subjects: Map<string, Uint8Array> | Record<string, Uint8Array>;
   /**
-   * Optional precomputed `_any_subject` bitset. When omitted and at least one
+   * Optional precomputed `_any_subject` bitset (for example when `"zero"` sentinel
+   * events exist with no per-subject observations). When omitted and at least one
    * subject exists, the encoder computes the bitwise OR across all subjects.
    */
   anySubject?: Uint8Array;
@@ -541,6 +670,14 @@ export function decodeSurveyedMaskFromBuffer(
   const mask = createSurveyedBitset(eventCount);
   const ranges = getSubjectSliceRanges(index, subjects);
   for (const range of ranges) {
+    if (range.length > 0) {
+      const sliceEnd = range.offset + range.length;
+      if (sliceEnd > fileBytes.byteLength) {
+        throw new Error(
+          `surveyed.bin slice truncated: range [${range.offset}, ${sliceEnd}) exceeds ${fileBytes.byteLength} bytes`
+        );
+      }
+    }
     const sliceBytes =
       range.length > 0
         ? fileBytes.subarray(range.offset, range.offset + range.length)

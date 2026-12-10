@@ -35,6 +35,8 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Build API
         run: npm run build:api
+      - name: Test @seasketch/data-tables
+        run: npm test --workspace=@seasketch/data-tables
       - name: Init docker db
         working-directory: ./packages/api
         env:

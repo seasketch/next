@@ -6,17 +6,24 @@
  */
 import { SiteOrientation, TimelineResolution } from "./diagnostics.js";
 
+/** Minimal geographic site descriptor used to orient and sort sites along a coastline or transect. */
 export interface OverlaySitePoint {
   joinKey: string;
   label?: string;
+  /** WGS84 longitude in decimal degrees. */
   lon: number;
+  /** WGS84 latitude in decimal degrees. */
   lat: number;
 }
 
+/** Result of `computeSiteOrientation`, including span diagnostics and the geographically ordered sites. */
 export interface SiteOrientationResult<T extends OverlaySitePoint = OverlaySitePoint> {
   orientation: SiteOrientation;
+  /** North-south geographic span across sites in kilometers. */
   latSpanKm: number;
+  /** Cosine-corrected east-west geographic span across sites in kilometers. */
   lonSpanKm: number;
+  /** Deterministically sorted copy (`lat DESC` for `"north-south"`, `lon ASC` for `"west-east"`). */
   orderedSites: T[];
 }
 
@@ -91,11 +98,17 @@ export function computeSiteOrientation<T extends OverlaySitePoint>(
   };
 }
 
+/** Single half-open UTC calendar bucket (`[startSec, endSec)`) emitted by `generateCalendarPeriods`. */
 export interface CalendarPeriod {
+  /** Period key formatted for its resolution (`"2020"`, `"2020-Q1"`, `"2020-03"`, `"2020-W05"`, `"2020-03-15"`). */
   key: string;
+  /** Inclusive UTC ISO-8601 start timestamp. */
   startIso: string;
+  /** Exclusive UTC ISO-8601 end timestamp. */
   endIso: string;
+  /** Inclusive UTC Unix epoch seconds. */
   startSec: number;
+  /** Exclusive UTC Unix epoch seconds. */
   endSec: number;
 }
 

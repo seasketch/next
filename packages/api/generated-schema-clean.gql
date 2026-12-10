@@ -10402,7 +10402,7 @@ type Mutation {
   ): RollbackToArchivedSourcePayload
 
   """
-  Admin-only. Atomically saves v2 data table configuration onto the draft row (without incrementing version or replacing the row) and enqueues a compileV2 background job.
+  Admin-only. Validates and stages v2 data table configuration on a compileV2 background job (leaving the live row untouched until compileV2 succeeds) and enqueues compilation.
   """
   saveOverlayDataTableV2Config(
     """
@@ -11705,7 +11705,7 @@ type OverlayDataTable implements Node {
   deletedAt: Datetime
 
   """
-  R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/v2/<rev>) holding the active v2 compiled artifacts (manifest.json, dims.json, events.parquet, facts.parquet, surveyed.bin, column-stats.json, diagnostics.json, and optional organism sidecars). Null for v1 tables.
+  R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/v2/<rev>) holding the active v2 compiled artifacts (events.parquet, observations.parquet, surveyed.bin, column-stats.json, diagnostics.json, and optional organism sidecars). Null for v1 tables.
   """
   derivedProductRemote: String
 
@@ -11736,7 +11736,7 @@ type OverlayDataTable implements Node {
   excludedValues: JSON!
 
   """
-  v2 JSON array of compound row-exclusion rules ({ id, label?, conditions: [{ column, op, values }] }) dropped before replicate aggregation during compileV2.
+  v2 JSON array of compound row-exclusion rules ({ id, label?, conditions: [{ column, op, values?, value?, min?, max?, caseInsensitive? }] }) dropped before replicate aggregation during compileV2.
   """
   exclusionRules: JSON!
 
@@ -11805,7 +11805,7 @@ type OverlayDataTable implements Node {
   rowCount: Int!
 
   """
-  v2 JSON array of sentinel rules ({ column, values, action: "zero" | "exclude" }) classifying effort-marker and sentinel rows during compileV2.
+  v2 JSON array of sentinel rules ({ id, label?, column, values, effect: "zero" | "null", caseInsensitive? }) classifying effort-marker and aborted-event rows during compileV2.
   """
   sentinelRules: JSON!
 
@@ -11831,7 +11831,7 @@ type OverlayDataTable implements Node {
   tableOfContentsItemId: Int!
 
   """
-  R2 object URI for the uploaded taxonomy/species lookup CSV (taxon-source.csv) joined against subject_column during v2 compiles. Managed independently of observation table reprocessing.
+  R2 object URI for the persisted normalized taxonomy lookup table (taxon/taxon-source.parquet) joined against subject_column during v2 compiles. Managed independently of observation table reprocessing.
   """
   taxonSourceRemote: String
 

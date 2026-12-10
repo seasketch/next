@@ -15,6 +15,7 @@
 import { WithinReplicateOp, isWithinReplicateOp } from "./config.js";
 import { TimelineResolution, isTimelineResolution } from "./diagnostics.js";
 
+/** Wire filter operator used in `q.<col>` and `v.<col>` query string parameters. */
 export type V2FilterOp =
   | "eq"
   | "neq"
@@ -27,34 +28,54 @@ export type V2FilterOp =
   | "isNull"
   | "notNull";
 
+/** Single parsed `q.<col>` (survey-context) or `v.<col>` (subject/detail) filter predicate. */
 export interface V2Filter {
   column: string;
   op: V2FilterOp;
+  /** Scalar operand for `eq`, `neq`, `gt`, `gte`, `lt`, `lte`. */
   value?: string;
+  /** List of operands for `in` and `notIn`. */
   values?: string[];
 }
 
+/** Half-open UTC epoch-second time window (`[startSec, endSec)`) parsed from `when.*`. */
 export interface V2WhenFilter {
+  /** Inclusive UTC Unix epoch seconds (`when.start`). */
   startSec: number;
+  /** Exclusive UTC Unix epoch seconds (`when.end`, must be `> startSec`). */
   endSec: number;
+  /** Optional time-series bucketing step (`when.step`). */
   step?: TimelineResolution;
 }
 
+/** Sort specification parsed from `orderBy=<key>:<asc|desc>`. */
 export interface V2OrderBy {
+  /** Column or metric key to sort by. */
   key: string;
   direction: "asc" | "desc";
 }
 
+/** Normalized representation of a `{tablePath}/v2/{rev}/query` request. */
 export interface ParsedV2Query {
+  /** Overlay join column to group aggregated results by (may be empty only when `raw` is true). */
   groupBy: string;
+  /** Measurement column to aggregate, or `null` for raw/event-count queries. */
   column: string | null;
+  /** Within-replicate aggregation op (`"sum"` default, or `"mean"`). Across-replicate is always `"mean"`. */
   within: WithinReplicateOp;
+  /** Survey-context predicates (`q.<col>`) evaluated against `events.parquet`. */
   surveyFilters: V2Filter[];
+  /** Subject and observation-detail predicates (`v.<col>`) evaluated against `observations.parquet` + `surveyed.bin`. */
   observationFilters: V2Filter[];
+  /** Optional temporal window (`when.start` / `when.end` / `when.step`). */
   when: V2WhenFilter | null;
+  /** When true (`raw=1` or `explain=1`), returns underlying replicate/observation rows rather than site aggregates. */
   raw: boolean;
+  /** When true (`explain=1`), returns per-replicate calculation trace details for admin/user inspection. */
   explain: boolean;
+  /** Optional page size (`null` = unpaginated). */
   limit: number | null;
+  /** Zero-based row offset for paginated `raw` queries. */
   offset: number;
   orderBy: V2OrderBy | null;
 }
@@ -185,8 +206,17 @@ export function serializeV2FilterExpression(filter: V2Filter): string {
       });
       return `${filter.op === "notIn" ? "not.in" : "in"}.(${encoded.join(",")})`;
     }
-    case "eq":
-      return filter.value ?? "";
+    case "eq": {
+      const v = filter.value ?? "";
+      if (
+        v === "is.null" ||
+        v === "not.null" ||
+        /^(?:not\.in|in|neq|gte|lte|gt|lt|eq)\./.test(v)
+      ) {
+        return `eq.${v}`;
+      }
+      return v;
+    }
     case "neq":
     case "gt":
     case "gte":
@@ -212,7 +242,7 @@ export function parseV2QueryParams(
   const explainFlag =
     params.get("explain") === "1" || params.get("explain") === "true";
 
-  if (!groupBy && !rawFlag) {
+  if (!groupBy && !rawFlag && !explainFlag) {
     throw new V2QueryParseError("Missing required parameter: groupBy");
   }
 

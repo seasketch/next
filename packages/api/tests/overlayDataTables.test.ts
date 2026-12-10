@@ -1654,7 +1654,8 @@ describe("overlay_data_tables", () => {
         expect(initial.derived_product_revision).toBe(0);
         expect(initial.version).toBe(1);
 
-        // Save v2 config in-place (must not increment version)
+        // Save v2 config stages pendingConfig on the compile job and leaves the
+        // live table row untouched until compileV2 succeeds.
         const compileUpload = await conn.one(sql`
           select * from save_overlay_data_table_v2_config(
             table_id := ${tableId},
@@ -1665,16 +1666,37 @@ describe("overlay_data_tables", () => {
             within_replicate_op := 'mean'::overlay_data_table_within_replicate_op,
             zero_population_mode := 'filtered_subjects_only'::overlay_data_table_zero_population_mode,
             sentinel_rules := ${sql.json([
-              { column: "species", values: ["NO_ORG"], action: "zero" },
+              { id: "s1", column: "species", values: ["NO_ORG"], effect: "zero" },
             ])},
             exclusion_rules := ${sql.json([
               {
                 id: "e1",
-                conditions: [{ column: "flag", op: "eq", values: ["bad"] }],
+                conditions: [{ column: "flag", op: "in", values: ["bad"] }],
               },
             ])},
             nodata_values := ${sql.json([-999])}
           )`);
+
+        expect(compileUpload.processing_options?.pendingConfig).toEqual(
+          expect.objectContaining({
+            description: "v2 configured",
+            subjectColumn: "species",
+            withinReplicateOp: "mean",
+            zeroPopulationMode: "filtered_subjects_only",
+          }),
+        );
+
+        // Live row must remain unchanged while compileV2 is still running
+        const beforeCompile = await conn.one(sql`
+          select derived_product_version, derived_product_revision,
+                 description, subject_column, within_replicate_op, zero_population_mode
+          from overlay_data_tables where id = ${tableId}`);
+        expect(beforeCompile.derived_product_version).toBe(1);
+        expect(beforeCompile.derived_product_revision).toBe(0);
+        expect(beforeCompile.description).toBeNull();
+        expect(beforeCompile.subject_column).toBeNull();
+        expect(beforeCompile.within_replicate_op).toBe("sum");
+        expect(beforeCompile.zero_population_mode).toBe("any_missing_subjects");
 
         await asPostgres(
           conn,
@@ -1694,8 +1716,9 @@ describe("overlay_data_tables", () => {
         const v2Row = await conn.one(sql`
           select version, replaced_by_id, derived_product_version,
                  derived_product_revision, derived_product_remote,
+                 description, subject_column,
                  within_replicate_op, zero_population_mode,
-                 sentinel_rules, exclusion_rules, row_count
+                 sentinel_rules, exclusion_rules, nodata_values, row_count
           from overlay_data_tables where id = ${tableId}`);
         expect(v2Row.version).toBe(1);
         expect(v2Row.replaced_by_id).toBeNull();
@@ -1704,8 +1727,11 @@ describe("overlay_data_tables", () => {
         expect(v2Row.derived_product_remote).toBe(
           "r2://bucket/projects/p/public/s/dataTables/t/v2/1",
         );
+        expect(v2Row.description).toBe("v2 configured");
+        expect(v2Row.subject_column).toBe("species");
         expect(v2Row.within_replicate_op).toBe("mean");
         expect(v2Row.zero_population_mode).toBe("filtered_subjects_only");
+        expect(v2Row.nodata_values).toEqual([-999]);
         expect(v2Row.row_count).toBe(95);
 
         // Independent taxon source upload / complete / clear

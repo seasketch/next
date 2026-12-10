@@ -7937,7 +7937,7 @@ export type Mutation = {
   revokeApiKey?: Maybe<RevokeApiKeyPayload>;
   rollbackOverlayDataTableVersion?: Maybe<RollbackOverlayDataTableVersionPayload>;
   rollbackToArchivedSource?: Maybe<RollbackToArchivedSourcePayload>;
-  /** Admin-only. Atomically saves v2 data table configuration onto the draft row (without incrementing version or replacing the row) and enqueues a compileV2 background job. */
+  /** Admin-only. Validates and stages v2 data table configuration on a compileV2 background job (leaving the live row untouched until compileV2 succeeds) and enqueues compilation. */
   saveOverlayDataTableV2Config?: Maybe<SaveOverlayDataTableV2ConfigPayload>;
   /** Send all UNSENT invites in the current project. */
   sendAllProjectInvites?: Maybe<SendAllProjectInvitesPayload>;
@@ -10321,7 +10321,7 @@ export type OverlayDataTable = Node & {
   createdAt?: Maybe<Scalars['Datetime']>;
   createdBy: Scalars['Int'];
   deletedAt?: Maybe<Scalars['Datetime']>;
-  /** R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/v2/<rev>) holding the active v2 compiled artifacts (manifest.json, dims.json, events.parquet, facts.parquet, surveyed.bin, column-stats.json, diagnostics.json, and optional organism sidecars). Null for v1 tables. */
+  /** R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/v2/<rev>) holding the active v2 compiled artifacts (events.parquet, observations.parquet, surveyed.bin, column-stats.json, diagnostics.json, and optional organism sidecars). Null for v1 tables. */
   derivedProductRemote?: Maybe<Scalars['String']>;
   /** Monotonic compile revision for v2 derived products (0 until first v2 compile). Incremented on each compileV2 run so R2 artifacts live under an immutable prefix. */
   derivedProductRevision: Scalars['Int'];
@@ -10334,7 +10334,7 @@ export type OverlayDataTable = Node & {
   effortMarkerValues: Array<Maybe<Scalars['String']>>;
   /** Rows to ignore. Code name: excluded_values. JSON object of column name to values whose rows are left out of replicates, observations, and effort. */
   excludedValues: Scalars['JSON'];
-  /** v2 JSON array of compound row-exclusion rules ({ id, label?, conditions: [{ column, op, values }] }) dropped before replicate aggregation during compileV2. */
+  /** v2 JSON array of compound row-exclusion rules ({ id, label?, conditions: [{ column, op, values?, value?, min?, max?, caseInsensitive? }] }) dropped before replicate aggregation during compileV2. */
   exclusionRules: Scalars['JSON'];
   /** Custom display labels for filter columns, keyed by original column name. Empty or missing keys use the column name. */
   filterColumnLabels?: Maybe<Scalars['JSON']>;
@@ -10375,7 +10375,7 @@ export type OverlayDataTable = Node & {
   /** Columns that must appear as filters when this table is displayed on the map. End users can change the filter values but cannot remove these filters. */
   requiredFilterColumns?: Maybe<Array<Maybe<Scalars['String']>>>;
   rowCount: Scalars['Int'];
-  /** v2 JSON array of sentinel rules ({ column, values, action: "zero" | "exclude" }) classifying effort-marker and sentinel rows during compileV2. */
+  /** v2 JSON array of sentinel rules ({ id, label?, column, values, effect: "zero" | "null", caseInsensitive? }) classifying effort-marker and aborted-event rows during compileV2. */
   sentinelRules: Scalars['JSON'];
   /** Original uploaded CSV filename preserved for admin download (served via originalCsvUrl with ?download=<source_csv_filename>). Null when the original CSV was not stored. */
   sourceCsvFilename?: Maybe<Scalars['String']>;
@@ -10386,7 +10386,7 @@ export type OverlayDataTable = Node & {
   /** Subject column. Code name: subject_column. Names what each row is an observation of. organism.column must equal this when organism enrichment is set. */
   subjectColumn?: Maybe<Scalars['String']>;
   tableOfContentsItemId: Scalars['Int'];
-  /** R2 object URI for the uploaded taxonomy/species lookup CSV (taxon-source.csv) joined against subject_column during v2 compiles. Managed independently of observation table reprocessing. */
+  /** R2 object URI for the persisted normalized taxonomy lookup table (taxon/taxon-source.parquet) joined against subject_column during v2 compiles. Managed independently of observation table reprocessing. */
   taxonSourceRemote?: Maybe<Scalars['String']>;
   /**
    * Temporal metadata for this data table: coverage, resolution, row

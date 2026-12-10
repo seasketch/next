@@ -7,8 +7,10 @@ WORKDIR /usr/app
 COPY package.json package-lock.json ./
 COPY packages/data-tables-handler ./packages/data-tables-handler
 COPY packages/geostats-types ./packages/geostats-types
+COPY packages/data-tables ./packages/data-tables
 RUN npm install --no-audit --no-fund \
  && npm run build --workspace=@seasketch/geostats-types \
+ && npm run build --workspace=@seasketch/data-tables \
  && npm run build --workspace=data-tables-handler
 
 FROM public.ecr.aws/lambda/nodejs:24
