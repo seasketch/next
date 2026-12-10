@@ -1,24 +1,26 @@
 import type { SupportedTypes } from "../uploadPipelineShared";
 
 /**
- * ogrinfo labels the GeoParquet driver `Parquet`. Match that line rather than
- * the word anywhere in the summary, so a layer attribute named "parquet"
- * cannot change the detected format.
+ * Match the driver ogrinfo actually opened, not a word anywhere in the
+ * summary. A `.geojson` path or a field named "GeoJSON" must not hide an
+ * Esri JSON file, and a field named "parquet" must not change the format.
  */
 export function vectorTypeFromOgrInfo(ogrInfo: string): SupportedTypes | null {
-  if (/GeoJSON/.test(ogrInfo)) {
-    return "GeoJSON";
+  const driver = ogrInfo.match(/using driver `([^']+)'/)?.[1];
+  switch (driver) {
+    case "GeoJSON":
+      return "GeoJSON";
+    case "ESRIJSON":
+      return "EsriJSON";
+    case "FlatGeobuf":
+      return "FlatGeobuf";
+    case "ESRI Shapefile":
+      return "ZippedShapefile";
+    case "Parquet":
+      return "GeoParquet";
+    default:
+      return null;
   }
-  if (/FlatGeobuf/.test(ogrInfo)) {
-    return "FlatGeobuf";
-  }
-  if (/ESRI Shapefile/.test(ogrInfo)) {
-    return "ZippedShapefile";
-  }
-  if (/driver `Parquet'/.test(ogrInfo)) {
-    return "GeoParquet";
-  }
-  return null;
 }
 
 export function ogrInfoHasNoGeometry(ogrInfo: string): boolean {

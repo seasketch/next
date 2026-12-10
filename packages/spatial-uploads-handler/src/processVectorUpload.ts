@@ -27,13 +27,14 @@ import {
   isPiiClassifierConfigured,
 } from "./aiUploadNotes";
 import { convertDelimitedToGeoJSON } from "./formats/delimited";
-import type { DelimitedUploadProcessingOptions } from "./spatialUploadsHandlerTypes";
-import { ogrInfoHasMeasuredGeometry } from "./vectorGeometryType";
+import { esriJsonSrsDecision } from "./formats/esrijson";
 import {
   geoparquetSrsDecision,
   ogrInfoHasNoGeometry,
   vectorTypeFromOgrInfo,
 } from "./formats/geoparquet";
+import type { DelimitedUploadProcessingOptions } from "./spatialUploadsHandlerTypes";
+import { ogrInfoHasMeasuredGeometry } from "./vectorGeometryType";
 
 const DELIMITED_EXTENSIONS = new Set([".csv", ".tsv", ".txt"]);
 
@@ -406,7 +407,9 @@ export async function processVectorUpload(options: {
   const srsDecision =
     type === "GeoParquet"
       ? geoparquetSrsDecision(ogrInfo, isCorrectProjection)
-      : { assumeWgs84: false as const };
+      : type === "EsriJSON"
+        ? esriJsonSrsDecision(ogrInfo)
+        : { assumeWgs84: false as const };
   if ("error" in srsDecision) {
     throw new Error(srsDecision.error);
   }

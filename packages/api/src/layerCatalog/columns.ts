@@ -82,6 +82,7 @@ const RASTER_SOURCE_TYPES = new Set([
 const UPLOADED_FILE_TYPE_LABELS: Record<string, string> = {
   ZippedShapefile: "Shapefile",
   GeoJSON: "GeoJSON",
+  EsriJSON: "Esri JSON",
   FlatGeobuf: "FlatGeobuf",
   CSV: "CSV",
   GeoTIFF: "GeoTIFF",

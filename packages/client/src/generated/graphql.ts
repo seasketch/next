@@ -3447,6 +3447,7 @@ export type DataUploadOutput = Node & {
 
 export enum DataUploadOutputType {
   Csv = 'CSV',
+  EsriJson = 'ESRI_JSON',
   FlatGeobuf = 'FLAT_GEOBUF',
   GeoJson = 'GEO_JSON',
   GeoParquet = 'GEO_PARQUET',

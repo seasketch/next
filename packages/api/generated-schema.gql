@@ -4198,6 +4198,7 @@ type DataUploadOutput implements Node {
 
 enum DataUploadOutputType {
   CSV
+  ESRI_JSON
   FLAT_GEOBUF
   GEO_JSON
   GEO_PARQUET

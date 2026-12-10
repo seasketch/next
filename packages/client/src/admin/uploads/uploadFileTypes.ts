@@ -15,7 +15,7 @@ export const SUPPORTED_SPATIAL_FORMATS: {
 }[] = [
   {
     id: "geojson",
-    label: "GeoJSON",
+    label: "GeoJSON / Esri JSON",
     extensions: ".geojson, .json",
     tag: "JSON",
   },

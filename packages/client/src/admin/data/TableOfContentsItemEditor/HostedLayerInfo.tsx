@@ -289,6 +289,8 @@ export function humanizeSourceType(type: DataUploadOutputType) {
       return "CSV";
     case DataUploadOutputType.GeoParquet:
       return "GeoParquet";
+    case DataUploadOutputType.EsriJson:
+      return "Esri JSON";
     default:
       return type;
   }
