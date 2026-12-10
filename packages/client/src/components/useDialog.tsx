@@ -13,7 +13,11 @@ import TextInput from "./TextInput";
 import Spinner from "./Spinner";
 
 export default function useDialog() {
-  const context = useContext(UseDialogContext);
+  // Dialog methods only call setState. Depending on the whole context value
+  // rebuilt alert/confirm/prompt whenever the dialog opened, and any effect
+  // that listed those methods and then called them looped until React threw
+  // "Maximum update depth exceeded".
+  const { setState } = useContext(UseDialogContext);
   return useMemo(
     () => ({
       /**
@@ -21,13 +25,13 @@ export default function useDialog() {
        * Hacky thing used to force a re-render of the dialog when providing
        * inputs within a dialog that rely on external state. Use with caution.
        */
-      setState: context.setState,
+      setState,
       makeChoice: (options: {
         title: string;
         choices: ReactNode[];
       }): Promise<number | false> => {
         return new Promise((resolve, reject) => {
-          context.setState({
+          setState({
             type: "choice",
             message: options.title,
             open: true,
@@ -39,7 +43,7 @@ export default function useDialog() {
         });
       },
       loadingMessage: (message: string) => {
-        context.setState({
+        setState({
           type: "loading",
           open: true,
           message: null,
@@ -48,13 +52,13 @@ export default function useDialog() {
         });
         return {
           hideLoadingMessage: () => {
-            context.setState(ResetState);
+            setState(ResetState);
           },
           updateLoadingMessage: (
             message: string | ReactNode,
             complete?: boolean
           ) => {
-            context.setState((prev) => {
+            setState((prev) => {
               return {
                 ...prev,
                 open: true,
@@ -75,7 +79,7 @@ export default function useDialog() {
         icon?: "alert" | "delete";
         placeholder?: string;
       }) => {
-        context.setState({
+        setState({
           type: "prompt",
           open: true,
           message: options.message,
@@ -94,7 +98,7 @@ export default function useDialog() {
         }
       ) => {
         return new Promise((resolve, reject) => {
-          context.setState({
+          setState({
             type: "alert",
             open: true,
             message: message,
@@ -116,7 +120,7 @@ export default function useDialog() {
         }
       ): Promise<boolean> => {
         return new Promise((resolve, reject) => {
-          context.setState({
+          setState({
             type: "confirm",
             open: true,
             description: options?.description,
@@ -139,7 +143,7 @@ export default function useDialog() {
         onCancel?: () => void;
         primaryButtonText?: string;
       }) => {
-        context.setState({
+        setState({
           type: "confirm",
           open: true,
           description: options.description,
@@ -153,7 +157,7 @@ export default function useDialog() {
         });
       },
     }),
-    [context]
+    [setState]
   );
 }
 
