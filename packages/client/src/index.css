@@ -18370,6 +18370,10 @@ input[type="checkbox"][indeterminate="true"]:checked {
     padding:2.5rem
   }
 
+  .xl\:p-5{
+    padding:1.25rem
+  }
+
   .xl\:pl-8{
     padding-left:2rem
   }
@@ -18507,6 +18511,10 @@ input[type="checkbox"][indeterminate="true"]:checked {
 
   .\31\.5xl\:flex-row{
     flex-direction:row
+  }
+
+  .\31\.5xl\:p-10{
+    padding:2.5rem
   }
 }
 

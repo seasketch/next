@@ -65,6 +65,14 @@ export const defaultStyle = {
 };
 
 /**
+ * Viewport width at or below which surveys switch to the stacked / fullscreen
+ * map workflow. Covers phones and portrait tablets up to 900px wide (e.g.
+ * iPad 9.7"-Pro 11", Galaxy Tab A9+/S9/S9+) so portrait tablet users are not
+ * forced to digitize inside a narrow map strip next to a wide sidebar.
+ */
+export const SURVEY_SMALL_MEDIA_QUERY = "(max-width: 900px)";
+
+/**
  * Calculates the appearance of a given page of the survey based on the theme
  * settings of the current form element + those that preceeded it if it does not
  * have its own settings.
@@ -79,7 +87,7 @@ export function useCurrentStyle(
   current: FormElementDetailsFragment | undefined,
   stage: number
 ): ComputedFormElementStyle {
-  const isSmall = useMediaQuery("(max-width: 767px)");
+  const isSmall = useMediaQuery(SURVEY_SMALL_MEDIA_QUERY);
   let unsplashAuthorName: string | undefined;
   let unsplashAuthorUrl: string | undefined;
   if (!formElements || !current || formElements.length === 0) {

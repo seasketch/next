@@ -142,7 +142,7 @@ const ComboBox: FormElementComponent<ComboBoxProps, ComboBoxValue> = (
 
   const input = (
     <div
-      className={`sm:w-96 mb-4 mt-4 relative w-full ${
+      className={`sm:w-96 max-w-full mb-4 mt-4 relative w-full ${
         style.isSmall && "hidden"
       }`}
     >
@@ -169,7 +169,7 @@ const ComboBox: FormElementComponent<ComboBoxProps, ComboBoxValue> = (
       >
         <input
           spellCheck={false}
-          className={`border-0 focus:ring-0 flex-1 p-2 px-3 ring-0 outline-none rounded-l bg-transparent  ${
+          className={`border-0 focus:ring-0 flex-1 min-w-0 p-2 px-3 ring-0 outline-none rounded-l bg-transparent  ${
             selectedOption?.label === inputValue
               ? "text-black"
               : "text-gray-500"

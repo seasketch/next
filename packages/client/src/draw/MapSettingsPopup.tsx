@@ -26,6 +26,7 @@ import { SketchGeometryType } from "../generated/graphql";
 import { FormElementLayoutContext } from "../surveys/SurveyAppLayout";
 import { MeasureControlContext, MeasureControlLockId } from "../MeasureControl";
 import useDialog from "../components/useDialog";
+import { useMediaQuery } from "beautiful-react-hooks";
 import useIsSuperuser from "../useIsSuperuser";
 
 type PopupPosition = "top" | "bottom";
@@ -73,7 +74,10 @@ const MapSettingsPopup: FunctionComponent<{
     }
   }, [handleScroll, scrollable]);
 
-  const { isSmall } = useContext(FormElementLayoutContext).style;
+  // Match the Tailwind `sm:` (640px) breakpoint used on the dialog container so
+  // portrait tablets (640-900px) anchor the popover to the button instead of
+  // losing coordinates when `style.isSmall` is true.
+  const isPhoneWidth = useMediaQuery("(max-width: 639px)");
 
   const [left, top, right, bottom] = useMemo(() => {
     const anchorClientRect = anchor?.getBoundingClientRect() || {
@@ -140,7 +144,7 @@ const MapSettingsPopup: FunctionComponent<{
               e.stopPropagation();
             }}
             style={{
-              ...(isSmall
+              ...(isPhoneWidth
                 ? { maxHeight: "80vh" }
                 : { left, bottom, top, right }),
             }}

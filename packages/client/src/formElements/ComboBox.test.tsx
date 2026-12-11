@@ -63,3 +63,12 @@ test("searching", async () => {
   expect(screen.getByText("Banana")).toBeInTheDocument();
   expect(screen.queryAllByText("Apple").length).toBe(0);
 });
+
+test("constrains width inside narrow sidebars", () => {
+  const { container } = render(<ComboBox {...(makeArgs({}) as any)} />);
+  const wrapper = container.querySelector(".sm\\:w-96");
+  expect(wrapper).not.toBeNull();
+  expect(wrapper?.className).toContain("max-w-full");
+  const textbox = screen.getByRole("textbox");
+  expect(textbox.className).toContain("min-w-0");
+});

@@ -101,6 +101,11 @@ export const SurveyAppLayout: React.FunctionComponent<{
   }, []);
 
   const min = style.isSmall ? windowSize.width || 390 : 480;
+  // Allow the map sidebar to narrow below 480px on intermediate screens
+  // (tablet landscape, iPad Pro 12.9" portrait, Chromebooks) so the 1fr/2fr
+  // split holds down to 1050px and the map keeps ~65%+ of the viewport down to
+  // 901px, while >=1440px desktops remain unchanged at >=480px.
+  const mapSidebarMin = style.isSmall ? windowSize.width || 390 : 350;
 
   // eslint-disable-next-line i18next/no-literal-string
   let grid: string;
@@ -149,7 +154,7 @@ export const SurveyAppLayout: React.FunctionComponent<{
       grid = `
         [row0-start] "sidebar-header map" min-content [row0-end]
         [row1-start] "content map" auto [row1-end]
-        / minmax(${min}px, 1fr) 2fr
+        / minmax(${mapSidebarMin}px, 1fr) 2fr
       `;
       break;
     case FormElementLayout.MapSidebarRight:
@@ -157,7 +162,7 @@ export const SurveyAppLayout: React.FunctionComponent<{
       grid = `
         [row0-start] "map sidebar-header" min-content [row0-end]
         [row1-start] "map content" auto [row1-end]
-        / 2fr minmax(${min}px, 1fr)
+        / 2fr minmax(${mapSidebarMin}px, 1fr)
       `;
       navPosition =
         "fixed bottom-3 left-96 md:bottom-6 md:right-6 lg:bottom-10 lg:right-10";
@@ -208,11 +213,14 @@ export const SurveyAppLayout: React.FunctionComponent<{
     style.layout === FormElementLayout.MapSidebarLeft ||
     style.layout === FormElementLayout.MapFullscreen;
 
+  const isMapSidebarLayout =
+    style.layout === FormElementLayout.MapSidebarLeft ||
+    style.layout === FormElementLayout.MapSidebarRight;
+
   let scrollContentArea =
     style.layout === FormElementLayout.Left ||
     style.layout === FormElementLayout.Right ||
-    style.layout === FormElementLayout.MapSidebarLeft ||
-    style.layout === FormElementLayout.MapSidebarRight;
+    isMapSidebarLayout;
 
   const content = (
     <FormElementLayoutContext.Provider value={layoutContext}>
@@ -254,15 +262,15 @@ export const SurveyAppLayout: React.FunctionComponent<{
                 style={{
                   gridArea: "content",
                 }}
-                className={`relative md:flex md:flex-col ${
-                  scrollContentArea && "overflow-y-auto"
-                } max-w-screen p-3 lg:p-5 xl:p-10 2xl:p-14 3xl:p-20 ${centerIsh} ${
-                  style.textClass
-                } ${
+                className={`relative ${
                   style.layout === FormElementLayout.MapFullscreen
                     ? "hidden"
-                    : ""
-                }`}
+                    : "md:flex md:flex-col"
+                } ${scrollContentArea && "overflow-y-auto"} max-w-screen ${
+                  isMapSidebarLayout
+                    ? "p-3 lg:p-4 xl:p-5 1.5xl:p-10 2xl:p-14 3xl:p-20"
+                    : "p-3 lg:p-5 xl:p-10 2xl:p-14 3xl:p-20"
+                } ${centerIsh} ${style.textClass}`}
               >
                 {scrollContentArea && (
                   <div
