@@ -34,7 +34,11 @@ export function* walkMetricWidgetNodes(
           widgetType,
           dependencies: metricDependenciesForWidgetAttrs(t, attrs),
           componentSettings:
-            (attrs.componentSettings as Record<string, unknown>) || {},
+            attrs.componentSettings &&
+            typeof attrs.componentSettings === "object" &&
+            !Array.isArray(attrs.componentSettings)
+              ? (attrs.componentSettings as Record<string, unknown>)
+              : {},
           walkIndex,
         };
       }

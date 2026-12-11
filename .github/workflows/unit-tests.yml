@@ -103,7 +103,37 @@ jobs:
         working-directory: ./packages/client
         run: |
           npx graphql-codegen --config codegen.yml
-          git diff --exit-code ./src/generated/graphql.ts
+          git diff --exit-code ./src/generated/graphql.ts ./src/generated/queries.ts
+
+  repo-invariants:
+    name: Check repository invariants
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ".nvmrc"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run repository invariant checks and tests
+        run: npm run check:invariants && npm run test:invariants
+
+  test-pmtiles-server:
+    name: Test PMTiles / Data Tables Server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ".nvmrc"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run pmtiles-server tests
+        run: npm test --workspace overlay-data-server
 
   generated-css:
     name: Check generated Tailwind CSS

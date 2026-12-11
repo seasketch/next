@@ -68,6 +68,14 @@ export type WidgetExporterInput = {
   t: TFunction;
 };
 
+/**
+ * Contract for report widget CSV/JSON exporters (enforced by registryContract.test.ts):
+ * - Reuse shared calculation/formatting helpers from the widget rather than duplicating logic.
+ * - Emit `scope: "collection"` for aggregate/single-sketch subject rows and `scope: "sketch"`
+ *   only for per-child rows when `subject.isCollection` is true.
+ * - Export all available fields/statistics even when UI `componentSettings` hide display columns.
+ * - Handle empty metrics and malformed/missing `componentSettings` fields without throwing.
+ */
 export type WidgetExporter = (
   input: WidgetExporterInput,
 ) => WidgetExportSection[];
