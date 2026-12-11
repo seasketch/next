@@ -1,6 +1,8 @@
 import {
   DataTableV2Config,
   ExclusionRule,
+  isExclusionRule,
+  isSentinelRule,
   parseExclusionRules,
   parseSentinelRules,
   SentinelRule,
@@ -11,8 +13,13 @@ import {
 import {
   DataTablesColumnStats,
   isTemporalInfo,
+  nativePrecisionFromSourceColumns,
   TemporalInfo,
 } from "@seasketch/geostats-types";
+import {
+  configFromForm,
+  DataTableTemporalFormState,
+} from "../dataTableTemporalForm";
 import {
   OverlayDataTableDetailsFragment,
   OverlayDataTableWithinReplicateOp,
@@ -295,8 +302,74 @@ export function extractPendingDraftFromJob(
   };
 }
 
-/** Convert current draft into the `DataTableV2Config` passed to `previewOverlayDataTableCoverage`. */
-export function draftToAuthoringConfig(
+/**
+ * Build the draft's `temporal` setting from the date-column form. Returns
+ * `null` while the form is incomplete (a mode is chosen but its columns are
+ * not), which the pipeline treats the same as a table without dates.
+ *
+ * `coverage` is a placeholder for tables that had no dates before; the
+ * compile step recomputes it from the parsed survey dates.
+ */
+export function temporalFromForm(
+  form: DataTableTemporalFormState,
+  existing: TemporalInfo | null
+): TemporalInfo | null {
+  if (form.mode === "none") return null;
+  const cfg = configFromForm(form);
+  if (!cfg) return null;
+  const native = nativePrecisionFromSourceColumns(cfg.sourceColumns);
+  return {
+    version: 1,
+    granularity: "row",
+    coverage: existing?.coverage ?? {
+      kind: "interval",
+      start: "1970",
+      end: "2026",
+      precision: native,
+    },
+    nativeResolution: native,
+    defaultViewResolution: cfg.defaultViewResolution ?? native,
+    supportedViewResolutions: cfg.supportedViewResolutions,
+    mapping: {
+      type: "row",
+      startColumn: "_when_start",
+      endColumn: "_when_end",
+      sourceColumns: cfg.sourceColumns,
+    },
+    authoredBy: "admin",
+  };
+}
+
+/**
+ * Rules that are still being filled in: a "rows to leave out" rule with a
+ * condition that has no value yet, or a placeholder-code rule with no codes.
+ * The server rejects a config that contains one.
+ */
+export function unfinishedRules(
+  draft: Pick<DataTableV2Draft, "exclusionRules" | "sentinelRules">
+): { exclusionRuleIds: string[]; sentinelRuleIds: string[] } {
+  // Typed as plain boolean checks: used as type guards, a failed check would
+  // narrow an already-typed rule to `never`.
+  const exclusionRuleIsFinished: (rule: unknown) => boolean = isExclusionRule;
+  const sentinelRuleIsFinished: (rule: unknown) => boolean = isSentinelRule;
+  return {
+    exclusionRuleIds: draft.exclusionRules
+      .filter((rule) => !exclusionRuleIsFinished(rule))
+      .map((rule) => rule.id),
+    sentinelRuleIds: draft.sentinelRules
+      .filter((rule) => !sentinelRuleIsFinished(rule))
+      .map((rule) => rule.id),
+  };
+}
+
+/**
+ * Config sent to the live preview. Leaves out settings that only change how
+ * the table is presented (unit name, filter labels and visibility, rule
+ * labels), so editing them does not re-run an analysis that takes several
+ * seconds on large tables. Unfinished rules are left out too, so the preview
+ * keeps working while a rule is being typed.
+ */
+export function draftToPreviewConfig(
   draft: DataTableV2Draft,
   table: Pick<OverlayDataTableDetailsFragment, "joinColumn" | "overlayJoinColumn">
 ): DataTableV2Config {
@@ -307,20 +380,16 @@ export function draftToAuthoringConfig(
     subjectColumn: draft.subjectColumn,
     observationDetailColumns: draft.observationDetailColumns,
     additionalReplicateIdentifiers: draft.additionalReplicateIdentifiers,
-    replicateLabel: draft.replicateLabel || "replicate",
-    replicateLabelCustom:
-      draft.replicateLabel === "custom" && draft.replicateLabelCustom.trim()
-        ? draft.replicateLabelCustom.trim()
-        : null,
     withinReplicateOp: draft.withinReplicateOp,
     zeroPopulationMode: draft.zeroPopulationMode,
-    sentinelRules: draft.sentinelRules,
-    exclusionRules: draft.exclusionRules,
+    sentinelRules: draft.sentinelRules
+      .filter(isSentinelRule)
+      .map(({ label, ...rule }) => rule),
+    exclusionRules: draft.exclusionRules
+      .filter(isExclusionRule)
+      .map(({ label, ...rule }) => rule),
     nodataValues: draft.nodataValues,
     temporal: draft.temporal,
-    hiddenFilterColumns: draft.hiddenFilterColumns,
-    requiredFilterColumns: draft.requiredFilterColumns,
-    filterColumnLabels: draft.filterColumnLabels,
   };
 }
 

@@ -3,120 +3,168 @@ import {
   AuthoringCoverageSummary,
   TimelineResolution,
 } from "@seasketch/data-tables";
-import { RefreshIcon } from "@heroicons/react/outline";
+import { CheckIcon } from "@radix-ui/react-icons";
 import Spinner from "../../../../../components/Spinner";
-import DataTableDropFunnel from "./DataTableDropFunnel";
+import Callout from "../components/Callout";
+import { secondaryButtonClassName } from "../components/fieldStyles";
+import { ConfigTab, PreviewStatus } from "../previewInsights";
+import PreviewIssues from "./PreviewIssues";
+import PreviewSummary from "./PreviewSummary";
 import SiteTimeMatrixAndTimeline from "./SiteTimeMatrixAndTimeline";
-import SubjectChecklistsPanel from "./SubjectChecklistsPanel";
-import SecondaryDiagnosticsDrawer from "./SecondaryDiagnosticsDrawer";
+import SpeciesChecklistPanel from "./SpeciesChecklistPanel";
 
+/**
+ * Last step of the workflow: what the table will contain with the settings
+ * chosen on the other tabs. Recomputed whenever a setting changes.
+ */
 export default function DataTablePreviewTab({
   summary,
-  loading,
-  error,
-  unitSingular,
-  unitPlural,
-  hasSubjectColumn,
+  status,
+  unit,
+  units,
+  hasSpeciesColumn,
+  hasDates,
+  ruleNames,
+  tabLabels,
   preferredResolution,
   onChangeResolution,
   dimensionColumn,
   dimensionColumnOptions,
   onChangeDimensionColumn,
-  onRefresh,
-  onMarkAsEmptySurveyCode,
-  onExcludeSubjectCode,
-  onAddReplicateIdentifier,
-  onAddObservationDetailColumn,
+  onRetry,
+  onGoToTab,
+  onMarkAsNothingSeenCode,
+  onLeaveOutSpecies,
 }: {
   summary: AuthoringCoverageSummary | null;
-  loading: boolean;
-  error?: string | null;
-  unitSingular: string;
-  unitPlural: string;
-  hasSubjectColumn: boolean;
+  status: PreviewStatus;
+  unit: string;
+  units: string;
+  hasSpeciesColumn: boolean;
+  hasDates: boolean;
+  ruleNames: Record<string, string>;
+  tabLabels: Record<ConfigTab, string>;
   preferredResolution: TimelineResolution | undefined;
   onChangeResolution: (res: TimelineResolution) => void;
   dimensionColumn: string | null;
   dimensionColumnOptions: string[];
   onChangeDimensionColumn: (col: string | null) => void;
-  onRefresh: () => void;
-  onMarkAsEmptySurveyCode?: (code: string) => void;
-  onExcludeSubjectCode?: (code: string) => void;
-  onAddReplicateIdentifier?: (column: string) => void;
-  onAddObservationDetailColumn?: (column: string) => void;
+  onRetry: () => void;
+  onGoToTab: (tab: ConfigTab) => void;
+  onMarkAsNothingSeenCode?: (code: string) => void;
+  onLeaveOutSpecies?: (code: string) => void;
 }) {
   const { t } = useTranslation("admin:data");
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2 text-xs text-gray-500">
-        <div>
+    <div className="space-y-6" aria-busy={status.pending}>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <p className="max-w-3xl text-sm text-gray-500">
           {t(
-            "Live preview computed directly from your uploaded source table using your current unsaved settings."
+            "What the table will contain when you save, worked out from the uploaded file and the settings on the other tabs. It updates whenever you change a setting."
           )}
-        </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-        >
-          <RefreshIcon
-            className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
-          />
-          <span>{loading ? t("Updating preview…") : t("Refresh preview")}</span>
-        </button>
+        </p>
+        {summary && (
+          <div
+            role="status"
+            className="flex shrink-0 items-center gap-2 text-sm text-gray-500"
+          >
+            {status.pending ? (
+              <>
+                <Spinner />
+                <span>{t("Updating preview…")}</span>
+              </>
+            ) : status.error ? null : (
+              <>
+                <CheckIcon className="h-4 w-4 text-emerald-600" />
+                <span>{t("Up to date")}</span>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
-      {error && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
-          <div className="font-medium">{t("Preview could not be loaded")}</div>
-          <div className="mt-0.5">{error}</div>
-        </div>
+      {status.error && !status.pending && (
+        <Callout
+          level="error"
+          title={t("The preview could not be updated")}
+          action={
+            <button
+              type="button"
+              onClick={onRetry}
+              className={secondaryButtonClassName}
+            >
+              {t("Try again")}
+            </button>
+          }
+        >
+          <p>{status.error}</p>
+          {summary && (
+            <p className="mt-1">
+              {t("The results below are from before your last change.")}
+            </p>
+          )}
+        </Callout>
       )}
 
-      {!summary && loading && (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-gray-200 bg-gray-50 py-14 text-sm text-gray-500 gap-2">
-          <Spinner />
-          <span>{t("Analyzing uploaded table…")}</span>
+      {!summary && status.pending && (
+        <div
+          role="status"
+          className="flex flex-col items-center justify-center gap-3 rounded-md border border-gray-200 bg-gray-50 px-4 py-16 text-center"
+        >
+          <Spinner large />
+          <div className="text-sm font-medium text-gray-900">
+            {t("Analyzing the uploaded file…")}
+          </div>
+          <div className="text-sm text-gray-500">
+            {t("Large files can take up to a minute.")}
+          </div>
         </div>
       )}
 
       {summary && (
         <div
-          className={`space-y-4 transition-opacity ${
-            loading ? "opacity-65" : "opacity-100"
+          className={`space-y-8 transition-opacity ${
+            status.pending ? "opacity-60" : "opacity-100"
           }`}
         >
-          <DataTableDropFunnel summary={summary} unitPlural={unitPlural} />
+          <PreviewIssues
+            summary={summary}
+            unit={unit}
+            units={units}
+            tabLabels={tabLabels}
+            onGoToTab={onGoToTab}
+          />
+
+          <PreviewSummary
+            summary={summary}
+            units={units}
+            hasSpeciesColumn={hasSpeciesColumn}
+            hasDates={hasDates}
+            ruleNames={ruleNames}
+          />
 
           <SiteTimeMatrixAndTimeline
             summary={summary}
-            unitPlural={unitPlural}
-            hasSubjectColumn={hasSubjectColumn}
+            unitPlural={units}
+            hasSubjectColumn={hasSpeciesColumn}
             preferredResolution={preferredResolution}
             onChangeResolution={onChangeResolution}
             dimensionColumn={dimensionColumn}
             dimensionColumnOptions={dimensionColumnOptions}
             onChangeDimensionColumn={onChangeDimensionColumn}
+            onOpenSurveyDates={() => onGoToTab("dates")}
           />
 
-          {hasSubjectColumn && (
-            <SubjectChecklistsPanel
+          {hasSpeciesColumn && (
+            <SpeciesChecklistPanel
               summary={summary}
-              unitPlural={unitPlural}
-              onMarkAsEmptySurveyCode={onMarkAsEmptySurveyCode}
-              onExcludeSubjectCode={onExcludeSubjectCode}
+              unit={unit}
+              units={units}
+              onMarkAsNothingSeenCode={onMarkAsNothingSeenCode}
+              onLeaveOutSpecies={onLeaveOutSpecies}
             />
           )}
-
-          <SecondaryDiagnosticsDrawer
-            summary={summary}
-            unitSingular={unitSingular}
-            unitPlural={unitPlural}
-            onAddReplicateIdentifier={onAddReplicateIdentifier}
-            onAddObservationDetailColumn={onAddObservationDetailColumn}
-          />
         </div>
       )}
     </div>

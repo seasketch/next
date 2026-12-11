@@ -4,8 +4,9 @@ import {
   OverlayDataTableWithinReplicateOp,
   OverlayDataTableZeroPopulationMode,
 } from "../../../../generated/graphql";
+import { emptyDataTableTemporalForm } from "../dataTableTemporalForm";
 import {
-  draftToAuthoringConfig,
+  draftToPreviewConfig,
   draftToSaveInput,
   extractPendingDraftFromJob,
   initDraftFromTable,
@@ -13,6 +14,8 @@ import {
   shortPluralUnitLabel,
   shortSingularUnitLabel,
   singularUnitLabel,
+  temporalFromForm,
+  unfinishedRules,
 } from "./draftState";
 
 function baseTable(
@@ -112,7 +115,7 @@ describe("DataTableConfigModal draftState", () => {
     expect(draft.exclusionRules).toHaveLength(0);
   });
 
-  it("serializes draft to SaveOverlayDataTableV2ConfigInput and AuthoringConfig", () => {
+  it("serializes a draft to the save input and the preview config", () => {
     const table = baseTable({ derivedProductVersion: 1 });
     const draft = initDraftFromTable(table);
     draft.withinReplicateOp = "mean";
@@ -125,10 +128,138 @@ describe("DataTableConfigModal draftState", () => {
       OverlayDataTableZeroPopulationMode.FilteredSubjectsOnly
     );
 
-    const authoring = draftToAuthoringConfig(draft, table);
-    expect(authoring.joinColumn).toBe("site");
-    expect(authoring.withinReplicateOp).toBe("mean");
-    expect(authoring.zeroPopulationMode).toBe("filtered_subjects_only");
+    const previewConfig = draftToPreviewConfig(draft, table);
+    expect(previewConfig.joinColumn).toBe("site");
+    expect(previewConfig.withinReplicateOp).toBe("mean");
+    expect(previewConfig.zeroPopulationMode).toBe("filtered_subjects_only");
+  });
+
+  it("keeps the preview config unchanged by presentation-only edits", () => {
+    const table = baseTable({ derivedProductVersion: 1 });
+    const draft = initDraftFromTable(table);
+    const before = JSON.stringify(draftToPreviewConfig(draft, table));
+
+    const relabelled = {
+      ...draft,
+      name: "Renamed",
+      description: "New description",
+      replicateLabel: "custom",
+      replicateLabelCustom: "dive",
+      hiddenFilterColumns: ["zone"],
+      requiredFilterColumns: ["sex"],
+      filterColumnLabels: { sex: "Sex of fish" },
+      sentinelRules: draft.sentinelRules.map((rule) => ({
+        ...rule,
+        label: "Renamed code rule",
+      })),
+      exclusionRules: draft.exclusionRules.map((rule) => ({
+        ...rule,
+        label: "Renamed exclusion rule",
+      })),
+    };
+    expect(JSON.stringify(draftToPreviewConfig(relabelled, table))).toBe(
+      before
+    );
+
+    // A change to what is counted does change it.
+    const recounted = { ...draft, withinReplicateOp: "mean" as const };
+    expect(JSON.stringify(draftToPreviewConfig(recounted, table))).not.toBe(
+      before
+    );
+  });
+
+  it("leaves unfinished rules out of the preview config and reports them", () => {
+    const table = baseTable({ derivedProductVersion: 1 });
+    const draft = initDraftFromTable(table);
+    const before = JSON.stringify(draftToPreviewConfig(draft, table));
+    expect(unfinishedRules(draft)).toEqual({
+      exclusionRuleIds: [],
+      sentinelRuleIds: [],
+    });
+
+    // A rule as it looks right after "Add rule": a column, but no values yet.
+    const halfTyped = {
+      ...draft,
+      exclusionRules: [
+        ...draft.exclusionRules,
+        {
+          id: "new-exclusion",
+          label: "",
+          conditions: [{ column: "campus", op: "in" as const, values: [] }],
+        },
+      ],
+      sentinelRules: [
+        ...draft.sentinelRules,
+        {
+          id: "new-codes",
+          column: "classcode",
+          values: [],
+          effect: "zero" as const,
+        },
+      ],
+    };
+    expect(unfinishedRules(halfTyped)).toEqual({
+      exclusionRuleIds: ["new-exclusion"],
+      sentinelRuleIds: ["new-codes"],
+    });
+    expect(JSON.stringify(draftToPreviewConfig(halfTyped, table))).toBe(
+      before
+    );
+
+    // Once it has a value it is sent.
+    const finished = {
+      ...halfTyped,
+      exclusionRules: halfTyped.exclusionRules.map((rule) =>
+        rule.id === "new-exclusion"
+          ? {
+              ...rule,
+              conditions: [
+                { column: "campus", op: "in" as const, values: ["VRG"] },
+              ],
+            }
+          : rule
+      ),
+    };
+    expect(unfinishedRules(finished).exclusionRuleIds).toEqual([]);
+    expect(
+      draftToPreviewConfig(finished, table).exclusionRules.map((r) => r.id)
+    ).toContain("new-exclusion");
+  });
+
+  it("builds temporal settings only once the date form is complete", () => {
+    const empty = emptyDataTableTemporalForm();
+    expect(temporalFromForm(empty, null)).toBeNull();
+
+    // A layout chosen without a column is not yet usable.
+    expect(temporalFromForm({ ...empty, mode: "instant" }, null)).toBeNull();
+    expect(temporalFromForm({ ...empty, mode: "components" }, null)).toBeNull();
+    expect(
+      temporalFromForm(
+        { ...empty, mode: "span", spanStartColumn: "start_date" },
+        null
+      )
+    ).toBeNull();
+
+    const temporal = temporalFromForm(
+      {
+        ...empty,
+        mode: "components",
+        yearColumn: "year",
+        monthColumn: "month",
+        defaultViewResolution: "year",
+        supportedViewResolutions: ["year", "month"],
+      },
+      null
+    );
+    expect(temporal?.granularity).toBe("row");
+    expect(temporal?.nativeResolution).toBe("month");
+    expect(temporal?.defaultViewResolution).toBe("year");
+    expect(temporal?.mapping).toEqual({
+      type: "row",
+      startColumn: "_when_start",
+      endColumn: "_when_end",
+      sourceColumns: { kind: "components", year: "year", month: "month" },
+    });
   });
 
   it("extracts pending draft from a failed compile_v2 job defensively", () => {

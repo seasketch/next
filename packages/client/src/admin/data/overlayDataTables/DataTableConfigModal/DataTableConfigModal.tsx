@@ -6,11 +6,7 @@ import {
   TimelineResolution,
 } from "@seasketch/data-tables";
 import { DataTablesColumnStats } from "@seasketch/geostats-types";
-import {
-  CheckCircleIcon,
-  ExclamationCircleIcon,
-  RefreshIcon,
-} from "@heroicons/react/outline";
+import { ArrowRightIcon } from "@radix-ui/react-icons";
 import {
   JobDetailsFragment,
   OverlayDataTableDetailsFragment,
@@ -18,38 +14,62 @@ import {
   usePreviewOverlayDataTableCoverageQuery,
   useSaveOverlayDataTableV2ConfigMutation,
 } from "../../../../generated/graphql";
+import Badge from "../../../../components/Badge";
 import Modal from "../../../../components/Modal";
 import Spinner from "../../../../components/Spinner";
 import { withHostedDownloadAuth } from "../../../../dataLayers/tilesAuth";
 import { isInternalWhenColumn } from "../../../../dataLayers/dataTableQueryApi";
+import {
+  DataTableTemporalFormState,
+  formStateFromTemporal,
+} from "../dataTableTemporalForm";
 import { useTrackOverlayDataTableJob } from "../useDataTableReprocessJob";
+import Callout from "./components/Callout";
+import ConfigTabStrip, {
+  ConfigTabDefinition,
+} from "./components/ConfigTabStrip";
+import { secondaryButtonClassName } from "./components/fieldStyles";
 import {
   DataTableV2Draft,
-  draftToAuthoringConfig,
+  draftToPreviewConfig,
   draftToSaveInput,
   extractPendingDraftFromJob,
   initDraftFromTable,
   shortPluralUnitLabel,
   shortSingularUnitLabel,
+  temporalFromForm,
+  unfinishedRules,
 } from "./draftState";
+import {
+  ConfigTab,
+  countIssues,
+  distinctWarnings,
+  PreviewStatus,
+  worstIssueByTab,
+} from "./previewInsights";
 import DataTablePreviewTab from "./preview/DataTablePreviewTab";
-import BasicsDisplaySection from "./sections/BasicsDisplaySection";
-import TimeSection from "./sections/TimeSection";
+import BasicsSection from "./sections/BasicsSection";
 import DataCleaningSection from "./sections/DataCleaningSection";
+import MapFiltersSection from "./sections/MapFiltersSection";
 import SamplingUnitsSection from "./sections/SamplingUnitsSection";
-import SpeciesZerosSentinelsSection from "./sections/SpeciesZerosSentinelsSection";
-import TaxonomySection from "./sections/TaxonomySection";
-
-type ConfigTab =
-  | "preview"
-  | "basics"
-  | "time"
-  | "cleaning"
-  | "sampling"
-  | "species"
-  | "taxonomy";
+import SpeciesSection from "./sections/SpeciesSection";
+import SurveyDatesSection from "./sections/SurveyDatesSection";
 
 export type DataTableConfigModalJob = JobDetailsFragment;
+
+/** Configure first, preview last. */
+const TAB_ORDER: ConfigTab[] = [
+  "basics",
+  "dates",
+  "sampling",
+  "species",
+  "cleaning",
+  "filters",
+  "preview",
+];
+
+/** Pause after the last change before recomputing the preview. */
+const PREVIEW_DEBOUNCE_MS = 700;
 
 export default function DataTableConfigModal({
   table,
@@ -77,13 +97,18 @@ export default function DataTableConfigModal({
     [table, columnStats]
   );
   const [draft, setDraft] = useState<DataTableV2Draft>(initialDraft);
-  const [activeTab, setActiveTab] = useState<ConfigTab>("preview");
+  // The date-column form lives here, outside the draft, so a half-finished
+  // choice (a layout picked but no column yet) survives switching tabs.
+  const [temporalForm, setTemporalForm] = useState<DataTableTemporalFormState>(
+    () => formStateFromTemporal(initialDraft.temporal)
+  );
+  const [activeTab, setActiveTab] = useState<ConfigTab>("basics");
   const [preferredResolution, setPreferredResolution] = useState<
     TimelineResolution | undefined
   >(undefined);
   const [dimensionColumn, setDimensionColumn] = useState<string | null>(null);
   const [dismissedRestoreBanner, setDismissedRestoreBanner] = useState(false);
-  const [dismissedV1Banner, setDismissedV1Banner] = useState(false);
+  const [dismissedUpgradeBanner, setDismissedUpgradeBanner] = useState(false);
   const tabBodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -92,7 +117,6 @@ export default function DataTableConfigModal({
     }
   }, [activeTab]);
 
-  // Track a compile job started from this modal session
   const [submittedJobId, setSubmittedJobId] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -101,37 +125,57 @@ export default function DataTableConfigModal({
   const [saveV2Config, { loading: submittingSave }] =
     useSaveOverlayDataTableV2ConfigMutation();
 
+  // Any edit retires the last save's outcome, good or bad.
   const patchDraft = useCallback((patch: Partial<DataTableV2Draft>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
     setSavedSuccess(false);
+    setSaveError(null);
   }, []);
 
-  // Debounce draft config sent to previewOverlayDataTableCoverage (~450ms)
-  const authoringConfig = useMemo(
-    () => draftToAuthoringConfig(draft, table),
+  const handleTemporalFormChange = useCallback(
+    (next: DataTableTemporalFormState) => {
+      setTemporalForm(next);
+      setDraft((prev) => ({
+        ...prev,
+        temporal: temporalFromForm(next, prev.temporal),
+      }));
+      setSavedSuccess(false);
+      setSaveError(null);
+    },
+    []
+  );
+
+  // ---------------------------------------------------------------------
+  // Live preview. It is requested for every change to a setting that
+  // affects the numbers, whichever tab is open, so the Preview tab and the
+  // "With these settings" panels on the other tabs stay current.
+  // ---------------------------------------------------------------------
+  const previewConfig = useMemo(
+    () => draftToPreviewConfig(draft, table),
     [draft, table]
   );
-  const [debouncedConfig, setDebouncedConfig] = useState(authoringConfig);
-  const debounceTimer = useRef<number | null>(null);
+  const previewKey = useMemo(
+    () => JSON.stringify(previewConfig),
+    [previewConfig]
+  );
+  const [requested, setRequested] = useState({
+    key: previewKey,
+    config: previewConfig,
+  });
+  const latestPreviewConfig = useRef(previewConfig);
+  latestPreviewConfig.current = previewConfig;
 
   useEffect(() => {
-    if (debounceTimer.current) {
-      window.clearTimeout(debounceTimer.current);
-    }
-    debounceTimer.current = window.setTimeout(() => {
-      setDebouncedConfig(authoringConfig);
-    }, 450);
-    return () => {
-      if (debounceTimer.current) {
-        window.clearTimeout(debounceTimer.current);
-      }
-    };
-  }, [authoringConfig]);
+    const timer = window.setTimeout(() => {
+      setRequested({ key: previewKey, config: latestPreviewConfig.current });
+    }, PREVIEW_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [previewKey]);
 
   const previewQuery = usePreviewOverlayDataTableCoverageQuery({
     variables: {
       tableId: table.id,
-      config: debouncedConfig,
+      config: requested.config,
       preferredResolution: preferredResolution ?? null,
       maxTimelineColumns: 120,
       siteMatrixDimensionColumn: dimensionColumn ?? null,
@@ -140,19 +184,29 @@ export default function DataTableConfigModal({
     notifyOnNetworkStatusChange: true,
   });
 
-  // Preserve last valid preview while refreshing so visuals don't flash empty
-  const [lastValidPreview, setLastValidPreview] =
-    useState<AuthoringCoverageSummary | null>(null);
-
+  // Keep showing the last result while a newer one is computed.
+  const [preview, setPreview] = useState<AuthoringCoverageSummary | null>(
+    null
+  );
   useEffect(() => {
     const raw = previewQuery.data?.previewOverlayDataTableCoverage;
     if (isAuthoringCoverageSummary(raw)) {
-      setLastValidPreview(raw);
+      setPreview(raw);
     }
   }, [previewQuery.data]);
 
+  const previewPending = previewQuery.loading || requested.key !== previewKey;
+  const previewErrorMessage = previewQuery.error?.message ?? null;
+  const previewStatus: PreviewStatus = useMemo(
+    () => ({ pending: previewPending, error: previewErrorMessage }),
+    [previewPending, previewErrorMessage]
+  );
+
   const recoverableDraft = useMemo(() => {
-    if (dismissedRestoreBanner || !lastFailedCompileJob?.overlayDataTableUpload) {
+    if (
+      dismissedRestoreBanner ||
+      !lastFailedCompileJob?.overlayDataTableUpload
+    ) {
       return null;
     }
     return extractPendingDraftFromJob(
@@ -161,44 +215,42 @@ export default function DataTableConfigModal({
     );
   }, [dismissedRestoreBanner, lastFailedCompileJob, initialDraft]);
 
-  // Watch active / submitted compile job transitions
-  const watchedJob = useMemo(() => {
-    if (activeJob) return activeJob;
-    return null;
-  }, [activeJob]);
-
-  const isCompiling =
+  // ---------------------------------------------------------------------
+  // Saving starts a background job that rebuilds the table.
+  // ---------------------------------------------------------------------
+  const watchedJob = activeJob ?? null;
+  const isRebuilding =
     submittingSave ||
     watchedJob?.state === ProjectBackgroundJobState.Queued ||
     watchedJob?.state === ProjectBackgroundJobState.Running;
 
-  const sawCompilingRef = useRef(false);
+  const sawRebuildRef = useRef(false);
   useEffect(() => {
     if (
       watchedJob?.state === ProjectBackgroundJobState.Queued ||
       watchedJob?.state === ProjectBackgroundJobState.Running
     ) {
-      sawCompilingRef.current = true;
+      sawRebuildRef.current = true;
       return;
     }
-    if (!submittedJobId && !sawCompilingRef.current) return;
+    if (!submittedJobId && !sawRebuildRef.current) return;
 
     if (watchedJob?.state === ProjectBackgroundJobState.Complete) {
-      sawCompilingRef.current = false;
+      sawRebuildRef.current = false;
       setSubmittedJobId(null);
       setSaveError(null);
       setSavedSuccess(true);
       onSaved?.();
     } else if (watchedJob?.state === ProjectBackgroundJobState.Failed) {
-      sawCompilingRef.current = false;
+      sawRebuildRef.current = false;
       setSubmittedJobId(null);
       setSaveError(
         watchedJob.errorMessage ||
-          t("Compilation failed. Your unsaved settings are preserved below.")
+          t("The table could not be rebuilt. Your settings are still here.")
       );
-    } else if (sawCompilingRef.current && !watchedJob) {
-      // Job finished and rolled off the active list
-      sawCompilingRef.current = false;
+    } else if (sawRebuildRef.current && !watchedJob) {
+      // The job finished and dropped off the list of active jobs.
+      sawRebuildRef.current = false;
       setSubmittedJobId(null);
       setSavedSuccess(true);
       onSaved?.();
@@ -209,15 +261,32 @@ export default function DataTableConfigModal({
     setSaveError(null);
     setSavedSuccess(false);
     if (!draft.name.trim()) {
-      setSaveError(t("Please enter a table name before saving."));
+      setSaveError(t("Give the table a name before saving."));
       setActiveTab("basics");
       return;
     }
     if (draft.visualizationColumns.length === 0) {
-      setSaveError(
-        t("Select at least one measurement column in Basics & Display.")
-      );
+      setSaveError(t("Select at least one measurement before saving."));
       setActiveTab("basics");
+      return;
+    }
+    const unfinished = unfinishedRules(draft);
+    if (unfinished.exclusionRuleIds.length > 0) {
+      setSaveError(
+        t(
+          "A rule under “Rows to leave out” is not finished. Complete or remove it before saving."
+        )
+      );
+      setActiveTab("cleaning");
+      return;
+    }
+    if (unfinished.sentinelRuleIds.length > 0) {
+      setSaveError(
+        t(
+          "A rule under “Codes that are not species” has no codes. Add a code or remove the rule before saving."
+        )
+      );
+      setActiveTab("species");
       return;
     }
     try {
@@ -236,13 +305,15 @@ export default function DataTableConfigModal({
     }
   };
 
-  // One-click draft actions from Preview tab
-  const handleMarkAsEmptySurveyCode = useCallback(
+  // ---------------------------------------------------------------------
+  // One-click fixes offered next to preview findings.
+  // ---------------------------------------------------------------------
+  const handleMarkAsNothingSeenCode = useCallback(
     (code: string) => {
-      const col = draft.subjectColumn;
-      if (!col) return;
+      const column = draft.subjectColumn;
+      if (!column) return;
       const existingIdx = draft.sentinelRules.findIndex(
-        (r) => r.column === col && r.effect === "zero"
+        (r) => r.column === column && r.effect === "zero"
       );
       if (existingIdx >= 0) {
         const existing = draft.sentinelRules[existingIdx];
@@ -260,8 +331,8 @@ export default function DataTableConfigModal({
             {
               // eslint-disable-next-line i18next/no-literal-string
               id: `sentinel-${Date.now()}`,
-              label: t("Empty-survey codes"),
-              column: col,
+              label: "",
+              column,
               values: [code],
               effect: "zero",
             },
@@ -269,21 +340,21 @@ export default function DataTableConfigModal({
         });
       }
     },
-    [draft.subjectColumn, draft.sentinelRules, patchDraft, t]
+    [draft.subjectColumn, draft.sentinelRules, patchDraft]
   );
 
-  const handleExcludeSubjectCode = useCallback(
+  const handleLeaveOutSpecies = useCallback(
     (code: string) => {
-      const col = draft.subjectColumn;
-      if (!col) return;
+      const column = draft.subjectColumn;
+      if (!column) return;
       patchDraft({
         exclusionRules: [
           ...draft.exclusionRules,
           {
             // eslint-disable-next-line i18next/no-literal-string
             id: `exclude-${code}-${Date.now()}`,
-            label: t("Exclude {{code}}", { code }),
-            conditions: [{ column: col, op: "in", values: [code] }],
+            label: t("Leave out {{code}}", { code }),
+            conditions: [{ column, op: "in", values: [code] }],
           },
         ],
       });
@@ -291,16 +362,16 @@ export default function DataTableConfigModal({
     [draft.subjectColumn, draft.exclusionRules, patchDraft, t]
   );
 
-  const handleAddReplicateIdentifier = useCallback(
-    (col: string) => {
-      if (draft.additionalReplicateIdentifiers.includes(col)) return;
+  const handleAddUnitIdentifier = useCallback(
+    (column: string) => {
+      if (draft.additionalReplicateIdentifiers.includes(column)) return;
       patchDraft({
         additionalReplicateIdentifiers: [
           ...draft.additionalReplicateIdentifiers,
-          col,
+          column,
         ],
         observationDetailColumns: draft.observationDetailColumns.filter(
-          (c) => c !== col
+          (c) => c !== column
         ),
       });
     },
@@ -312,12 +383,12 @@ export default function DataTableConfigModal({
   );
 
   const handleAddObservationDetailColumn = useCallback(
-    (col: string) => {
-      if (draft.observationDetailColumns.includes(col)) return;
+    (column: string) => {
+      if (draft.observationDetailColumns.includes(column)) return;
       patchDraft({
-        observationDetailColumns: [...draft.observationDetailColumns, col],
+        observationDetailColumns: [...draft.observationDetailColumns, column],
         additionalReplicateIdentifiers:
-          draft.additionalReplicateIdentifiers.filter((c) => c !== col),
+          draft.additionalReplicateIdentifiers.filter((c) => c !== column),
       });
     },
     [
@@ -327,15 +398,16 @@ export default function DataTableConfigModal({
     ]
   );
 
-  const unitSingular = shortSingularUnitLabel(
+  const unit = shortSingularUnitLabel(
     draft.replicateLabel,
     draft.replicateLabelCustom
   );
-  const unitPlural = shortPluralUnitLabel(
+  const units = shortPluralUnitLabel(
     draft.replicateLabel,
     draft.replicateLabelCustom
   );
 
+  // Low-cardinality text columns that can color the coverage chart.
   const dimensionColumnOptions = useMemo(() => {
     if (!Array.isArray(columnStats?.columns)) return [];
     return columnStats.columns
@@ -366,308 +438,340 @@ export default function DataTableConfigModal({
     );
   }, [table.originalCsvUrl, accessToken]);
 
-  const blockingErrorCount = (lastValidPreview?.warnings ?? []).filter(
-    (w) => w.severity === "error"
-  ).length;
-  const warningCount = (lastValidPreview?.warnings ?? []).filter(
-    (w) => w.severity === "warning"
-  ).length;
+  const ruleNames = useMemo(() => {
+    const names: Record<string, string> = {};
+    for (const rule of draft.exclusionRules) {
+      if (rule.label) names[rule.id] = rule.label;
+    }
+    return names;
+  }, [draft.exclusionRules]);
 
-  const tabs: Array<{ id: ConfigTab; label: string; badge?: number }> = [
-    {
-      id: "preview",
-      label: t("Preview"),
-      badge: blockingErrorCount + warningCount || undefined,
-    },
-    { id: "basics", label: t("Basics & Display") },
-    { id: "time", label: t("Time") },
-    { id: "cleaning", label: t("Data Cleaning") },
-    { id: "sampling", label: t("Sampling Units") },
-    { id: "species", label: t("Species, Zeros & Codes") },
-    { id: "taxonomy", label: t("Taxonomy") },
-  ];
+  const tabLabels: Record<ConfigTab, string> = {
+    basics: t("Basics"),
+    dates: t("Survey dates"),
+    sampling: t("Sampling units"),
+    species: t("Species and zeros"),
+    cleaning: t("Data cleaning"),
+    filters: t("Map filters"),
+    preview: t("Preview"),
+  };
 
+  const previewWarnings = preview ? distinctWarnings(preview) : [];
+  const issueCounts = countIssues(previewWarnings);
+  const issuesToShow = issueCounts.errors + issueCounts.warnings;
+  const issueByTab = worstIssueByTab(previewWarnings);
+
+  const tabs: ConfigTabDefinition[] = TAB_ORDER.map((id) => {
+    if (id === "preview") {
+      return {
+        id,
+        label: tabLabels[id],
+        adornment: previewPending ? (
+          <Spinner mini />
+        ) : previewErrorMessage ? (
+          <Badge variant="error">{t("Failed")}</Badge>
+        ) : issuesToShow > 0 ? (
+          <Badge variant={issueCounts.errors > 0 ? "error" : "warning"}>
+            {issuesToShow}
+          </Badge>
+        ) : undefined,
+      };
+    }
+    return {
+      id,
+      label: tabLabels[id],
+      issue: issueByTab[id],
+      issueTitle: t("The preview found something to check on this tab"),
+    };
+  });
+
+  const nextTab = TAB_ORDER[TAB_ORDER.indexOf(activeTab) + 1];
   const version = table.derivedProductVersion ?? 0;
+  const hasDates = Boolean(draft.temporal);
 
   return (
     <Modal
       tipyTop
       scrollable
-      panelClassName="!max-w-6xl w-[94vw] h-[88vh] flex flex-col"
-      bodyClassName="flex-1 min-h-0 flex flex-col px-6 py-4 overflow-hidden"
+      panelClassName="!max-w-5xl w-[94vw] h-[88vh] flex flex-col"
+      bodyClassName="flex-1 min-h-0 flex flex-col overflow-hidden"
       onRequestClose={onClose}
       title={
-        <div className="flex flex-wrap items-center gap-2">
-          <span>{draft.name || table.name}</span>
-          {version === 0 && (
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-900">
-              {t("Needs configuration — hidden from map users")}
-            </span>
-          )}
-          {version === 1 && (
-            <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-900">
-              {t("Upgrading from v1")}
-            </span>
-          )}
-          {version >= 2 && (
-            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-900">
-              {t("v2 · rev {{rev}}", {
-                rev: table.derivedProductRevision ?? 1,
-              })}
-            </span>
-          )}
+        <div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span>{draft.name || table.name}</span>
+            {version === 0 && (
+              <Badge variant="warning">
+                {t("Not visible to map users yet")}
+              </Badge>
+            )}
+            {version >= 2 && (
+              <Badge variant="secondary">
+                {t("Revision {{revision}}", {
+                  revision: table.derivedProductRevision ?? 1,
+                })}
+              </Badge>
+            )}
+          </div>
+          <div className="-mb-4 mt-2">
+            <ConfigTabStrip
+              tabs={tabs}
+              activeTab={activeTab}
+              onChange={setActiveTab}
+            />
+          </div>
         </div>
       }
       footer={[
         {
-          label: isCompiling ? t("Dismiss (runs in background)") : t("Close"),
+          label: isRebuilding ? t("Close (keeps running)") : t("Close"),
           onClick: onClose,
         },
         {
-          label: isCompiling
-            ? t("Compiling…")
+          label: isRebuilding
+            ? t("Rebuilding table…")
             : saveError
-              ? t("Retry Save")
+              ? t("Try saving again")
               : version === 1
-                ? t("Save & Upgrade to v2")
-                : t("Save & Compile"),
+                ? t("Save and upgrade")
+                : t("Save"),
           variant: "primary",
-          disabled: isCompiling,
-          loading: isCompiling,
+          disabled: isRebuilding,
+          loading: isRebuilding,
           onClick: handleSave,
         },
       ]}
     >
-      <div className="flex flex-col flex-1 min-h-0 w-full min-w-0 space-y-3">
-        {/* Version 1 upgrade info banner */}
-        {version === 1 && !savedSuccess && !dismissedV1Banner && (
-          <div className="flex items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11px] text-blue-950">
-            <span>
+      {(recoverableDraft ||
+        isRebuilding ||
+        saveError ||
+        savedSuccess ||
+        (version === 1 && !dismissedUpgradeBanner) ||
+        version === 0) && (
+        <div className="shrink-0 space-y-3 px-6 pt-4">
+          {version === 0 && !savedSuccess && !isRebuilding && (
+            <Callout level="info">
               {t(
-                "Current v1 settings are loaded below. Refine rules and inspect Preview freely — the live v1 table stays untouched until Save & compilation finishes."
+                "Map users cannot see this table until it is saved. Work through the tabs, check the Preview, then save."
               )}
-            </span>
-            <button
-              type="button"
-              onClick={() => setDismissedV1Banner(true)}
-              className="shrink-0 text-blue-700 hover:text-blue-900 font-medium"
-            >
-              {t("Dismiss")}
-            </button>
-          </div>
-        )}
+            </Callout>
+          )}
 
-        {/* Recover last failed draft banner */}
-        {recoverableDraft && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-            <div>
-              <span className="font-semibold mr-1">
-                {t("Last save did not complete.")}
-              </span>
-              <span>
-                {lastFailedCompileJob?.errorMessage ||
-                  t("You can restore your previous unsaved settings.")}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setDraft(recoverableDraft);
-                  setDismissedRestoreBanner(true);
-                }}
-                className="rounded border border-amber-400 bg-white px-2.5 py-1 text-xs font-medium text-amber-950 hover:bg-amber-100"
-              >
-                {t("Restore last failed draft")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setDismissedRestoreBanner(true)}
-                className="text-amber-800 hover:underline"
-              >
-                {t("Dismiss")}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Inline compile progress banner */}
-        {isCompiling && (
-          <div className="flex items-center justify-between gap-3 rounded-md border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs text-blue-950">
-            <div className="flex items-center gap-2.5">
-              <Spinner mini />
-              <div>
-                <div className="font-semibold">
-                  {t("Compiling data table…")}
-                </div>
-                <div className="text-blue-800">
-                  {watchedJob?.progressMessage ||
-                    t(
-                      "Building map artifacts in the background. You may safely close this modal and keep working."
-                    )}
-                </div>
-              </div>
-            </div>
-            {typeof watchedJob?.progress === "number" && (
-              <span className="font-mono font-semibold tabular-nums">
-                {Math.round(watchedJob.progress * 100)}%
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Save success banner */}
-        {savedSuccess && !isCompiling && (
-          <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950">
-            <CheckCircleIcon className="h-4 w-4 text-emerald-600 shrink-0" />
-            <span>
-              {t("Saved & ready. Map layers now use the compiled v2 table.")}
-            </span>
-          </div>
-        )}
-
-        {/* Save error banner (draft preserved) */}
-        {saveError && !isCompiling && (
-          <div className="flex items-start justify-between gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-950">
-            <div className="flex items-start gap-2">
-              <ExclamationCircleIcon className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-semibold">{t("Save failed")}</div>
-                <div>{saveError}</div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleSave}
-              className="inline-flex items-center gap-1 rounded border border-red-300 bg-white px-2 py-1 text-xs font-medium text-red-800 hover:bg-red-100 shrink-0"
-            >
-              <RefreshIcon className="h-3.5 w-3.5" />
-              <span>{t("Retry Save")}</span>
-            </button>
-          </div>
-        )}
-
-        {/* Tab strip */}
-        <div className="flex flex-wrap gap-1 border-b border-gray-200 pb-2">
-          {tabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  active
-                    ? "bg-primary-50 text-primary-900 ring-1 ring-primary-300"
-                    : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
-                }`}
-              >
-                <span>{tab.label}</span>
-                {tab.badge !== undefined && tab.badge > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                      blockingErrorCount > 0
-                        ? "bg-red-100 text-red-800"
-                        : "bg-amber-100 text-amber-900"
-                    }`}
+          {version === 1 &&
+            !savedSuccess &&
+            !isRebuilding &&
+            !dismissedUpgradeBanner && (
+              <Callout
+                level="info"
+                action={
+                  <button
+                    type="button"
+                    onClick={() => setDismissedUpgradeBanner(true)}
+                    className={secondaryButtonClassName}
                   >
-                    {tab.badge}
-                  </span>
+                    {t("Dismiss")}
+                  </button>
+                }
+              >
+                {t(
+                  "These settings were carried over from the table as map users see it now. Nothing changes for them until you save and the rebuild finishes."
                 )}
-              </button>
-            );
-          })}
-        </div>
+              </Callout>
+            )}
 
-        {/* Tab body */}
-        <div
-          ref={tabBodyRef}
-          className="flex-1 min-h-0 overflow-y-auto pr-1 pb-2"
-        >
-          {activeTab === "preview" && (
-            <DataTablePreviewTab
-              summary={lastValidPreview}
-              loading={previewQuery.loading}
-              error={previewQuery.error?.message ?? null}
-              unitSingular={unitSingular}
-              unitPlural={unitPlural}
-              hasSubjectColumn={Boolean(draft.subjectColumn)}
-              preferredResolution={preferredResolution}
-              onChangeResolution={setPreferredResolution}
-              dimensionColumn={dimensionColumn}
-              dimensionColumnOptions={dimensionColumnOptions}
-              onChangeDimensionColumn={setDimensionColumn}
-              onRefresh={() => {
-                setDebouncedConfig(authoringConfig);
-                void previewQuery.refetch();
-              }}
-              onMarkAsEmptySurveyCode={handleMarkAsEmptySurveyCode}
-              onExcludeSubjectCode={handleExcludeSubjectCode}
-              onAddReplicateIdentifier={handleAddReplicateIdentifier}
-              onAddObservationDetailColumn={handleAddObservationDetailColumn}
-            />
+          {recoverableDraft && (
+            <Callout
+              level="warning"
+              title={t("Your last save did not finish")}
+              action={
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraft(recoverableDraft);
+                      setTemporalForm(
+                        formStateFromTemporal(recoverableDraft.temporal)
+                      );
+                      setDismissedRestoreBanner(true);
+                    }}
+                    className={secondaryButtonClassName}
+                  >
+                    {t("Restore those settings")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedRestoreBanner(true)}
+                    className={secondaryButtonClassName}
+                  >
+                    {t("Dismiss")}
+                  </button>
+                </>
+              }
+            >
+              {lastFailedCompileJob?.errorMessage ||
+                t("The settings you tried to save can be restored.")}
+            </Callout>
           )}
 
-          {activeTab === "basics" && (
-            <BasicsDisplaySection
-              draft={draft}
-              onChange={patchDraft}
-              joinColumn={table.joinColumn}
-              columnStats={columnStats}
-              originalCsvHref={originalCsvHref}
-              sourceCsvFilename={table.sourceCsvFilename}
-            />
+          {isRebuilding && (
+            <Callout
+              level="info"
+              icon={<Spinner mini />}
+              title={
+                typeof watchedJob?.progress === "number"
+                  ? t("Rebuilding the table… {{percent}}%", {
+                      percent: Math.round(watchedJob.progress * 100),
+                    })
+                  : t("Rebuilding the table…")
+              }
+            >
+              {watchedJob?.progressMessage ||
+                t(
+                  "This runs in the background. You can close this window and keep working; map users see the new version when it finishes."
+                )}
+            </Callout>
           )}
 
-          {activeTab === "time" && (
-            <TimeSection
-              draft={draft}
-              onChange={patchDraft}
-              columnStats={columnStats}
-            />
+          {savedSuccess && !isRebuilding && (
+            <Callout level="success">
+              {t("Saved. Map users now see the table with these settings.")}
+            </Callout>
           )}
 
-          {activeTab === "cleaning" && (
-            <DataCleaningSection
-              draft={draft}
-              onChange={patchDraft}
-              columnStats={columnStats}
-              preview={lastValidPreview}
-            />
-          )}
-
-          {activeTab === "sampling" && (
-            <SamplingUnitsSection
-              draft={draft}
-              onChange={patchDraft}
-              joinColumn={table.joinColumn}
-              columnStats={columnStats}
-            />
-          )}
-
-          {activeTab === "species" && (
-            <SpeciesZerosSentinelsSection
-              draft={draft}
-              onChange={patchDraft}
-              joinColumn={table.joinColumn}
-              columnStats={columnStats}
-              preview={lastValidPreview}
-            />
-          )}
-
-          {activeTab === "taxonomy" && (
-            <TaxonomySection
-              tableId={table.id}
-              tableOfContentsItemId={tableOfContentsItemId}
-              taxonSourceRemote={table.taxonSourceRemote}
-              draft={draft}
-              onChange={patchDraft}
-              onTaxonUpdated={() => {
-                void previewQuery.refetch();
-              }}
-            />
+          {saveError && !isRebuilding && (
+            <Callout
+              level="error"
+              title={t("The table was not saved")}
+              action={
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  className={secondaryButtonClassName}
+                >
+                  {t("Try saving again")}
+                </button>
+              }
+            >
+              {saveError}
+            </Callout>
           )}
         </div>
+      )}
+
+      <div
+        ref={tabBodyRef}
+        role="tabpanel"
+        className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
+      >
+        {activeTab === "basics" && (
+          <BasicsSection
+            draft={draft}
+            onChange={patchDraft}
+            joinColumn={table.joinColumn}
+            overlayJoinColumn={table.overlayJoinColumn}
+            columnStats={columnStats}
+            originalCsvHref={originalCsvHref}
+            sourceCsvFilename={table.sourceCsvFilename}
+          />
+        )}
+
+        {activeTab === "dates" && (
+          <SurveyDatesSection
+            form={temporalForm}
+            onFormChange={handleTemporalFormChange}
+            columnStats={columnStats}
+            preview={preview}
+            previewStatus={previewStatus}
+          />
+        )}
+
+        {activeTab === "sampling" && (
+          <SamplingUnitsSection
+            draft={draft}
+            onChange={patchDraft}
+            joinColumn={table.joinColumn}
+            columnStats={columnStats}
+            preview={preview}
+            previewStatus={previewStatus}
+            onAddUnitIdentifier={handleAddUnitIdentifier}
+            onAddObservationDetailColumn={handleAddObservationDetailColumn}
+          />
+        )}
+
+        {activeTab === "species" && (
+          <SpeciesSection
+            draft={draft}
+            onChange={patchDraft}
+            joinColumn={table.joinColumn}
+            columnStats={columnStats}
+            preview={preview}
+            previewStatus={previewStatus}
+            tableId={table.id}
+            tableOfContentsItemId={tableOfContentsItemId}
+            taxonSourceRemote={table.taxonSourceRemote}
+            onTaxonUpdated={() => {
+              void previewQuery.refetch();
+            }}
+          />
+        )}
+
+        {activeTab === "cleaning" && (
+          <DataCleaningSection
+            draft={draft}
+            onChange={patchDraft}
+            columnStats={columnStats}
+            preview={preview}
+            previewStatus={previewStatus}
+          />
+        )}
+
+        {activeTab === "filters" && (
+          <MapFiltersSection
+            draft={draft}
+            onChange={patchDraft}
+            joinColumn={table.joinColumn}
+            columnStats={columnStats}
+          />
+        )}
+
+        {activeTab === "preview" && (
+          <DataTablePreviewTab
+            summary={preview}
+            status={previewStatus}
+            unit={unit}
+            units={units}
+            hasSpeciesColumn={Boolean(draft.subjectColumn)}
+            hasDates={hasDates}
+            ruleNames={ruleNames}
+            tabLabels={tabLabels}
+            preferredResolution={preferredResolution}
+            onChangeResolution={setPreferredResolution}
+            dimensionColumn={dimensionColumn}
+            dimensionColumnOptions={dimensionColumnOptions}
+            onChangeDimensionColumn={setDimensionColumn}
+            onRetry={() => {
+              void previewQuery.refetch();
+            }}
+            onGoToTab={setActiveTab}
+            onMarkAsNothingSeenCode={handleMarkAsNothingSeenCode}
+            onLeaveOutSpecies={handleLeaveOutSpecies}
+          />
+        )}
+
+        {nextTab && (
+          <div className="mt-8 flex justify-end border-t border-gray-200 pt-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab(nextTab)}
+              className={secondaryButtonClassName}
+            >
+              <span>
+                {t("Continue to {{tab}}", { tab: tabLabels[nextTab] })}
+              </span>
+              <ArrowRightIcon className="h-4 w-4" />
+            </button>
+          </div>
+        )}
       </div>
     </Modal>
   );

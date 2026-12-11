@@ -6,8 +6,13 @@ import {
   TimelineResolution,
 } from "@seasketch/data-tables";
 import { capitalizeUnit } from "../draftState";
+import { linkButtonClassName, selectClassName } from "../components/fieldStyles";
+import { datedPeriods, formatCount } from "../previewInsights";
 
-type HistogramMetric = "replicates" | "observations" | "sites";
+/** Horizontal padding and border of the card that holds the plots (`p-4` plus a 1px border). */
+const CHART_CARD_INSET = 34;
+
+/** What the bars and grid cells count. */
 type MatrixMetric = "replicates" | "observations" | "checklist";
 
 const DIMENSION_PALETTE = [
@@ -39,6 +44,11 @@ function lerpColor(t: number, mode: MatrixMetric): string {
   return `rgb(${r},${g},${b})`;
 }
 
+/**
+ * Where and when surveys happened: a bar chart of survey effort over time
+ * above a grid of sites (ordered along the coast) by time period, sharing
+ * one time axis.
+ */
 export default function SiteTimeMatrixAndTimeline({
   summary,
   unitPlural,
@@ -48,6 +58,7 @@ export default function SiteTimeMatrixAndTimeline({
   dimensionColumn,
   dimensionColumnOptions,
   onChangeDimensionColumn,
+  onOpenSurveyDates,
 }: {
   summary: AuthoringCoverageSummary;
   unitPlural: string;
@@ -57,9 +68,9 @@ export default function SiteTimeMatrixAndTimeline({
   dimensionColumn: string | null;
   dimensionColumnOptions: string[];
   onChangeDimensionColumn: (col: string | null) => void;
+  onOpenSurveyDates: () => void;
 }) {
   const { t } = useTranslation("admin:data");
-  const [histMetric, setHistMetric] = useState<HistogramMetric>("replicates");
   const [matrixMetric, setMatrixMetric] = useState<MatrixMetric>("replicates");
   const [hoveredCell, setHoveredCell] = useState<{
     siteIdx: number;
@@ -84,8 +95,8 @@ export default function SiteTimeMatrixAndTimeline({
   const hasDimension =
     Boolean(summary.siteMatrix.dimensionColumn) && dimensionValues.length > 0;
 
-  const leftAxisWidth = 148;
-  const histHeight = 84;
+  const leftAxisWidth = 176;
+  const histHeight = 96;
   const rowHeight = useMemo(() => {
     if (sites.length <= 25) return 14;
     if (sites.length <= 60) return 9;
@@ -98,19 +109,22 @@ export default function SiteTimeMatrixAndTimeline({
     Math.min(540, Math.ceil(sites.length * rowHeight))
   );
 
-  // Measure available width so histogram + matrix align 1:1 on the exact same x-axis
+  // Measure the width left for the plots so the bar chart and grid share one
+  // time axis. The chart is only mounted once there are time periods, so
+  // re-measure when that changes.
+  const hasDatedPeriods = datedPeriods(periods).length > 0;
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const update = () => {
-      const w = el.clientWidth - leftAxisWidth - 8;
+      const w = el.clientWidth - leftAxisWidth - CHART_CARD_INSET;
       if (w > 180) setPlotWidth(w);
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [hasDatedPeriods]);
 
   // Index cells by `${siteIdx}:${periodIdx}` for O(1) hover lookup & aggregated stats
   const cellLookup = useMemo(() => {
@@ -254,30 +268,37 @@ export default function SiteTimeMatrixAndTimeline({
     unmatchedStartIdx,
   ]);
 
+  // "Species looked for" has no meaningful total across sites, so the bars
+  // fall back to sampling units for that view.
+  const histMetric: "replicates" | "observations" =
+    effectiveMatrixMetric === "observations" ? "observations" : "replicates";
+
   const histMax = useMemo(() => {
     let m = 1;
     for (const p of periods) {
       const v =
-        histMetric === "replicates"
-          ? p.replicateCount
-          : histMetric === "observations"
-            ? p.observationCount
-            : p.siteCount;
+        histMetric === "observations" ? p.observationCount : p.replicateCount;
       if (v > m) m = v;
     }
     return m;
   }, [periods, histMetric]);
 
   const unitCap = capitalizeUnit(unitPlural);
-  const orientationLabel =
-    summary.siteMatrix.orientation === "north-south"
-      ? t("Ordered North → South")
-      : t("Ordered West → East");
+  const resolutionLabels: Record<TimelineResolution, string> = {
+    day: t("Day"),
+    week: t("Week"),
+    month: t("Month"),
+    quarter: t("Quarter"),
+    year: t("Year"),
+  };
 
   const labelStep = Math.max(1, Math.ceil(periods.length / 10));
   const siteTicks = useMemo(() => {
     if (sites.length === 0) return [];
-    const maxLabels = Math.min(sites.length, Math.max(6, Math.floor(matrixHeight / 20)));
+    const maxLabels = Math.min(
+      sites.length,
+      Math.max(6, Math.floor(matrixHeight / 24))
+    );
     const step = Math.max(1, Math.floor(sites.length / maxLabels));
     const ticks: Array<{ idx: number; label: string; unmatched: boolean }> = [];
     for (let i = 0; i < sites.length; i += step) {
@@ -301,358 +322,379 @@ export default function SiteTimeMatrixAndTimeline({
     return { site, period, agg };
   }, [hoveredCell, sites, periods, cellLookup]);
 
-  if (periods.length === 0) {
+  if (!hasDatedPeriods) {
     return (
-      <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-6 text-center text-sm text-gray-500">
-        {t(
-          "Configure a date or time column in the Time section to view the timeline and Site × Time coverage diagram."
-        )}
+      <div className="space-y-3">
+        <h4 className="text-sm font-semibold text-gray-900">
+          {t("Where and when surveys happened")}
+        </h4>
+        <div className="rounded-md border border-dashed border-gray-300 px-4 py-6 text-center text-sm text-gray-500">
+          <p>
+            {t(
+              "This chart needs survey dates. Choose the date columns to see when and where surveys happened."
+            )}
+          </p>
+          <button
+            type="button"
+            onClick={onOpenSurveyDates}
+            className={`${linkButtonClassName} mt-2`}
+          >
+            {t("Open Survey dates")}
+          </button>
+        </div>
       </div>
     );
   }
 
+  const metricOptions: Array<{ id: MatrixMetric; label: string }> = [
+    {
+      id: "replicates",
+      label: t("{{unitCap}} surveyed", { unitCap }),
+    },
+    { id: "observations", label: t("Rows with a non-zero value") },
+    ...(hasSubjectColumn
+      ? [{ id: "checklist" as const, label: t("Species looked for") }]
+      : []),
+  ];
+
+  const barsCaption =
+    histMetric === "observations"
+      ? t("Rows with a non-zero value, all sites")
+      : t("{{unitCap}}, all sites", { unitCap });
+
   return (
-    <div
-      ref={containerRef}
-      className="rounded-lg border border-gray-200 bg-white p-3 space-y-3"
-    >
-      {/* Controls bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-gray-800">
-            {t("Site × Time Coverage")}
-          </span>
-          <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] text-gray-600">
-            {t("{{sites}} sites · {{periods}} periods", {
-              sites: sites.length.toLocaleString(),
-              periods: periods.length.toLocaleString(),
-            })}
-          </span>
-          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] text-blue-700">
-            {orientationLabel}
-          </span>
+    <div ref={containerRef} className="space-y-3">
+      <div className="max-w-3xl">
+        <h4 className="text-sm font-semibold text-gray-900">
+          {t("Where and when surveys happened")}
+        </h4>
+        <p className="mt-1 text-sm text-gray-500">
+          {summary.siteMatrix.orientation === "north-south"
+            ? t(
+                "Each row is a site, ordered north to south. Each column is a time period. Gaps show where and when there are no surveys."
+              )
+            : t(
+                "Each row is a site, ordered west to east. Each column is a time period. Gaps show where and when there are no surveys."
+              )}
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="space-y-1">
+          <label
+            htmlFor="coverage-metric"
+            className="block text-sm font-medium text-gray-700"
+          >
+            {t("Show")}
+          </label>
+          <select
+            id="coverage-metric"
+            value={effectiveMatrixMetric}
+            onChange={(e) => setMatrixMetric(e.target.value as MatrixMetric)}
+            className={`${selectClassName} !w-auto`}
+          >
+            {metricOptions.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Matrix cell metric */}
-          <div className="inline-flex rounded-md border border-gray-200 bg-gray-50 p-0.5">
-            {(
-              [
-                { id: "replicates" as const, label: unitCap },
-                { id: "observations" as const, label: t("Observations") },
-                ...(hasSubjectColumn
-                  ? [
-                      {
-                        id: "checklist" as const,
-                        label: t("Checklist size"),
-                      },
-                    ]
-                  : []),
-              ]
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setMatrixMetric(opt.id)}
-                className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
-                  effectiveMatrixMetric === opt.id
-                    ? "bg-white text-gray-900 shadow-sm"
-                    : "text-gray-600 hover:text-gray-900"
-                }`}
-              >
-                {opt.label}
-              </button>
+        <div className="space-y-1">
+          <label
+            htmlFor="coverage-resolution"
+            className="block text-sm font-medium text-gray-700"
+          >
+            {t("Time period")}
+          </label>
+          <select
+            id="coverage-resolution"
+            value={preferredResolution || summary.timeline.resolution}
+            onChange={(e) =>
+              onChangeResolution(e.target.value as TimelineResolution)
+            }
+            className={`${selectClassName} !w-auto`}
+          >
+            {TIMELINE_RESOLUTIONS.map((res) => (
+              <option key={res} value={res}>
+                {resolutionLabels[res]}
+              </option>
             ))}
-          </div>
+          </select>
+        </div>
 
-          {/* Group/Color by dimension */}
-          {dimensionColumnOptions.length > 0 && (
-            <label className="inline-flex items-center gap-1 text-gray-600">
-              <span>{t("Color by:")}</span>
-              <select
-                value={dimensionColumn || ""}
-                onChange={(e) =>
-                  onChangeDimensionColumn(e.target.value || null)
-                }
-                className="rounded border-gray-300 py-0.5 pl-1.5 pr-6 text-xs"
-              >
-                <option value="">{t("Intensity")}</option>
-                {dimensionColumnOptions.map((col) => (
-                  <option key={col} value={col}>
-                    {col}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          {/* Resolution selector */}
-          <label className="inline-flex items-center gap-1 text-gray-600">
-            <span>{t("Time bin:")}</span>
-            <select
-              value={preferredResolution || summary.timeline.resolution}
-              onChange={(e) =>
-                onChangeResolution(e.target.value as TimelineResolution)
-              }
-              className="rounded border-gray-300 py-0.5 pl-1.5 pr-6 text-xs"
+        {dimensionColumnOptions.length > 0 && (
+          <div className="space-y-1">
+            <label
+              htmlFor="coverage-color"
+              className="block text-sm font-medium text-gray-700"
             >
-              {TIMELINE_RESOLUTIONS.map((res) => (
-                <option key={res} value={res}>
-                  {res.charAt(0).toUpperCase() + res.slice(1)}
+              {t("Color cells by")}
+            </label>
+            <select
+              id="coverage-color"
+              value={dimensionColumn || ""}
+              onChange={(e) => onChangeDimensionColumn(e.target.value || null)}
+              className={`${selectClassName} !w-auto`}
+            >
+              <option value="">{t("Amount")}</option>
+              {dimensionColumnOptions.map((col) => (
+                <option key={col} value={col}>
+                  {col}
                 </option>
               ))}
             </select>
-          </label>
-        </div>
-      </div>
-
-      {/* Synchronized Timeline Histogram */}
-      <div className="flex items-end">
-        <div
-          style={{ width: leftAxisWidth }}
-          className="shrink-0 pr-2 flex flex-col justify-between self-stretch text-[11px] text-gray-500"
-        >
-          <div className="font-medium text-gray-700">{t("All sites")}</div>
-          <div className="flex flex-col gap-0.5">
-            {(
-              [
-                { id: "replicates" as const, label: unitCap },
-                { id: "observations" as const, label: t("Observations") },
-                { id: "sites" as const, label: t("Active sites") },
-              ]
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setHistMetric(opt.id)}
-                className={`text-left px-1.5 py-0.5 rounded text-[10px] ${
-                  histMetric === opt.id
-                    ? "bg-blue-50 text-blue-800 font-medium"
-                    : "text-gray-500 hover:bg-gray-100"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
           </div>
-        </div>
-        <svg
-          width={plotWidth}
-          height={histHeight}
-          className="block overflow-visible"
-        >
-          {periods.map((p, idx) => {
-            const val =
-              histMetric === "replicates"
-                ? p.replicateCount
-                : histMetric === "observations"
-                  ? p.observationCount
-                  : p.siteCount;
-            const colW = plotWidth / periods.length;
-            const barH = val > 0 ? Math.max(2, (val / histMax) * (histHeight - 8)) : 0;
-            return (
-              <g key={p.key}>
-                <title>
-                  {`${p.key}: ${val.toLocaleString()} ${
-                    histMetric === "replicates"
-                      ? unitPlural
-                      : histMetric === "observations"
-                        ? t("observations")
-                        : t("active sites")
-                  }`}
-                </title>
-                <rect
-                  x={idx * colW + (colW > 4 ? 0.5 : 0)}
-                  y={histHeight - barH}
-                  width={Math.max(1, colW - (colW > 4 ? 1 : 0))}
-                  height={barH}
-                  fill={val > 0 ? "#3b82f6" : "transparent"}
-                  rx={colW > 6 ? 1 : 0}
-                />
-              </g>
-            );
+        )}
+
+        <div className="ml-auto pb-2 text-sm text-gray-500">
+          {t("{{sites}} sites, {{periods}} time periods", {
+            sites: formatCount(sites.length),
+            periods: formatCount(periods.length),
           })}
-          <line
-            x1={0}
-            y1={histHeight}
-            x2={plotWidth}
-            y2={histHeight}
-            stroke="#e5e7eb"
-          />
-        </svg>
+        </div>
       </div>
 
-      {/* Synchronized Site x Time Heatmap */}
-      <div className="relative flex">
-        {/* Left site axis */}
-        <div
-          style={{ width: leftAxisWidth, height: matrixHeight }}
-          className="relative shrink-0 pr-2 text-[10px] text-gray-500 select-none overflow-hidden"
-        >
-          {siteTicks.map((tick) => {
-            const topPx = Math.min(
-              Math.max(0, (tick.idx / Math.max(1, sites.length)) * matrixHeight),
-              Math.max(0, matrixHeight - 12)
-            );
-            return (
-              <div
-                key={`${tick.idx}-${tick.label}`}
-                style={{ top: `${topPx}px` }}
-                className={`absolute right-2 left-0 truncate text-right leading-none ${
-                  tick.unmatched ? "text-amber-700 font-medium" : ""
-                }`}
-                title={tick.label}
-              >
-                {tick.label}
-              </div>
-            );
-          })}
+      <div className="rounded-md border border-gray-200 bg-white p-4">
+        {/* Bar chart of effort over time, on the same time axis as the grid */}
+        <div className="flex items-end">
+          <div
+            style={{ width: leftAxisWidth }}
+            className="shrink-0 self-stretch pr-3 text-right text-xs text-gray-500"
+          >
+            <div className="font-medium text-gray-700">{barsCaption}</div>
+            <div className="mt-1 tabular-nums">
+              {t("Tallest bar is {{max}}", { max: formatCount(histMax) })}
+            </div>
+          </div>
+          <svg
+            width={plotWidth}
+            height={histHeight}
+            className="block overflow-visible"
+          >
+            {periods.map((p, idx) => {
+              const val =
+                histMetric === "observations"
+                  ? p.observationCount
+                  : p.replicateCount;
+              const colW = plotWidth / periods.length;
+              const barH =
+                val > 0 ? Math.max(2, (val / histMax) * (histHeight - 8)) : 0;
+              return (
+                <g key={p.key}>
+                  <title>
+                    {histMetric === "observations"
+                      ? t("{{n}} rows with a non-zero value in {{period}}", {
+                          period: p.key,
+                          n: formatCount(val),
+                        })
+                      : t("{{n}} {{units}} in {{period}}", {
+                          period: p.key,
+                          n: formatCount(val),
+                          units: unitPlural,
+                        })}
+                  </title>
+                  <rect
+                    x={idx * colW + (colW > 4 ? 0.5 : 0)}
+                    y={histHeight - barH}
+                    width={Math.max(1, colW - (colW > 4 ? 1 : 0))}
+                    height={barH}
+                    fill={val > 0 ? "#3b82f6" : "transparent"}
+                    rx={colW > 6 ? 1 : 0}
+                  />
+                </g>
+              );
+            })}
+            <line
+              x1={0}
+              y1={histHeight}
+              x2={plotWidth}
+              y2={histHeight}
+              stroke="#e5e7eb"
+            />
+          </svg>
         </div>
 
-        {/* Heatmap canvas */}
-        <div className="relative">
-          <canvas
-            ref={canvasRef}
-            style={{ width: plotWidth, height: matrixHeight }}
-            className="block rounded border border-gray-200 cursor-crosshair"
-            onMouseMove={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const x = e.clientX - rect.left;
-              const y = e.clientY - rect.top;
-              const periodIdx = Math.min(
-                periods.length - 1,
-                Math.max(0, Math.floor((x / rect.width) * periods.length))
+        {/* Site by time grid */}
+        <div className="relative mt-2 flex">
+          <div
+            style={{ width: leftAxisWidth, height: matrixHeight }}
+            className="relative shrink-0 select-none overflow-hidden pr-3 text-xs text-gray-500"
+          >
+            {siteTicks.map((tick) => {
+              const topPx = Math.min(
+                Math.max(
+                  0,
+                  (tick.idx / Math.max(1, sites.length)) * matrixHeight
+                ),
+                Math.max(0, matrixHeight - 16)
               );
-              const siteIdx = Math.min(
-                sites.length - 1,
-                Math.max(0, Math.floor((y / rect.height) * sites.length))
+              return (
+                <div
+                  key={`${tick.idx}-${tick.label}`}
+                  style={{ top: `${topPx}px` }}
+                  className={`absolute left-0 right-3 truncate text-right leading-4 ${
+                    tick.unmatched ? "font-medium text-amber-700" : ""
+                  }`}
+                  title={tick.label}
+                >
+                  {tick.label}
+                </div>
               );
-              setHoveredCell({ siteIdx, periodIdx, x, y });
-            }}
-            onMouseLeave={() => setHoveredCell(null)}
-          />
+            })}
+          </div>
 
-          {hoveredInfo && hoveredCell && (
-            <div
-              style={{
-                left: Math.min(plotWidth - 220, Math.max(8, hoveredCell.x + 12)),
-                top: Math.max(8, hoveredCell.y - 72),
+          <div className="relative">
+            <canvas
+              ref={canvasRef}
+              style={{ width: plotWidth, height: matrixHeight }}
+              className="block cursor-crosshair rounded border border-gray-200"
+              onMouseMove={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                const periodIdx = Math.min(
+                  periods.length - 1,
+                  Math.max(0, Math.floor((x / rect.width) * periods.length))
+                );
+                const siteIdx = Math.min(
+                  sites.length - 1,
+                  Math.max(0, Math.floor((y / rect.height) * sites.length))
+                );
+                setHoveredCell({ siteIdx, periodIdx, x, y });
               }}
-              className="pointer-events-none absolute z-20 w-56 rounded-md border border-gray-700 bg-gray-900/95 px-2.5 py-2 text-[11px] text-white shadow-lg"
-            >
-              <div className="font-semibold truncate">
-                {hoveredInfo.site.label || hoveredInfo.site.joinKey}
-              </div>
-              <div className="text-gray-300 text-[10px] mb-1">
-                {hoveredInfo.period.key}
-                {!hoveredInfo.site.matchedInOverlay && (
-                  <span className="ml-1.5 text-amber-300">
-                    ({t("not on map")})
-                  </span>
-                )}
-              </div>
-              {hoveredInfo.agg ? (
-                <div className="space-y-0.5 tabular-nums">
-                  <div className="flex justify-between">
-                    <span className="text-gray-300">{unitCap}:</span>
-                    <span>{hoveredInfo.agg.replicates.toLocaleString()}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-300">{t("Observations:")}</span>
-                    <span>{hoveredInfo.agg.observations.toLocaleString()}</span>
-                  </div>
-                  {hasSubjectColumn && (
-                    <div className="flex justify-between">
-                      <span className="text-gray-300">
-                        {t("Checklist size:")}
-                      </span>
-                      <span>
-                        {t("{{count}} species", {
-                          count: hoveredInfo.agg.checklist,
-                        })}
-                      </span>
-                    </div>
+              onMouseLeave={() => setHoveredCell(null)}
+            />
+
+            {hoveredInfo && hoveredCell && (
+              <div
+                style={{
+                  left: Math.min(
+                    plotWidth - 272,
+                    Math.max(8, hoveredCell.x + 12)
+                  ),
+                  top: Math.max(8, hoveredCell.y - 96),
+                }}
+                className="pointer-events-none absolute z-20 w-64 rounded-md bg-gray-900 px-3 py-2 text-sm text-white shadow-lg"
+              >
+                <div className="truncate font-medium">
+                  {hoveredInfo.site.label || hoveredInfo.site.joinKey}
+                </div>
+                <div className="mb-1 text-gray-300">
+                  {hoveredInfo.period.key}
+                  {!hoveredInfo.site.matchedInOverlay && (
+                    <span className="ml-2 text-amber-300">
+                      {t("Not on the map layer")}
+                    </span>
                   )}
                 </div>
-              ) : (
-                <div className="text-gray-400">
-                  {t("No sampling in this period")}
-                </div>
-              )}
+                {hoveredInfo.agg ? (
+                  <div className="space-y-0.5 tabular-nums">
+                    <div className="flex justify-between gap-3">
+                      <span className="text-gray-300">{unitCap}</span>
+                      <span>{formatCount(hoveredInfo.agg.replicates)}</span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-gray-300">
+                        {t("Rows with a non-zero value")}
+                      </span>
+                      <span>{formatCount(hoveredInfo.agg.observations)}</span>
+                    </div>
+                    {hasSubjectColumn && (
+                      <div className="flex justify-between gap-3">
+                        <span className="text-gray-300">
+                          {t("Species looked for")}
+                        </span>
+                        <span>{formatCount(hoveredInfo.agg.checklist)}</span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-gray-300">{t("No surveys")}</div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Shared time axis */}
+        <div className="mt-1 flex select-none text-xs text-gray-500">
+          <div style={{ width: leftAxisWidth }} className="shrink-0" />
+          <div
+            style={{ width: plotWidth }}
+            className="relative h-5 overflow-hidden"
+          >
+            {periods.map((p, idx) =>
+              idx % labelStep === 0 ? (
+                <span
+                  key={p.key}
+                  style={{ left: `${(idx / periods.length) * 100}%` }}
+                  className="absolute whitespace-nowrap"
+                >
+                  {p.key}
+                </span>
+              ) : null
+            )}
+          </div>
+        </div>
+
+        {/* Legend */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-gray-100 pt-3 text-sm text-gray-600">
+          {hasDimension ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="font-mono text-gray-700">
+                {summary.siteMatrix.dimensionColumn}
+              </span>
+              {dimensionValues.slice(0, 12).map((val, i) => (
+                <span key={val} className="inline-flex items-center gap-2">
+                  <span
+                    className="inline-block h-3 w-3 rounded-sm"
+                    style={{
+                      backgroundColor:
+                        DIMENSION_PALETTE[i % DIMENSION_PALETTE.length],
+                    }}
+                  />
+                  <span>{val}</span>
+                </span>
+              ))}
+              <span className="text-gray-500">
+                {t("Each cell takes the color of its most common value.")}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span>
+                {effectiveMatrixMetric === "checklist"
+                  ? t("Species looked for per cell")
+                  : effectiveMatrixMetric === "observations"
+                    ? t("Rows with a non-zero value per cell")
+                    : t("{{unitCap}} per cell", { unitCap })}
+              </span>
+              <span className="tabular-nums">1</span>
+              <div
+                className="h-3 w-28 rounded-sm border border-gray-200"
+                style={{
+                  background:
+                    effectiveMatrixMetric === "checklist"
+                      ? "linear-gradient(to right, rgb(230,244,248), rgb(35,99,153))"
+                      : "linear-gradient(to right, rgb(226,239,252), rgb(30,74,192))",
+                }}
+              />
+              <span className="tabular-nums">
+                {formatCount(cellLookup.maxVal)}
+              </span>
             </div>
           )}
-        </div>
-      </div>
 
-      {/* Shared bottom X-axis period labels */}
-      <div className="flex text-[10px] text-gray-500 select-none">
-        <div style={{ width: leftAxisWidth }} className="shrink-0" />
-        <div
-          style={{ width: plotWidth }}
-          className="relative h-4 overflow-hidden"
-        >
-          {periods.map((p, idx) =>
-            idx % labelStep === 0 ? (
-              <span
-                key={p.key}
-                style={{ left: `${(idx / periods.length) * 100}%` }}
-                className="absolute whitespace-nowrap"
-              >
-                {p.key}
-              </span>
-            ) : null
+          {unmatchedStartIdx >= 0 && (
+            <span className="text-amber-700">
+              {unmatchedStartIdx > 0
+                ? t("Sites below the dashed line are not on the map layer.")
+                : t("None of these sites are on the map layer.")}
+            </span>
           )}
         </div>
-      </div>
-
-      {/* Legend */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-gray-100 text-[11px] text-gray-500">
-        {hasDimension ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-gray-600">
-              {summary.siteMatrix.dimensionColumn}:
-            </span>
-            {dimensionValues.slice(0, 12).map((val, i) => (
-              <span key={val} className="inline-flex items-center gap-1">
-                <span
-                  className="inline-block h-2.5 w-2.5 rounded-sm"
-                  style={{
-                    backgroundColor:
-                      DIMENSION_PALETTE[i % DIMENSION_PALETTE.length],
-                  }}
-                />
-                <span>{val}</span>
-              </span>
-            ))}
-          </div>
-        ) : (
-          <div className="flex items-center gap-2">
-            <span>
-              {effectiveMatrixMetric === "checklist"
-                ? t("Species surveyed per cell:")
-                : effectiveMatrixMetric === "observations"
-                  ? t("Non-zero observations per cell:")
-                  : t("{{unit}} per cell:", { unit: unitCap })}
-            </span>
-            <span>1</span>
-            <div
-              className="h-2.5 w-24 rounded-sm border border-gray-200"
-              style={{
-                background:
-                  effectiveMatrixMetric === "checklist"
-                    ? "linear-gradient(to right, rgb(230,244,248), rgb(35,99,153))"
-                    : "linear-gradient(to right, rgb(226,239,252), rgb(30,74,192))",
-              }}
-            />
-            <span>{cellLookup.maxVal.toLocaleString()}</span>
-          </div>
-        )}
-
-        {unmatchedStartIdx >= 0 && (
-          <span className="text-amber-700">
-            {t("Dashed line separates sites not found on map")}
-          </span>
-        )}
       </div>
     </div>
   );
