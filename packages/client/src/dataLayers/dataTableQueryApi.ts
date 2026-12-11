@@ -108,11 +108,67 @@ export type ReplicateLabelPreset = (typeof REPLICATE_LABEL_PRESETS)[number];
 
 export type CalculationMode = "simple" | "replicates";
 
+/** True when a table has a compiled derived product ready for end users (v1 or v2). */
+export function isDataTableReadyForEndUsers(
+  table?: { derivedProductVersion?: number | null } | null
+): boolean {
+  return Boolean(table) && table!.derivedProductVersion !== 0;
+}
+
+/** Filter out unconfigured v2 draft tables (`derivedProductVersion === 0`) from end-user UI. */
+export function filterReadyEndUserDataTables<
+  T extends { derivedProductVersion?: number | null }
+>(tables?: ReadonlyArray<T> | null): T[] {
+  if (!tables || tables.length === 0) return [];
+  return tables.filter((table) => isDataTableReadyForEndUsers(table));
+}
+
+/** True when a table should route queries to the v2 star-schema query endpoint. */
+export function isDataTableV2(
+  table?: {
+    derivedProductVersion?: number | null;
+    queryV2Url?: string | null;
+  } | null
+): boolean {
+  return Boolean(
+    table && table.derivedProductVersion === 2 && Boolean(table.queryV2Url)
+  );
+}
+
+/** True when table metadata represents a compiled v2 table (even if `queryV2Url` wasn't fetched). */
+export function isDataTableV2Metadata(
+  table?: { derivedProductVersion?: number | null } | null
+): boolean {
+  return table?.derivedProductVersion === 2;
+}
+
+/** Active query endpoint URL for a table (`queryV2Url` for v2, `queryUrl` for v1, `null` for v0). */
+export function activeDataTableQueryUrl(
+  table?: {
+    derivedProductVersion?: number | null;
+    queryUrl?: string | null;
+    queryV2Url?: string | null;
+  } | null
+): string | null {
+  if (!table || table.derivedProductVersion === 0) return null;
+  if (table.derivedProductVersion === 2) {
+    return table.queryV2Url || null;
+  }
+  return table.queryUrl || null;
+}
+
+/** Normalize GraphQL enum (`SUM` | `MEAN`) or lowercase string to v2 `"sum" | "mean"`. */
+export function normalizeV2WithinReplicateOp(value: unknown): "sum" | "mean" {
+  return typeof value === "string" && value.toLowerCase() === "mean"
+    ? "mean"
+    : "sum";
+}
+
 /**
  * Resolve the display unit word (e.g. "transect", "survey mile") shown in
  * "per <unit>" labels.
  *
- * - In `replicates` mode, always returns a unit (defaulting to "replicate").
+ * - In `replicates` mode (or compiled v2 tables), always returns a unit (defaulting to "replicate").
  * - In `simple` ("Each row is already a summary") mode, the existing DB
  *   default (`replicateLabel === "replicate"`) and blank custom text resolve
  *   to `null` so existing and unconfigured summary tables omit the
@@ -121,12 +177,15 @@ export type CalculationMode = "simple" | "replicates";
 export function resolveDataTableUnitLabel(
   t: (key: string) => string,
   config: {
+    derivedProductVersion?: number | null;
     calculationMode?: string | null;
     replicateLabel?: string | null;
     replicateLabelCustom?: string | null;
   }
 ): string | null {
-  const replicateMode = config.calculationMode === "replicates";
+  const replicateMode =
+    config.derivedProductVersion === 2 ||
+    config.calculationMode === "replicates";
   const label = config.replicateLabel;
   if (label === "custom") {
     const custom = config.replicateLabelCustom?.trim();
@@ -213,6 +272,11 @@ export function replicateQueryFields(
   constraints: DataTableVisualizationConstraints,
   column: string | undefined
 ): Pick<DataTableQuerySettings, "replicateBy" | "within"> {
+  if (isDataTableV2Metadata(constraints)) {
+    return {
+      within: normalizeV2WithinReplicateOp(constraints.withinReplicateOp),
+    };
+  }
   if (constraints.calculationMode !== "replicates") {
     return {};
   }
@@ -379,6 +443,8 @@ export interface DataTableQuerySettings {
   joinColumn?: string;
   /** Ask the engine for one entry per replicate. Single-feature queries only. */
   explain?: boolean;
+  /** Ask the v2 engine for QA/QC raw rows (`raw=1`). */
+  raw?: boolean;
   /** Half-open clock window in UTC epoch seconds (`when.start` / `when.end`). */
   when?: { start: number; end: number } | null;
   /**
@@ -477,6 +543,8 @@ export interface DataTableVisualizationConstraints {
   hiddenFilterColumns?: (string | null)[] | null;
   /** Custom labels keyed by original column name. Untrusted JSON at runtime. */
   filterColumnLabels?: unknown;
+  derivedProductVersion?: number | null;
+  withinReplicateOp?: string | null;
   calculationMode?: string | null;
   additionalReplicateIdentifiers?: (string | null)[] | null;
   replicateLabel?: string | null;
@@ -502,6 +570,8 @@ export interface DataTableVisualizationConstraints {
 export interface DataTableVisualizationMetadata
   extends DataTableVisualizationConstraints {
   queryUrl?: string | null;
+  queryV2Url?: string | null;
+  orgQueryUrl?: string | null;
   columnStatsUrl?: string | null;
 }
 
@@ -553,16 +623,19 @@ export function resolveDataTableVisualizationSettings(
         : allowedColumns[0]
       : userChoice.column;
 
+  const v2 = isDataTableV2Metadata(constraints);
   const replicateMode = constraints.calculationMode === "replicates";
-  const allowedOps = replicateMode
-    ? acrossOpsForColumn(
-        parseAcrossReplicateOperations(constraints.acrossReplicateOperations),
-        column
-      )
-    : ((constraints.visualizationOps?.filter(
-        (op): op is DataTableAggregation =>
-          Boolean(op) && (DATA_TABLE_AGGREGATIONS as string[]).includes(op!)
-      ) || []) as DataTableAggregation[]);
+  const allowedOps: DataTableAggregation[] = v2
+    ? ["mean"]
+    : replicateMode
+      ? acrossOpsForColumn(
+          parseAcrossReplicateOperations(constraints.acrossReplicateOperations),
+          column
+        )
+      : ((constraints.visualizationOps?.filter(
+          (op): op is DataTableAggregation =>
+            Boolean(op) && (DATA_TABLE_AGGREGATIONS as string[]).includes(op!)
+        ) || []) as DataTableAggregation[]);
 
   const op =
     allowedOps.length > 0
@@ -769,6 +842,21 @@ export function partitionDataTableFilters(
   | "effortMarkers"
   | "coverageMode"
 > {
+  if (isDataTableV2Metadata(constraints)) {
+    // v2 bakes exclusions, effort markers, coverage mode, and column roles
+    // into compiled artifacts; only split survey (`q.*`) vs subject/detail (`v.*`).
+    const survey: DataTableFilter[] = [];
+    const contribution: DataTableFilter[] = [];
+    for (const filter of filters || []) {
+      const role = dataTableFilterRole(filter.column, constraints, joinColumn);
+      if (role === "subject" || role === "detail") contribution.push(filter);
+      else survey.push(filter);
+    }
+    return {
+      filters: survey,
+      contributionFilters: contribution,
+    };
+  }
   const excluded = excludedValueFilters(parseExcludedValues(constraints.excludedValues));
   const replicateMode = constraints.calculationMode === "replicates";
   const subject = constraints.subjectColumn || undefined;
@@ -929,6 +1017,76 @@ export function buildDataTableQuerySearchParams(
   // The query endpoint honors `nocache=true` to skip browser and CDN cache
   // headers. Set REACT_APP_DATA_TABLE_NOCACHE=true in .env.local to send it
   // while debugging; it is off by default so dev matches production.
+  if (process.env.REACT_APP_DATA_TABLE_NOCACHE === "true") {
+    params.set("nocache", "true");
+  }
+
+  return params;
+}
+
+/**
+ * Compile {@link DataTableQuerySettings} into minimal URLSearchParams for the
+ * v2 query endpoint (`GET /{tablePath}/v2/{rev}/query`).
+ *
+ * Omits all legacy v1 parameters (`op`, `f`, `replicateBy`, `coverageMode`,
+ * `effortMarkers`, `subjectColumn`, `detailColumns`, `joinColumn`) that are
+ * pre-compiled into `v2/{rev}/` artifacts.
+ */
+export function buildDataTableV2QuerySearchParams(
+  settings: DataTableQuerySettings
+): URLSearchParams {
+  const params = new URLSearchParams();
+
+  if (settings.groupBy !== undefined) {
+    const groupBy = Array.isArray(settings.groupBy)
+      ? settings.groupBy[0] || ""
+      : settings.groupBy;
+    if (groupBy) {
+      params.set("groupBy", groupBy);
+    }
+  }
+
+  if (settings.column !== undefined && settings.column !== "") {
+    params.set("column", settings.column);
+  }
+
+  if (settings.within === "sum" || settings.within === "mean") {
+    params.set("within", settings.within);
+  }
+
+  for (const filter of settings.filters ?? []) {
+    params.append(`q.${filter.column}`, serializeDataTableFilter(filter));
+  }
+  for (const filter of settings.contributionFilters ?? []) {
+    params.append(`v.${filter.column}`, serializeDataTableFilter(filter));
+  }
+
+  if (settings.when) {
+    params.set("when.start", String(settings.when.start));
+    params.set("when.end", String(settings.when.end));
+  }
+  if (settings.whenStep) {
+    params.set("when.step", settings.whenStep);
+  }
+
+  if (settings.raw) params.set("raw", "1");
+  if (settings.explain) params.set("explain", "1");
+
+  if (settings.orderBy) {
+    params.set(
+      "orderBy",
+      `${settings.orderBy.key}:${settings.orderBy.direction}`
+    );
+  }
+  if (settings.limit !== undefined) {
+    params.set("limit", String(settings.limit));
+  }
+  if (settings.offset !== undefined) {
+    params.set("offset", String(settings.offset));
+  }
+  if (settings.includeWhen) {
+    params.set("includeWhen", "1");
+  }
   if (process.env.REACT_APP_DATA_TABLE_NOCACHE === "true") {
     params.set("nocache", "true");
   }
@@ -1413,6 +1571,194 @@ export function parseDataTableCalculationRowsBody(
     rowsMatched:
       typeof record.rowsMatched === "number" ? record.rowsMatched : 0,
     totalRows: typeof record.totalRows === "number" ? record.totalRows : 0,
+    query,
+  };
+}
+
+/** Status string emitted on synthetic zero-observed replicate rows by the v2 raw engine. */
+export const V2_ZERO_OBSERVED_STATUS = "surveyed — 0 observed";
+
+/**
+ * Derive a single-site v2 QA/QC query (`raw=1&explain=1`) directly from the
+ * live map's clock-resolved `statsQuery`. Keeps `q.*` survey filters and
+ * `v.*` observation filters intact so the v2 engine returns BOTH observed rows
+ * AND `"surveyed — 0 observed"` surveyed replicates plus full `replicates` and
+ * `groups` explanations matching the map tooltip identically.
+ */
+export function deriveDataTableV2CalculationRowsQuery(
+  statsQuery: DataTableQuerySettings,
+  joinColumn: string,
+  featureId: string,
+  whenOverride?: { start: number; end: number } | null
+): DataTableQuerySettings {
+  const when = intersectWhenWindows(statsQuery.when, whenOverride);
+  const temporal = Boolean(when);
+  return {
+    groupBy: joinColumn,
+    column: statsQuery.column,
+    within: statsQuery.within,
+    filters: [
+      ...(statsQuery.filters ?? []),
+      { column: joinColumn, op: "eq", value: String(featureId) },
+    ],
+    contributionFilters: statsQuery.contributionFilters,
+    when: when ?? undefined,
+    raw: true,
+    explain: true,
+    includeWhen: temporal || undefined,
+    limit: DATA_TABLE_CALCULATION_ROWS_LIMIT,
+  };
+}
+
+function mapV2ReplicateStatus(
+  status: unknown
+): DataTableAuditReplicateStatus | null {
+  switch (status) {
+    case "observed":
+      return "counted";
+    case V2_ZERO_OBSERVED_STATUS:
+      return "zero";
+    case "no_value":
+      return "noValue";
+    case "not_surveyed":
+      return "notSurveyed";
+    default:
+      return null;
+  }
+}
+
+export function parseDataTableV2CalculationRowsBody(
+  body: unknown,
+  query: DataTableQuerySettings
+): DataTableCalculationRowsResult {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new Error("Unexpected v2 rows response from data table query");
+  }
+  const record = body as { [key: string]: unknown };
+  if (!Array.isArray(record.rows)) {
+    throw new Error("Unexpected v2 rows response from data table query");
+  }
+  const rows = record.rows.filter(
+    (row): row is DataTableCalculationRow =>
+      Boolean(row) && typeof row === "object" && !Array.isArray(row)
+  );
+  const totalMatchedRows =
+    typeof record.totalMatchedRows === "number"
+      ? record.totalMatchedRows
+      : rows.length;
+  const stats =
+    record.stats &&
+    typeof record.stats === "object" &&
+    !Array.isArray(record.stats)
+      ? (record.stats as { [key: string]: unknown })
+      : null;
+  const totalRows =
+    stats && typeof stats.observationsScanned === "number"
+      ? stats.observationsScanned
+      : totalMatchedRows;
+  return {
+    rows,
+    rowsMatched: totalMatchedRows,
+    totalRows,
+    query,
+  };
+}
+
+export function parseDataTableV2CalculationAuditBody(
+  body: unknown,
+  query: DataTableQuerySettings
+): DataTableCalculationAudit {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new Error("Unexpected v2 audit response from data table query");
+  }
+  const record = body as { [key: string]: unknown };
+  const groups = Array.isArray(record.groups) ? record.groups : [];
+  const rawGroup =
+    groups.length > 0 &&
+    groups[0] &&
+    typeof groups[0] === "object" &&
+    !Array.isArray(groups[0])
+      ? (groups[0] as { [key: string]: unknown })
+      : null;
+  const group = rawGroup
+    ? {
+        ...rawGroup,
+        count:
+          typeof rawGroup.count === "number"
+            ? rawGroup.count
+            : typeof rawGroup.replicatesSurveyed === "number"
+              ? rawGroup.replicatesSurveyed
+              : null,
+      }
+    : null;
+
+  let replicates: DataTableAuditReplicate[] | null = null;
+  if (Array.isArray(record.replicates)) {
+    replicates = [];
+    for (const item of record.replicates) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const rep = item as { [key: string]: unknown };
+      const status = mapV2ReplicateStatus(rep.status);
+      if (!status) continue;
+      const context =
+        rep.surveyContext &&
+        typeof rep.surveyContext === "object" &&
+        !Array.isArray(rep.surveyContext)
+          ? (rep.surveyContext as { [key: string]: unknown })
+          : {};
+      const key: { [column: string]: unknown } = {
+        ...context,
+        ...(typeof rep.replicateId === "number"
+          ? { _replicateId: rep.replicateId }
+          : {}),
+        ...(typeof rep.whenStart === "number"
+          ? { [WHEN_START_COLUMN]: rep.whenStart }
+          : {}),
+        ...(typeof rep.whenEnd === "number"
+          ? { [WHEN_END_COLUMN]: rep.whenEnd }
+          : {}),
+      };
+      const obsCount =
+        typeof rep.observationRowCount === "number"
+          ? rep.observationRowCount
+          : 0;
+      const contributes = rep.contributes === true;
+      replicates.push({
+        key,
+        status,
+        reason: status === "zero" ? "surveyed_zero" : null,
+        coverageInterval: null,
+        scope: {},
+        value: typeof rep.value === "number" ? rep.value : null,
+        rowCount: obsCount,
+        contributingRows: contributes ? obsCount : 0,
+      });
+    }
+  }
+
+  const stats =
+    record.stats &&
+    typeof record.stats === "object" &&
+    !Array.isArray(record.stats)
+      ? (record.stats as { [key: string]: unknown })
+      : null;
+  return {
+    group,
+    replicates,
+    rowsMatched:
+      typeof record.totalMatchedRows === "number"
+        ? record.totalMatchedRows
+        : stats && typeof stats.observationsMatched === "number"
+          ? stats.observationsMatched
+          : 0,
+    rowsScanned:
+      stats && typeof stats.observationsScanned === "number"
+        ? stats.observationsScanned
+        : 0,
+    totalRows:
+      stats && typeof stats.eventsScanned === "number"
+        ? stats.eventsScanned
+        : 0,
     query,
   };
 }

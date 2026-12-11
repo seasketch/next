@@ -90,7 +90,11 @@ export default function DataTableLegendPanel({
     for (const entry of metadataQuery.data?.tableOfContentsItem
       ?.overlayDataTables || []) {
       next[entry.id] = {
+        derivedProductVersion: entry.derivedProductVersion,
+        withinReplicateOp: entry.withinReplicateOp,
         queryUrl: entry.queryUrl,
+        queryV2Url: entry.queryV2Url,
+        orgQueryUrl: entry.orgQueryUrl,
         columnStatsUrl: entry.columnStatsUrl,
         visualizationColumns: entry.visualizationColumns,
         visualizationOps: entry.visualizationOps,
@@ -100,6 +104,8 @@ export default function DataTableLegendPanel({
         replicateLabelCustom: entry.replicateLabelCustom,
         withinReplicateOperations: entry.withinReplicateOperations,
         acrossReplicateOperations: entry.acrossReplicateOperations,
+        subjectColumn: entry.subjectColumn,
+        observationDetailColumns: entry.observationDetailColumns,
         requiredFilterColumns: entry.requiredFilterColumns,
         hiddenFilterColumns: entry.hiddenFilterColumns,
         filterColumnLabels: entry.filterColumnLabels,
@@ -114,7 +120,11 @@ export default function DataTableLegendPanel({
     }
     return (
       metadataByTableId[table.id] || {
+        derivedProductVersion: table.derivedProductVersion,
+        withinReplicateOp: table.withinReplicateOp,
         queryUrl: table.queryUrl,
+        queryV2Url: table.queryV2Url,
+        orgQueryUrl: table.orgQueryUrl,
         columnStatsUrl: table.columnStatsUrl,
         visualizationColumns: table.visualizationColumns,
         visualizationOps: table.visualizationOps,
@@ -124,6 +134,8 @@ export default function DataTableLegendPanel({
         replicateLabelCustom: table.replicateLabelCustom,
         withinReplicateOperations: table.withinReplicateOperations,
         acrossReplicateOperations: table.acrossReplicateOperations,
+        subjectColumn: table.subjectColumn,
+        observationDetailColumns: table.observationDetailColumns,
         requiredFilterColumns: table.requiredFilterColumns,
         hiddenFilterColumns: table.hiddenFilterColumns,
         filterColumnLabels: table.filterColumnLabels,

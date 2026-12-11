@@ -10,6 +10,8 @@ import {
   DataTableAggregation,
   DataTableVisualizationMetadata,
   dataTableFilterLabel,
+  isDataTableV2Metadata,
+  normalizeV2WithinReplicateOp,
   parseAcrossReplicateOperations,
   parseFilterColumnLabels,
   effectiveDataTableVisualizationColumn,
@@ -183,7 +185,11 @@ export default function DataTableVisualizationControls({
     () => allowedDataTableVisualizationColumns(metadata, numericColumnNames(columnStats)),
     [columnStats, metadata]
   );
+  const isV2 = isDataTableV2Metadata(metadata);
   const replicateMode = metadata.calculationMode === "replicates";
+  const v2WithinOp = isV2
+    ? normalizeV2WithinReplicateOp(metadata.withinReplicateOp)
+    : null;
 
   const userChoice = useMemo(
     () => ({
@@ -200,14 +206,16 @@ export default function DataTableVisualizationControls({
     resolved,
     columnChoices
   );
-  const opChoices = replicateMode
-    ? acrossOpsForColumn(
-        parseAcrossReplicateOperations(metadata.acrossReplicateOperations),
-        effectiveColumn
-      )
-    : allowedOps.length > 0
-      ? allowedOps
-      : DATA_TABLE_AGGREGATIONS;
+  const opChoices = isV2
+    ? (["mean"] as DataTableAggregation[])
+    : replicateMode
+      ? acrossOpsForColumn(
+          parseAcrossReplicateOperations(metadata.acrossReplicateOperations),
+          effectiveColumn
+        )
+      : allowedOps.length > 0
+        ? allowedOps
+        : DATA_TABLE_AGGREGATIONS;
   const unitLabel = resolveDataTableUnitLabel(t, metadata);
   const showColumn = resolved.op !== "count" || Boolean(effectiveColumn);
   const tableStableId = dataTable?.stableId;
@@ -314,7 +322,22 @@ export default function DataTableVisualizationControls({
           </>
         )}
         {unitLabel ? (
-          <span className="inline-flex items-center gap-x-1.5">
+          <span
+            className="inline-flex items-center gap-x-1.5"
+            title={
+              v2WithinOp
+                ? v2WithinOp === "mean"
+                  ? t(
+                      "Values are averaged within each {{unit}}, then averaged across {{unit}}s.",
+                      { unit: unitLabel }
+                    )
+                  : t(
+                      "Values are summed within each {{unit}}, then averaged across {{unit}}s.",
+                      { unit: unitLabel }
+                    )
+                : undefined
+            }
+          >
             <span className="text-gray-400">{t("per")}</span>
             <span className="font-medium text-gray-700">{unitLabel}</span>
           </span>

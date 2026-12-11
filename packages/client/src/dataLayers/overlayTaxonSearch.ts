@@ -15,9 +15,9 @@ export const OVERLAY_TAXON_SEARCH_LIMIT = 300;
 export const OVERLAY_TAXON_SEARCH_MIN_LENGTH = 2;
 
 const PUBLISHED_TABLE =
-  /^projects\/[^/]+\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/dataTables\/[^/]+$/i;
+  /^projects\/[^/]+\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/dataTables\/[^/]+(?:\/v2\/[1-9]\d*)?$/i;
 const LEGACY_TABLE =
-  /^[^/]+\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/dataTables\/[^/]+$/i;
+  /^[^/]+\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/dataTables\/[^/]+(?:\/v2\/[1-9]\d*)?$/i;
 
 export function isOrgQueryTablePrefix(prefix: string): boolean {
   return PUBLISHED_TABLE.test(prefix) || LEGACY_TABLE.test(prefix);
@@ -42,7 +42,9 @@ export type OverlayTaxonTable = {
   name?: string | null;
   description?: string | null;
   rowCount?: number | null;
+  derivedProductVersion?: number | null;
   queryUrl?: string | null;
+  queryV2Url?: string | null;
   organism?: unknown;
   deletedAt?: string | null;
   replacedById?: number | null;
@@ -91,9 +93,12 @@ export function collectEnrichedDataTables(
     if (!item.stableId) continue;
     for (const table of item.overlayDataTables || []) {
       if (!table.stableId || table.deletedAt || table.replacedById) continue;
+      if (table.derivedProductVersion === 0) continue;
       if (!isOrganismInfo(table.organism)) continue;
-      if (typeof table.queryUrl !== "string" || !table.queryUrl) continue;
-      const location = tableLocationFromQueryUrl(table.queryUrl);
+      const activeUrl =
+        table.derivedProductVersion === 2 ? table.queryV2Url : table.queryUrl;
+      if (typeof activeUrl !== "string" || !activeUrl) continue;
+      const location = tableLocationFromQueryUrl(activeUrl);
       if (!location || !isOrgQueryTablePrefix(location.prefix)) continue;
       const folders = folderLabels(item, byStableId);
       entries.push({

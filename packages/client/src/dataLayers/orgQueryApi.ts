@@ -111,23 +111,31 @@ export function tableLocationFromQueryUrl(
 }
 
 /**
- * GraphQL `orgQueryUrl`, or a `/query` URL rewritten onto `/orgQuery`.
+ * GraphQL `orgQueryUrl`, or a `/query` URL (`queryV2Url` for v2, `queryUrl`
+ * for v1) rewritten onto `/orgQuery`.
  */
 export function orgQueryUrlForTable(table: {
+  derivedProductVersion?: number | null;
   orgQueryUrl?: string | null;
   queryUrl?: string | null;
+  queryV2Url?: string | null;
   organism?: unknown;
 }): string | null {
+  if (table.derivedProductVersion === 0) {
+    return null;
+  }
   if (table.organism !== undefined && !isOrganismInfo(table.organism)) {
     return null;
   }
   if (typeof table.orgQueryUrl === "string" && table.orgQueryUrl) {
     return table.orgQueryUrl;
   }
-  if (typeof table.queryUrl !== "string" || !table.queryUrl) {
+  const activeQueryUrl =
+    table.derivedProductVersion === 2 ? table.queryV2Url : table.queryUrl;
+  if (typeof activeQueryUrl !== "string" || !activeQueryUrl) {
     return null;
   }
-  const location = tableLocationFromQueryUrl(table.queryUrl);
+  const location = tableLocationFromQueryUrl(activeQueryUrl);
   if (!location) return null;
   return `${location.origin}/orgQuery?tables=${encodeURIComponent(location.prefix)}`;
 }

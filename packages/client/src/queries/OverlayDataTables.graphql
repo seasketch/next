@@ -10,7 +10,12 @@ fragment ClientOverlayDataTable on OverlayDataTable {
   rowCount
   joinColumn
   overlayJoinColumn
+  derivedProductVersion
+  derivedProductRevision
+  withinReplicateOp
   queryUrl
+  queryV2Url
+  orgQueryUrl
   columnStatsUrl
   visualizationColumns
   visualizationOps
@@ -45,8 +50,19 @@ fragment OverlayDataTableDetails on OverlayDataTable {
   columnStatsRemote
   parquetUrl
   sourceCsvFilename
+  originalCsvUrl
+  derivedProductVersion
+  derivedProductRevision
+  derivedProductRemote
+  withinReplicateOp
+  zeroPopulationMode
+  sentinelRules
+  exclusionRules
   columnStatsUrl
   queryUrl
+  queryV2Url
+  orgQueryUrl
+  diagnosticsUrl
   deletedAt
   replacedById
   createdAt
@@ -78,7 +94,12 @@ fragment OverlayDataTableDetails on OverlayDataTable {
 query OverlayDataTableVisualizationMetadata($id: Int!) {
   overlayDataTable(id: $id) {
     id
+    derivedProductVersion
+    derivedProductRevision
+    withinReplicateOp
     queryUrl
+    queryV2Url
+    orgQueryUrl
     columnStatsUrl
     visualizationColumns
     visualizationOps
@@ -104,7 +125,12 @@ query OverlayDataTableVisualizationMetadataForLayer($tocItemId: Int!) {
     id
     overlayDataTables {
       id
+      derivedProductVersion
+      derivedProductRevision
+      withinReplicateOp
       queryUrl
+      queryV2Url
+      orgQueryUrl
       columnStatsUrl
       visualizationColumns
       visualizationOps

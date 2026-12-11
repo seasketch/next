@@ -283,4 +283,43 @@ describe("DataTableVisualizationControls labels", () => {
     expect(screen.getByText("per")).toBeTruthy();
     expect(screen.getByText("quadrat")).toBeTruthy();
   });
+
+  it("hides the across-replicate op switcher for v2 tables and displays replicate context", () => {
+    render(
+      <MapOverlayContext.Provider
+        value={{
+          layerStatesByTocStaticId: {
+            sites: {
+              visible: true,
+              loading: false,
+              dataTable: {
+                stableId: "fish-v2",
+                column: "count",
+                op: "sum",
+              },
+            },
+          },
+          styleHash: "",
+        }}
+      >
+        <DataTableVisualizationControls
+          layerId="sites"
+          metadata={{
+            derivedProductVersion: 2,
+            withinReplicateOp: "SUM",
+            replicateLabel: "transect",
+            visualizationColumns: ["count", "row_biomass_kgt"],
+            visualizationOps: ["mean", "sum", "max"],
+          }}
+        />
+      </MapOverlayContext.Provider>
+    );
+    // Across-replicate op selector must not render for v2 tables; always "mean".
+    expect(screen.queryByLabelText("Calculation")).toBeNull();
+    expect(screen.getByText("mean")).toBeTruthy();
+    // Column selector still renders when multiple visualizationColumns exist.
+    expect(screen.getByLabelText("Value column")).toBeTruthy();
+    expect(screen.getByText("per")).toBeTruthy();
+    expect(screen.getByText("transect")).toBeTruthy();
+  });
 });

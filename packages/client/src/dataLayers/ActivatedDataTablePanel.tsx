@@ -8,7 +8,10 @@ import {
   useOverlayDataTableVisualizationMetadataForLayerQuery,
 } from "../generated/graphql";
 import { MapManagerContext, MapOverlayContext } from "./MapContextManager";
-import { DataTableVisualizationMetadata } from "./dataTableQueryApi";
+import {
+  DataTableVisualizationMetadata,
+  filterReadyEndUserDataTables,
+} from "./dataTableQueryApi";
 import {
   columnStatsUrlForTable,
   fetchDataTableColumnStats,
@@ -48,6 +51,10 @@ export default function ActivatedDataTablePanel({
     fetchPolicy: "cache-first",
   });
 
+  const readyTables = useMemo(
+    () => filterReadyEndUserDataTables(tables),
+    [tables]
+  );
   const activeStableId = layerStatesByTocStaticId[layerId]?.dataTable?.stableId;
   const metadataByTableId = useMemo(() => {
     const next: {
@@ -56,7 +63,11 @@ export default function ActivatedDataTablePanel({
     for (const table of metadataQuery.data?.tableOfContentsItem
       ?.overlayDataTables || []) {
       next[table.id] = {
+        derivedProductVersion: table.derivedProductVersion,
+        withinReplicateOp: table.withinReplicateOp,
         queryUrl: table.queryUrl,
+        queryV2Url: table.queryV2Url,
+        orgQueryUrl: table.orgQueryUrl,
         columnStatsUrl: table.columnStatsUrl,
         visualizationColumns: table.visualizationColumns,
         visualizationOps: table.visualizationOps,
@@ -66,6 +77,8 @@ export default function ActivatedDataTablePanel({
         replicateLabelCustom: table.replicateLabelCustom,
         withinReplicateOperations: table.withinReplicateOperations,
         acrossReplicateOperations: table.acrossReplicateOperations,
+        subjectColumn: table.subjectColumn,
+        observationDetailColumns: table.observationDetailColumns,
         requiredFilterColumns: table.requiredFilterColumns,
         hiddenFilterColumns: table.hiddenFilterColumns,
         filterColumnLabels: table.filterColumnLabels,
@@ -75,14 +88,14 @@ export default function ActivatedDataTablePanel({
   }, [metadataQuery.data?.tableOfContentsItem?.overlayDataTables]);
 
   useEffect(() => {
-    for (const table of tables) {
+    for (const table of readyTables) {
       const metadata = metadataByTableId[table.id] || table;
       const columnStatsUrl = columnStatsUrlForTable(metadata);
       if (columnStatsUrl) {
         void fetchDataTableColumnStats(columnStatsUrl, mapAccessToken);
       }
     }
-  }, [metadataByTableId, tables, mapAccessToken]);
+  }, [metadataByTableId, readyTables, mapAccessToken]);
 
   const [hoveringClear, setHoveringClear] = useState(false);
 
@@ -114,7 +127,7 @@ export default function ActivatedDataTablePanel({
         </div>
       )}
       <ul className="py-1 max-h-64 overflow-y-auto">
-        {tables.map((table) => {
+        {readyTables.map((table) => {
           const isActive = table.stableId === activeStableId;
           return (
             <li

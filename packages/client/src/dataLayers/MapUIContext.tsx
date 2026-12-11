@@ -85,7 +85,10 @@ function buildVisibleLayers(
     const stableId = item.stableId;
     tocItemLabels[stableId] = {
       label: item.title ?? undefined,
-      dataTableCount: item.overlayDataTables?.length || 0,
+      dataTableCount:
+        item.overlayDataTables?.filter(
+          (table) => table.derivedProductVersion !== 0
+        ).length || 0,
     };
     const state = layerStates[stableId];
     if (!state?.visible || state.hidden) continue;

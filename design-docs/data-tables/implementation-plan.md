@@ -22,7 +22,12 @@ Related issue: [seasketch/next#1145](https://github.com/seasketch/next/issues/11
     - **Benthic Swath** (`id=63`, 4.4M rows, `effort_marker=NO_ORG`): `STRPURAD` **29.5ms cold / 7.7ms warm** and `MEGSPP` **17.6ms cold / 4.8ms warm** — exact across all 4 campuses (`maxDelta=0`, omitted & explicit NULL both `notSurveyed`).
     - **Invertebrate Size** (`id=52`, `within=mean`): `STRPURAD` `size` **3.6ms cold / 1.8ms warm** — 296/296 sites exact (`maxDelta=0`, zero-observed → `noValue`).
     - **Human Use** (`id=50`, summary table, no `surveyed.bin`): `TOTAL Activities per survey mile` **34.9ms cold / 13.4ms warm** — 238/238 sites exact (`maxDelta=2.27e-13`).
-- **Next step:** **Phase 5 — Client Admin Configuration UI & End-User Map Query / QA/QC Integration (`packages/client`)**.
+  - **Phase 5** — Client end-user v2 routing, readiness gate, and UI simplification (`packages/client`):
+    - Updated `OverlayDataTables.graphql` + regenerated `src/generated/graphql.ts` & `src/generated/queries.ts` to select `derivedProductVersion`, `derivedProductRevision`, `withinReplicateOp`, `queryV2Url`, `orgQueryUrl`, `diagnosticsUrl`, `originalCsvUrl`, `derivedProductRemote`, `zeroPopulationMode`, `sentinelRules`, `exclusionRules`.
+    - Added versioned routing & readiness gate in `dataTableQueryApi.ts` (`isDataTableReadyForEndUsers`, `filterReadyEndUserDataTables`, `isDataTableV2`, `activeDataTableQueryUrl`, `buildDataTableV2QuerySearchParams`, `deriveDataTableV2CalculationRowsQuery`, `parseDataTableV2CalculationRowsBody`, `parseDataTableV2CalculationAuditBody`).
+    - Wired `DataTableQueryManager.ts`, `MapContextManager.ts`, `orgQueryApi.ts`, `overlayTaxonSearch.ts`, `useDataTableColumnStats.ts`, `ActivatedDataTableButton.tsx`, `ActivatedDataTablePanel.tsx`, `DataTablesPopupFooter.tsx`, `MapUIContext.tsx`, `DataTableLegendPanel.tsx`, `DataTableVisualizationControls.tsx` (hides across-replicate op switcher for v2, always `mean` across replicates), and `DataTableCalculationRowsModal.tsx` (renders `raw=1&explain=1` rows including synthetic `"surveyed — 0 observed"` rows with badge & audit summary).
+    - Verified 7/7 client `dataLayers` test suites (87/87 tests, including new `dataTableV2Routing.test.ts` and v2 routing/UI tests), zero lint errors in modified files, and zero TypeScript errors in production source + new tests.
+- **Next step:** Clone California data-table layers into side-by-side `V1` and `V2` folders for side-by-side comparison, then proceed to **Phase 6 — Unified Admin Configuration Modal & Preview Tab (`packages/client`)**.
 - **Picking up on another machine (with local California DB/R2 clone):**
   1. `git checkout data-tables-refactor && git pull`
   2. `npm ci && npm run build`

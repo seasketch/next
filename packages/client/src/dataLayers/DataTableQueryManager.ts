@@ -6,7 +6,9 @@ import {
   TemporalPrecision,
 } from "@seasketch/geostats-types";
 import {
+  activeDataTableQueryUrl,
   buildDataTableQuerySearchParams,
+  buildDataTableV2QuerySearchParams,
   combineSeriesSteps,
   DataTableAggregation,
   DataTableCalculationAudit,
@@ -17,7 +19,9 @@ import {
   DataTableQuerySettings,
   deriveDataTableCalculationAuditQuery,
   deriveDataTableCalculationRowsQuery,
+  deriveDataTableV2CalculationRowsQuery,
   featureSeriesFromParsed,
+  isDataTableV2,
   isParsedDataTableQuerySeries,
   omitFiltersForColumns,
   ParsedDataTableQuerySeries,
@@ -26,6 +30,8 @@ import {
   parseDataTableCalculationRowsBody,
   parseDataTableQueryGroups,
   parseDataTableQuerySeries,
+  parseDataTableV2CalculationAuditBody,
+  parseDataTableV2CalculationRowsBody,
   temporalSourceFilterColumns,
 } from "./dataTableQueryApi";
 import { formatWindowClockRange, stepKeysForClock } from "./mapTemporal";
@@ -213,13 +219,12 @@ export class DataTableQueryManager {
     settings: ResolvedDataTableVisualizationSettings,
     featureId: string
   ): number | null | undefined {
-    if (!settings.table.queryUrl) {
+    const queryUrl = activeDataTableQueryUrl(settings.table);
+    if (!queryUrl) {
       return undefined;
     }
     const query = this.queryWithClock(settings);
-    const cached = this.resultCache.get(
-      this.getQueryKey(settings.table.queryUrl, query)
-    );
+    const cached = this.resultCache.get(this.getQueryKey(queryUrl, query));
     if (!cached) {
       return undefined;
     }
@@ -252,19 +257,32 @@ export class DataTableQueryManager {
     signal?: AbortSignal,
     whenOverride?: { start: number; end: number } | null
   ): Promise<DataTableCalculationRowsResult> {
-    if (!settings.table.queryUrl) {
+    const queryUrl = activeDataTableQueryUrl(settings.table);
+    if (!queryUrl) {
       throw new Error("Query URL is required to fetch calculation rows");
     }
     const statsQuery = this.queryWithClock(settings);
-    const rowsQuery = deriveDataTableCalculationRowsQuery(
-      statsQuery,
-      settings.table.joinColumn,
-      featureId,
-      whenOverride
-    );
-    const url = new URL(settings.table.queryUrl);
-    const params = buildDataTableQuerySearchParams(rowsQuery);
-    params.set("f", "json");
+    const v2 = isDataTableV2(settings.table);
+    const rowsQuery = v2
+      ? deriveDataTableV2CalculationRowsQuery(
+          statsQuery,
+          settings.table.joinColumn,
+          featureId,
+          whenOverride
+        )
+      : deriveDataTableCalculationRowsQuery(
+          statsQuery,
+          settings.table.joinColumn,
+          featureId,
+          whenOverride
+        );
+    const url = new URL(queryUrl);
+    const params = v2
+      ? buildDataTableV2QuerySearchParams(rowsQuery)
+      : buildDataTableQuerySearchParams(rowsQuery);
+    if (!v2) {
+      params.set("f", "json");
+    }
     if (tokenRequired) {
       if (!this.mapAccessToken) {
         throw new Error("Map access token is not set");
@@ -284,7 +302,10 @@ export class DataTableQueryManager {
       const failure = await dataTableQueryFailureFromResponse(response);
       throw new Error(failure.message);
     }
-    return parseDataTableCalculationRowsBody(await response.json(), rowsQuery);
+    const body = await response.json();
+    return v2
+      ? parseDataTableV2CalculationRowsBody(body, rowsQuery)
+      : parseDataTableCalculationRowsBody(body, rowsQuery);
   }
 
   /**
@@ -301,19 +322,32 @@ export class DataTableQueryManager {
     signal?: AbortSignal,
     whenOverride?: { start: number; end: number } | null
   ): Promise<DataTableCalculationAudit> {
-    if (!settings.table.queryUrl) {
+    const queryUrl = activeDataTableQueryUrl(settings.table);
+    if (!queryUrl) {
       throw new Error("Query URL is required to audit a calculation");
     }
     const statsQuery = this.queryWithClock(settings);
-    const auditQuery = deriveDataTableCalculationAuditQuery(
-      statsQuery,
-      settings.table.joinColumn,
-      featureId,
-      whenOverride
-    );
-    const url = new URL(settings.table.queryUrl);
-    const params = buildDataTableQuerySearchParams(auditQuery);
-    params.set("f", "json");
+    const v2 = isDataTableV2(settings.table);
+    const auditQuery = v2
+      ? deriveDataTableV2CalculationRowsQuery(
+          statsQuery,
+          settings.table.joinColumn,
+          featureId,
+          whenOverride
+        )
+      : deriveDataTableCalculationAuditQuery(
+          statsQuery,
+          settings.table.joinColumn,
+          featureId,
+          whenOverride
+        );
+    const url = new URL(queryUrl);
+    const params = v2
+      ? buildDataTableV2QuerySearchParams(auditQuery)
+      : buildDataTableQuerySearchParams(auditQuery);
+    if (!v2) {
+      params.set("f", "json");
+    }
     if (tokenRequired) {
       if (!this.mapAccessToken) {
         throw new Error("Map access token is not set");
@@ -329,7 +363,10 @@ export class DataTableQueryManager {
       const failure = await dataTableQueryFailureFromResponse(response);
       throw new Error(failure.message);
     }
-    return parseDataTableCalculationAuditBody(await response.json(), auditQuery);
+    const body = await response.json();
+    return v2
+      ? parseDataTableV2CalculationAuditBody(body, auditQuery)
+      : parseDataTableCalculationAuditBody(body, auditQuery);
   }
 
   /**
@@ -440,7 +477,8 @@ export class DataTableQueryManager {
     settings: ResolvedDataTableVisualizationSettings,
     tokenRequired: boolean = false
   ) {
-    if (!settings.table.queryUrl) {
+    const queryUrl = activeDataTableQueryUrl(settings.table);
+    if (!queryUrl) {
       throw new Error(
         "Query URL is required for data table proportional symbol layer"
       );
@@ -452,7 +490,7 @@ export class DataTableQueryManager {
       return;
     }
     const query = this.queryWithClock(settings);
-    const queryKey = this.getQueryKey(settings.table.queryUrl, query);
+    const queryKey = this.getQueryKey(queryUrl, query);
     const paintKey = clockAwarePaintKey(
       queryKey,
       this.temporalClock,
@@ -479,8 +517,7 @@ export class DataTableQueryManager {
     let seriesFetchGen: number | undefined;
     const seriesQuery = this.seriesQuerySettings(settings);
     const applyIsSeriesQuery = Boolean(
-      seriesQuery &&
-        this.getQueryKey(settings.table.queryUrl, seriesQuery) === queryKey
+      seriesQuery && this.getQueryKey(queryUrl, seriesQuery) === queryKey
     );
 
     try {
@@ -694,7 +731,8 @@ export class DataTableQueryManager {
     tokenRequired: boolean,
     signal?: AbortSignal
   ): Promise<CachedQueryResult> {
-    const queryKey = this.getQueryKey(table.queryUrl!, query);
+    const queryUrl = activeDataTableQueryUrl(table)!;
+    const queryKey = this.getQueryKey(queryUrl, query);
     const cached = this.resultCache.get(queryKey);
     if (cached) {
       return Promise.resolve(cached);
@@ -883,11 +921,12 @@ export class DataTableQueryManager {
   private cachedSeriesFor(
     settings: ResolvedDataTableVisualizationSettings
   ): ParsedDataTableQuerySeries | null {
-    if (!settings.table.queryUrl) return null;
+    const queryUrl = activeDataTableQueryUrl(settings.table);
+    if (!queryUrl) return null;
     const seriesQuery = this.seriesQuerySettings(settings);
     if (!seriesQuery) return null;
     const cached = this.resultCache.get(
-      this.getQueryKey(settings.table.queryUrl, seriesQuery)
+      this.getQueryKey(queryUrl, seriesQuery)
     );
     return isParsedDataTableQuerySeries(cached) ? cached : null;
   }
@@ -896,10 +935,11 @@ export class DataTableQueryManager {
     settings: ResolvedDataTableVisualizationSettings,
     tokenRequired: boolean
   ) {
-    if (!settings.table.queryUrl) return;
+    const queryUrl = activeDataTableQueryUrl(settings.table);
+    if (!queryUrl) return;
     const seriesQuery = this.seriesQuerySettings(settings);
     if (!seriesQuery) return;
-    const queryKey = this.getQueryKey(settings.table.queryUrl, seriesQuery);
+    const queryKey = this.getQueryKey(queryUrl, seriesQuery);
     const cached = this.resultCache.get(queryKey);
     if (isParsedDataTableQuerySeries(cached)) {
       this.settleSeriesCounts(settings.table.stableId, cached);
@@ -1061,12 +1101,21 @@ export class DataTableQueryManager {
     tokenRequired: boolean,
     signal?: AbortSignal
   ): Promise<CachedQueryResult> {
-    const url = new URL(table.queryUrl!);
-    const params = buildDataTableQuerySearchParams({
-      ...query,
-      groupBy: table.joinColumn,
-    });
-    params.set("f", "json");
+    const v2 = isDataTableV2(table);
+    const queryUrl = activeDataTableQueryUrl(table)!;
+    const url = new URL(queryUrl);
+    const params = v2
+      ? buildDataTableV2QuerySearchParams({
+          ...query,
+          groupBy: table.joinColumn,
+        })
+      : buildDataTableQuerySearchParams({
+          ...query,
+          groupBy: table.joinColumn,
+        });
+    if (!v2) {
+      params.set("f", "json");
+    }
     if (tokenRequired) {
       params.set("access_token", this.mapAccessToken!);
     }
@@ -1088,18 +1137,20 @@ export class DataTableQueryManager {
     if (signal && signal.aborted) {
       throw new DOMException("AbortError", "AbortError");
     }
+    const opForParse: DataTableAggregation | DataTableAggregation[] | undefined =
+      v2 ? "mean" : query.op;
     // Group keys in the response use the table join column (groupBy), not
     // the overlay property name. Values still match promoteId / feature ids.
     const series = parseDataTableQuerySeries(
       data.groups,
       data.series,
       table.joinColumn,
-      query.op
+      opForParse
     );
     if (series) {
       return series;
     }
-    return parseDataTableQueryGroups(data.groups, table.joinColumn, query.op);
+    return parseDataTableQueryGroups(data.groups, table.joinColumn, opForParse);
   }
 
   /**

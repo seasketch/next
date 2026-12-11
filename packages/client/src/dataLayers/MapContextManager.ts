@@ -74,10 +74,13 @@ import { currentSidebarState } from "../projects/ProjectAppSidebar";
 import { ApolloClient, NormalizedCacheObject } from "@apollo/client";
 import { compileLegendFromGLStyleLayers } from "./legends/compileLegend";
 import {
+  activeDataTableQueryUrl,
   DataTableAggregation,
   DataTableFeatureSeriesPoint,
   dataTableFilterLabel,
+  filterReadyEndUserDataTables,
   hiddenDataTableFilterColumns,
+  isDataTableReadyForEndUsers,
   omitFiltersForColumns,
   parseFilterColumnLabels,
   replicateQueryFields,
@@ -830,7 +833,10 @@ class MapContextManager extends EventEmitter {
           : "",
         tableName: activation.table.name || undefined,
         layerTitle: this.tocItems[tocStableId]?.label,
-        calculationMode: activation.table.calculationMode,
+        calculationMode:
+          activation.table.derivedProductVersion === 2
+            ? "replicates"
+            : activation.table.calculationMode,
         replicateLabel: activation.table.replicateLabel,
         replicateLabelCustom: activation.table.replicateLabelCustom,
         getSeries: (featureId: string) =>
@@ -861,11 +867,12 @@ class MapContextManager extends EventEmitter {
       }
       const activation =
         this.resolveDataTableVisualizationSettings(tocStableId);
+      const activeQueryUrl = activeDataTableQueryUrl(activation?.table);
       if (
         !activation?.query.column ||
         !activation.query.op ||
         !activation.table.joinColumn ||
-        !activation.table.queryUrl
+        !activeQueryUrl
       ) {
         continue;
       }
@@ -885,7 +892,7 @@ class MapContextManager extends EventEmitter {
         // idle / rAF retry will pick this up once sources exist.
         continue;
       }
-      const uuid = extractTilesUuidFromUrl(activation.table.queryUrl);
+      const uuid = extractTilesUuidFromUrl(activeQueryUrl);
       const requiresToken = uuid
         ? this.hostedUuidNeedsMapAccessToken(uuid)
         : false;
@@ -946,10 +953,11 @@ class MapContextManager extends EventEmitter {
     whenOverride?: { start: number; end: number } | null
   ) {
     const settings = this.resolveDataTableVisualizationSettings(tocStableId);
-    if (!settings?.table.queryUrl) {
+    const activeQueryUrl = activeDataTableQueryUrl(settings?.table);
+    if (!settings || !activeQueryUrl) {
       throw new Error("No active data table visualization for this layer");
     }
-    const uuid = extractTilesUuidFromUrl(settings.table.queryUrl);
+    const uuid = extractTilesUuidFromUrl(activeQueryUrl);
     const requiresToken = uuid
       ? this.hostedUuidNeedsMapAccessToken(uuid)
       : false;
@@ -973,10 +981,11 @@ class MapContextManager extends EventEmitter {
     whenOverride?: { start: number; end: number } | null
   ) {
     const settings = this.resolveDataTableVisualizationSettings(tocStableId);
-    if (!settings?.table.queryUrl) {
+    const activeQueryUrl = activeDataTableQueryUrl(settings?.table);
+    if (!settings || !activeQueryUrl) {
       throw new Error("No active data table visualization for this layer");
     }
-    const uuid = extractTilesUuidFromUrl(settings.table.queryUrl);
+    const uuid = extractTilesUuidFromUrl(activeQueryUrl);
     const requiresToken = uuid
       ? this.hostedUuidNeedsMapAccessToken(uuid)
       : false;
@@ -1006,7 +1015,7 @@ class MapContextManager extends EventEmitter {
       return undefined;
     }
     const table = tables.find((entry) => entry.stableId === dataTable.stableId);
-    if (!table) {
+    if (!table || !isDataTableReadyForEndUsers(table)) {
       return undefined;
     }
     const resolved = resolveDataTableVisualizationSettings(table, {
@@ -3444,7 +3453,8 @@ class MapContextManager extends EventEmitter {
         primaryDownloadUrl: item.primaryDownloadUrl || undefined,
         // Always store an array once the TOC item is in the catalog so sync
         // can distinguish "not loaded" (missing toc item) from "no tables".
-        overlayDataTables: item.overlayDataTables || [],
+        // Exclude unconfigured v2 drafts (derivedProductVersion === 0) from end-user UI.
+        overlayDataTables: filterReadyEndUserDataTables(item.overlayDataTables),
       };
       if (item.dataLayerId) {
         const layer = layersById[item.dataLayerId];

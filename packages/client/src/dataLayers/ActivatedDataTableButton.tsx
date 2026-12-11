@@ -6,6 +6,7 @@ import { ClientOverlayDataTableFragment } from "../generated/graphql";
 import DataTableIcon from "../components/icons/DataTableIcon";
 import { MapOverlayContext } from "./MapContextManager";
 import ActivatedDataTablePanel from "./ActivatedDataTablePanel";
+import { filterReadyEndUserDataTables } from "./dataTableQueryApi";
 
 /**
  * Button + popover for choosing which OverlayDataTable (if any) is
@@ -36,12 +37,16 @@ export default function ActivatedDataTableButton({
   const { layerStatesByTocStaticId } = useContext(MapOverlayContext);
   const [open, setOpen] = useState(false);
 
-  if (!tables || tables.length === 0) {
+  const readyTables = filterReadyEndUserDataTables(tables);
+
+  if (readyTables.length === 0) {
     return null;
   }
 
   const activeStableId = layerStatesByTocStaticId[layerId]?.dataTable?.stableId;
-  const activeTable = tables.find((table) => table.stableId === activeStableId);
+  const activeTable = readyTables.find(
+    (table) => table.stableId === activeStableId
+  );
   const title = activeTable
     ? // eslint-disable-next-line i18next/no-literal-string
       `${t("Data table")}: ${activeTable.name}`
@@ -83,7 +88,7 @@ export default function ActivatedDataTableButton({
         <ActivatedDataTablePanel
           layerId={layerId}
           tocItemId={tocItemId}
-          tables={tables}
+          tables={readyTables}
           onTableSelected={() => setOpen(false)}
           onDataTableActivated={onDataTableActivated}
           side={side}

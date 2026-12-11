@@ -12,7 +12,10 @@ import Button from "../components/Button";
 import Spinner from "../components/Spinner";
 import { MapManagerContext } from "./MapContextManager";
 import {
+  isDataTableV2Metadata,
+  normalizeV2WithinReplicateOp,
   parseWithinReplicateOperations,
+  V2_ZERO_OBSERVED_STATUS,
   withinOpForColumn,
   WithinReplicateOp,
 } from "./dataTableQueryApi";
@@ -587,7 +590,15 @@ export default function DataTableCalculationRowsModal({
     const fromStats = (columnStats?.columns || []).map(
       (column) => column.attribute
     );
-    const fromRows = rows.length > 0 ? Object.keys(rows[0]) : [];
+    const fromRows =
+      rows.length > 0
+        ? Object.keys(rows[0]).filter(
+            (key) =>
+              key !== "_replicateId" &&
+              key !== "_eventCount" &&
+              key !== "_status"
+          )
+        : [];
     const all = fromStats.length > 0 ? fromStats : fromRows;
     if (all.length === 0 || !joinColumn) {
       return [];
@@ -656,30 +667,38 @@ export default function DataTableCalculationRowsModal({
     }
   }, [sortOverride, hiddenColumns]);
 
+  const isV2 = isDataTableV2Metadata(table);
+
   const replicateRollup = useMemo(() => {
-    if (!table || table.calculationMode !== "replicates" || !settings?.query.column) {
+    if (
+      !table ||
+      (!isV2 && table.calculationMode !== "replicates") ||
+      !settings?.query.column
+    ) {
       return null;
     }
-    const within = withinOpForColumn(
-      parseWithinReplicateOperations(table.withinReplicateOperations),
-      settings.query.column
-    );
+    const within: WithinReplicateOp = isV2
+      ? normalizeV2WithinReplicateOp(table.withinReplicateOp)
+      : withinOpForColumn(
+          parseWithinReplicateOperations(table.withinReplicateOperations),
+          settings.query.column
+        );
     return { within };
-  }, [settings?.query.column, table]);
+  }, [isV2, settings?.query.column, table]);
 
   /**
    * Replicate identity columns, in the order the engine keys them. Rows are
-   * matched to engine replicates on these columns.
+   * matched to engine replicates on these columns (or `_replicateId` for v2).
    */
   const replicateIdentityColumns = useMemo(() => {
-    if (!table || table.calculationMode !== "replicates") return null;
+    if (!table || (!isV2 && table.calculationMode !== "replicates")) return null;
     const extra = (table.additionalReplicateIdentifiers || []).filter(
       (name): name is string => Boolean(name)
     );
     const columns = [WHEN_START_COLUMN, WHEN_END_COLUMN];
     if (table.joinColumn) columns.push(table.joinColumn);
     return [...columns, ...extra];
-  }, [table]);
+  }, [isV2, table]);
 
   const audit = auditState.audit;
 
@@ -693,6 +712,11 @@ export default function DataTableCalculationRowsModal({
       const aStart = Number(a.key[WHEN_START_COLUMN] ?? 0);
       const bStart = Number(b.key[WHEN_START_COLUMN] ?? 0);
       if (aStart !== bStart) return aStart - bStart;
+      if (isV2) {
+        const aId = Number(a.key._replicateId ?? 0);
+        const bId = Number(b.key._replicateId ?? 0);
+        if (aId !== bId) return aId - bId;
+      }
       for (const column of replicateIdentityColumns) {
         const c = compareCellValues(a.key[column], b.key[column]);
         if (c !== 0) return c;
@@ -703,9 +727,12 @@ export default function DataTableCalculationRowsModal({
       ...replicate,
       code: replicateCode(index),
       order: index,
-      identity: replicateIdentityKey(replicate.key, replicateIdentityColumns),
+      identity:
+        isV2 && replicate.key._replicateId !== undefined
+          ? String(replicate.key._replicateId)
+          : replicateIdentityKey(replicate.key, replicateIdentityColumns),
     }));
-  }, [audit, replicateIdentityColumns]);
+  }, [audit, isV2, replicateIdentityColumns]);
 
   const replicateAssignments = useMemo(() => {
     if (!auditReplicates || !replicateIdentityColumns) return null;
@@ -721,9 +748,11 @@ export default function DataTableCalculationRowsModal({
       { code: string; definition: string; order: number }
     >();
     for (const row of stepFilteredRows) {
-      const replicate = byIdentity.get(
-        replicateIdentityKey(row, replicateIdentityColumns)
-      );
+      const rowKey =
+        isV2 && row._replicateId !== undefined
+          ? String(row._replicateId)
+          : replicateIdentityKey(row, replicateIdentityColumns);
+      const replicate = byIdentity.get(rowKey);
       if (!replicate) continue;
       byRow.set(row, {
         code: replicate.code,
@@ -732,7 +761,14 @@ export default function DataTableCalculationRowsModal({
       });
     }
     return byRow;
-  }, [auditReplicates, columnLabels, replicateIdentityColumns, stepFilteredRows, t]);
+  }, [
+    auditReplicates,
+    columnLabels,
+    isV2,
+    replicateIdentityColumns,
+    stepFilteredRows,
+    t,
+  ]);
 
   const sortState = useMemo(
     () =>
@@ -1619,15 +1655,20 @@ export default function DataTableCalculationRowsModal({
                   );
                 }
                 const { row, code, groupStart } = item;
+                const isZeroObserved =
+                  row._status === V2_ZERO_OBSERVED_STATUS;
                 return (
                 <div
                   key={index}
                   data-replicate-start={groupStart && code ? code : undefined}
+                  data-zero-observed={isZeroObserved ? "true" : undefined}
                   className={clsx(
                     "flex border-b border-gray-100 text-xs",
                     highlightedReplicate && code === highlightedReplicate
                       ? "replicate-flash"
-                      : index % 2 === 1 && "bg-gray-50"
+                      : isZeroObserved
+                        ? "bg-amber-50/40 text-gray-600 italic"
+                        : index % 2 === 1 && "bg-gray-50"
                   )}
                 >
                   {replicateAssignments ? (
@@ -1636,16 +1677,27 @@ export default function DataTableCalculationRowsModal({
                       className="flex-none px-3 py-1.5"
                     >
                       {code ? (
-                        <span className="group relative">
+                        <span className="group relative inline-flex items-center gap-1">
                           <span
-                            className="cursor-help border-b border-dotted border-gray-400 font-medium text-gray-800"
+                            className="cursor-help border-b border-dotted border-gray-400 font-medium text-gray-800 not-italic"
                             tabIndex={0}
                           >
                             {code}
                           </span>
+                          {isZeroObserved ? (
+                            <span
+                              className="inline-block rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium not-italic text-amber-800"
+                              title={t(
+                                "This {{unit}} was surveyed with 0 matching observations.",
+                                { unit: replicateWord }
+                              )}
+                            >
+                              {t("surveyed — 0 observed")}
+                            </span>
+                          ) : null}
                           <span
                             role="tooltip"
-                            className="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-64 rounded bg-gray-900 px-2 py-1.5 text-left text-[11px] font-normal leading-snug text-white group-hover:block group-focus-within:block"
+                            className="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-64 rounded bg-gray-900 px-2 py-1.5 text-left text-[11px] font-normal not-italic leading-snug text-white group-hover:block group-focus-within:block"
                           >
                             {t(
                               "One {{unit}} is every row that shares {{columns}}.",

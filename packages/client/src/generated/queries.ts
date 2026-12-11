@@ -23417,12 +23417,12 @@ export type GetTilePackageQuery = (
 
 export type ClientOverlayDataTableFragment = (
   { __typename?: 'OverlayDataTable' }
-  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'rowCount' | 'joinColumn' | 'overlayJoinColumn' | 'queryUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism'>
+  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'rowCount' | 'joinColumn' | 'overlayJoinColumn' | 'derivedProductVersion' | 'derivedProductRevision' | 'withinReplicateOp' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism'>
 );
 
 export type OverlayDataTableDetailsFragment = (
   { __typename?: 'OverlayDataTable' }
-  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'columnStatsUrl' | 'queryUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
+  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'originalCsvUrl' | 'derivedProductVersion' | 'derivedProductRevision' | 'derivedProductRemote' | 'withinReplicateOp' | 'zeroPopulationMode' | 'sentinelRules' | 'exclusionRules' | 'columnStatsUrl' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'diagnosticsUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
 );
 
 export type OverlayDataTableVisualizationMetadataQueryVariables = Exact<{
@@ -23434,7 +23434,7 @@ export type OverlayDataTableVisualizationMetadataQuery = (
   { __typename?: 'Query' }
   & { overlayDataTable?: Maybe<(
     { __typename?: 'OverlayDataTable' }
-    & Pick<OverlayDataTable, 'id' | 'queryUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels'>
+    & Pick<OverlayDataTable, 'id' | 'derivedProductVersion' | 'derivedProductRevision' | 'withinReplicateOp' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels'>
   )> }
 );
 
@@ -23450,7 +23450,7 @@ export type OverlayDataTableVisualizationMetadataForLayerQuery = (
     & Pick<TableOfContentsItem, 'id'>
     & { overlayDataTables?: Maybe<Array<(
       { __typename?: 'OverlayDataTable' }
-      & Pick<OverlayDataTable, 'id' | 'queryUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels'>
+      & Pick<OverlayDataTable, 'id' | 'derivedProductVersion' | 'derivedProductRevision' | 'withinReplicateOp' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels'>
     )>> }
   )> }
 );
@@ -28131,7 +28131,12 @@ export const ClientOverlayDataTableFragmentDoc = /*#__PURE__*/ gql`
   rowCount
   joinColumn
   overlayJoinColumn
+  derivedProductVersion
+  derivedProductRevision
+  withinReplicateOp
   queryUrl
+  queryV2Url
+  orgQueryUrl
   columnStatsUrl
   visualizationColumns
   visualizationOps
@@ -28423,8 +28428,19 @@ export const OverlayDataTableDetailsFragmentDoc = /*#__PURE__*/ gql`
   columnStatsRemote
   parquetUrl
   sourceCsvFilename
+  originalCsvUrl
+  derivedProductVersion
+  derivedProductRevision
+  derivedProductRemote
+  withinReplicateOp
+  zeroPopulationMode
+  sentinelRules
+  exclusionRules
   columnStatsUrl
   queryUrl
+  queryV2Url
+  orgQueryUrl
+  diagnosticsUrl
   deletedAt
   replacedById
   createdAt
@@ -32569,7 +32585,12 @@ export const OverlayDataTableVisualizationMetadataDocument = /*#__PURE__*/ gql`
     query OverlayDataTableVisualizationMetadata($id: Int!) {
   overlayDataTable(id: $id) {
     id
+    derivedProductVersion
+    derivedProductRevision
+    withinReplicateOp
     queryUrl
+    queryV2Url
+    orgQueryUrl
     columnStatsUrl
     visualizationColumns
     visualizationOps
@@ -32596,7 +32617,12 @@ export const OverlayDataTableVisualizationMetadataForLayerDocument = /*#__PURE__
     id
     overlayDataTables {
       id
+      derivedProductVersion
+      derivedProductRevision
+      withinReplicateOp
       queryUrl
+      queryV2Url
+      orgQueryUrl
       columnStatsUrl
       visualizationColumns
       visualizationOps

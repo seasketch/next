@@ -16,22 +16,26 @@ const columnStatsRequests: {
 } = {};
 
 export function columnStatsUrlForTable(table: {
+  derivedProductVersion?: number | null;
   columnStatsUrl?: string | null;
   queryUrl?: string | null;
+  queryV2Url?: string | null;
 }) {
   if (table.columnStatsUrl) {
     return table.columnStatsUrl;
   }
-  if (!table.queryUrl) {
+  const activeQueryUrl =
+    table.derivedProductVersion === 2 ? table.queryV2Url : table.queryUrl;
+  if (!activeQueryUrl) {
     return undefined;
   }
   try {
-    const url = new URL(table.queryUrl);
+    const url = new URL(activeQueryUrl);
     url.pathname = url.pathname.replace(/\/query$/, "/column-stats.json");
     url.search = "";
     return url.toString();
   } catch {
-    return table.queryUrl.replace(/\/query(?:\?.*)?$/, "/column-stats.json");
+    return activeQueryUrl.replace(/\/query(?:\?.*)?$/, "/column-stats.json");
   }
 }
 

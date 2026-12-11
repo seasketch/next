@@ -9,6 +9,7 @@ import DataTableCalculationRowsModal from "./DataTableCalculationRowsModal";
 import { MapOverlayContext } from "./MapContextManager";
 import { MapUIStateContext } from "./MapUIContext";
 import useCurrentProjectMetadata from "../useCurrentProjectMetadata";
+import { filterReadyEndUserDataTables } from "./dataTableQueryApi";
 
 /**
  * Call-to-action footer shown at the bottom of map popups (and sidebar
@@ -46,7 +47,7 @@ export default function DataTablesPopupFooter({
     () => (tableOfContentsItems || []).find((i) => i.stableId === tocStableId),
     [tableOfContentsItems, tocStableId]
   );
-  const tables = item?.overlayDataTables || [];
+  const tables = filterReadyEndUserDataTables(item?.overlayDataTables);
   const count = tables.length;
 
   if (!dataTablesFeatureEnabled || !item || count === 0) {
