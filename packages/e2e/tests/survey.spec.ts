@@ -71,7 +71,7 @@ async function waitForMapSettled(page: Page) {
 
 /** Fractions of the canvas. The last point repeats the first and closes the ring. */
 async function largestMap(page: Page): Promise<Locator> {
-  const maps = page.locator(".mapboxgl-map");
+  const maps = page.locator("canvas.mapboxgl-canvas");
   const count = await maps.count();
   let best = 0;
   let bestArea = 0;
@@ -98,7 +98,7 @@ async function drawRing(page: Page, points: Array<[number, number]>) {
       },
       { timeout: 30_000 }
     )
-    .toBeGreaterThan(400);
+    .toBeGreaterThan(250);
   await waitForMapSettled(page);
   const map = await largestMap(page);
   const box = await map.boundingBox();
@@ -112,7 +112,11 @@ async function drawRing(page: Page, points: Array<[number, number]>) {
     );
     await page.waitForTimeout(150);
   }
-  if (await page.getByText("Click to add more points").isVisible()) {
+  if (
+    await page
+      .getByText(/^(Click|Tap) to add more points$/)
+      .isVisible()
+  ) {
     throw new Error(
       `Polygon did not close on map ${Math.round(box.width)}x${Math.round(box.height)}`
     );
@@ -418,6 +422,282 @@ test.describe("Maldives ocean use survey @enduser @surveys", () => {
 
     await clickButton(page, "Submit Another Response");
     await expect(page.getByText("Welcome Ocean Users!")).toBeVisible();
+  });
+});
+
+async function beginSectorDrawing(page: Page, sectorHeading: string) {
+  await expect(page.getByRole("heading", { name: sectorHeading })).toBeVisible();
+  const beginButton = page
+    .getByRole("button", { name: /^Begin$/ })
+    .filter({ visible: true })
+    .first();
+  const drawPrompt = page.getByText(/(Click|Tap) on the map to start a polygon/);
+  await expect(beginButton.or(drawPrompt).first()).toBeVisible({ timeout: 30_000 });
+  if (await beginButton.isVisible()) {
+    await beginButton.click();
+  }
+  await expect(drawPrompt).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("progressbar", { name: "Loading" })).toHaveCount(0, {
+    timeout: 30_000,
+  });
+}
+
+async function advanceToFeatureAttributes(page: Page) {
+  const areaNameHeading = page.getByRole("heading", { name: "Area Name" });
+  const doneButton = page
+    .getByRole("button", { name: /^Done$/ })
+    .filter({ visible: true })
+    .first();
+  await expect(areaNameHeading.or(doneButton).first()).toBeVisible({
+    timeout: 15_000,
+  });
+  if (!(await areaNameHeading.isVisible())) {
+    await doneButton.click();
+  }
+  await expect(areaNameHeading).toBeVisible();
+}
+
+async function completeOceanUseSurveyJourney(
+  page: Page,
+  {
+    respondentName,
+    emailAddress,
+    generalComments,
+  }: {
+    respondentName: string;
+    emailAddress: string;
+    generalComments: string;
+  }
+) {
+  await page.goto(await surveyPath("demo-maldives", "Maldives Ocean Use Survey"));
+  await expect(page.getByText("Welcome Ocean Users!")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("progressbar")).toHaveCount(0, { timeout: 30_000 });
+
+  await page.locator('[name="Begin Survey"]').click();
+  await expect(page.getByText("What is your name?")).toBeVisible();
+  await page.locator("input").fill(respondentName);
+  await clickButton(page, /^Next$/);
+
+  await expect(page.getByText("What is your email address?")).toBeVisible();
+  await page.locator("input").fill(emailAddress);
+  await clickButton(page, /^Next$/);
+
+  await expect(page.getByText("Which Atoll do you reside on?")).toBeVisible();
+  await page.getByTitle("N", { exact: true }).click();
+
+  await expect(
+    page.getByText("Which island of N atoll do you reside on?")
+  ).toBeVisible();
+  await page.getByTitle("Kudafari", { exact: true }).click();
+
+  await expect(page.getByText("What sectors do you represent?")).toBeVisible();
+  const sectorNext = page.getByRole("button", { name: /^Next$/ });
+  await expect(sectorNext).toBeDisabled();
+  await page.getByTitle("Fisheries - Commercial, Tuna", { exact: true }).click();
+  await page
+    .getByTitle("Fisheries - Commercial, Non-Tuna Species", { exact: true })
+    .click();
+  await expect(sectorNext).toBeEnabled();
+  await sectorNext.click();
+
+  await beginSectorDrawing(page, "Fisheries - Commercial, Tuna");
+
+  await page.locator('img[alt$="map preview"]').click();
+  for (const label of ["Reset view", "Show scale bar", "Basemap", "Light", "Satellite"]) {
+    await expect(page.getByText(label, { exact: true }).last()).toBeVisible();
+  }
+  const scaleRow = page.getByRole("button", { name: "Show scale bar", exact: true });
+  const scaleSwitch = scaleRow.locator("[role=switch]");
+  await expect(scaleSwitch).toHaveAttribute("aria-checked", "false");
+  await scaleRow.click();
+  await expect(scaleSwitch).toHaveAttribute("aria-checked", "true");
+  const mapMenu = page.locator("div.absolute.top-0.left-0.z-50.w-screen");
+  const viewport = page.viewportSize();
+  await mapMenu.click({
+    position: { x: 8, y: (viewport?.height ?? 800) - 10 },
+  });
+  await expect(mapMenu).toHaveCount(0);
+  await expect(page.locator(".mapboxgl-ctrl-scale")).toBeVisible();
+
+  await drawRing(page, square);
+  await advanceToFeatureAttributes(page);
+
+  await page.locator('[name="FeatureName"]').fill("Yellowfin tuna fishing area.");
+  await page.getByTitle("Pole and Line", { exact: true }).click();
+  await page.getByTitle("Yellowfin", { exact: true }).click();
+  await page.locator("textarea").last().fill("Heavy use in spring and summer.");
+  const importance = page.getByRole("heading", { name: "How important is this area?" });
+  await importance.scrollIntoViewIfNeeded();
+  await page.locator("input[type=range]").fill("15");
+  await expect(page.locator("input[type=range]")).toHaveValue("15");
+  await clickButton(page, /^Save$/);
+
+  await expect(page.getByText("Yellowfin tuna fishing area.")).toBeVisible();
+  await expect(page.locator(".SAPRangeMini")).toHaveValue("15");
+
+  const viewMapButton = page
+    .getByRole("button", { name: /View Map/ })
+    .filter({ visible: true })
+    .first();
+  if (await viewMapButton.isVisible()) {
+    await viewMapButton.click();
+    await expect(page.locator("canvas.mapboxgl-canvas").first()).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByRole("button", { name: /Back to List/ })).toBeVisible({
+      timeout: 15_000,
+    });
+    await clickButton(page, /Back to List/);
+    await expect(page.getByText("Yellowfin tuna fishing area.")).toBeVisible();
+  }
+
+  await clickButton(page, "Finish Sector");
+  await expect(page.getByRole("heading", { name: "Your sectors" })).toBeVisible();
+  await clickButton(page, "Next sector");
+
+  await beginSectorDrawing(page, "Fisheries - Commercial, Non-Tuna Species");
+  await drawRing(page, secondSquare);
+  await advanceToFeatureAttributes(page);
+
+  await page.locator('[name="FeatureName"]').fill("Sea cucumber fishing area.");
+  await page.getByTitle("Sea cucumber", { exact: true }).click();
+  await page.getByTitle("Jigging", { exact: true }).click();
+  await page.locator("textarea").last().fill("Bountiful non-tuna grounds.");
+  await clickButton(page, /^Save$/);
+
+  await expect(page.getByText("Sea cucumber fishing area.")).toBeVisible();
+  await clickButton(page, "Finish Sector");
+  await expect(page.getByRole("heading", { name: "Your sectors" })).toBeVisible();
+  await page.getByTitle("Next Question").click();
+
+  await expect(
+    page.getByText("Please indicate how many people are reflected in this response")
+  ).toBeVisible();
+  await page.getByTitle("Add").click();
+  await page.getByTitle("Add").click();
+  await expect(page.locator('input[type="number"]')).toHaveValue("2");
+  await clickButton(page, /^Next$/);
+
+  await expect(page.getByText(/vessel/)).toBeVisible();
+  await page.locator("input").last().fill("Queen Ann's Revenge");
+  await clickButton(page, /^Next$/);
+
+  await expect(page.getByText(/additional/)).toBeVisible();
+  await page.getByTitle("Yes", { exact: true }).click();
+
+  await expect(page.getByText("Your age")).toBeVisible();
+  await page.locator("input").fill("30");
+  await clickButton(page, /^Next$/);
+
+  await expect(page.getByText("Gender")).toBeVisible();
+  await page.getByTitle("Female", { exact: true }).click();
+
+  await page.locator("textarea").fill(generalComments);
+  await clickButton(page, "Complete Submission");
+  await expect(page.getByRole("heading", { name: "Thank You" })).toBeVisible();
+
+  await expect
+    .poll(
+      () =>
+        withDb(async (client) => {
+          const result = await client.query(
+            `select sr.data
+             from survey_responses sr
+             join surveys s on s.id = sr.survey_id
+             join projects p on p.id = s.project_id
+             where p.slug = 'demo-maldives'
+               and s.name = 'Maldives Ocean Use Survey'
+               and sr.data::text like $1
+             order by sr.id desc
+             limit 1`,
+            [`%${emailAddress}%`]
+          );
+          return result.rows[0]?.data ?? null;
+        }),
+      { timeout: 20_000 }
+    )
+    .toBeTruthy();
+
+  const data = await withDb(async (client) => {
+    const result = await client.query(
+      `select sr.data
+       from survey_responses sr
+       join surveys s on s.id = sr.survey_id
+       join projects p on p.id = s.project_id
+       where p.slug = 'demo-maldives'
+         and s.name = 'Maldives Ocean Use Survey'
+         and sr.data::text like $1
+       order by sr.id desc
+       limit 1`,
+      [`%${emailAddress}%`]
+    );
+    return result.rows[0].data as Record<string, unknown>;
+  });
+
+  const values = Object.values(data);
+  const spatial = values.find(
+    (value) =>
+      !!value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      Array.isArray((value as { sectors?: unknown }).sectors)
+  ) as { sectors: string[]; collection: number[] };
+
+  expect(values).toContainEqual(expect.objectContaining({ name: respondentName }));
+  expect(values).toContain(emailAddress);
+  expect(values).toContainEqual(["N"]);
+  expect(values).toContainEqual(["Kudafari"]);
+  expect(spatial.sectors).toEqual([
+    "Fisheries - Commercial, Tuna",
+    "Fisheries - Commercial, Non-Tuna Species",
+  ]);
+  expect(spatial.collection).toHaveLength(2);
+  const sketchPoints = await withDb(async (client) => {
+    const result = await client.query(
+      `select id, ST_NPoints(user_geom) as points from sketches where id = any($1::int[])`,
+      [spatial.collection]
+    );
+    return result.rows as Array<{ id: number; points: number }>;
+  });
+  expect(sketchPoints).toHaveLength(2);
+  for (const sketch of sketchPoints) {
+    expect(sketch.points).toBeGreaterThan(3);
+  }
+  expect(values).toContain(2);
+  expect(values).toContain("Queen Ann's Revenge");
+  expect(values).toContain(true);
+  expect(values).toContain(30);
+  expect(values).toContainEqual(["Female"]);
+  expect(values).toContain(generalComments);
+}
+
+test.describe("Maldives ocean use survey on phone @enduser @surveys", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("an anonymous visitor can complete the ocean-use survey on a phone viewport", async ({
+    page,
+  }) => {
+    test.setTimeout(300_000);
+    await completeOceanUseSurveyJourney(page, {
+      respondentName: "E2E Phone Survey User",
+      emailAddress: "e2e-survey-phone@example.test",
+      generalComments: "Phone viewport submission.",
+    });
+  });
+});
+
+test.describe("Maldives ocean use survey on portrait tablet @enduser @surveys", () => {
+  test.use({ viewport: { width: 820, height: 1180 } });
+
+  test("an anonymous visitor can complete the ocean-use survey on a portrait-tablet viewport", async ({
+    page,
+  }) => {
+    test.setTimeout(300_000);
+    await completeOceanUseSurveyJourney(page, {
+      respondentName: "E2E Tablet Survey User",
+      emailAddress: "e2e-survey-tablet@example.test",
+      generalComments: "Portrait tablet viewport submission.",
+    });
   });
 });
 

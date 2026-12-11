@@ -257,6 +257,7 @@ Intent: taking a published survey, including spatial questions. Building the for
 10. A disabled (draft) survey cannot be started by an anonymous visitor.
 11. A respondent who follows a survey invite email in `e2e-emails/` can open that survey. An uninvited visitor is refused when the survey is invite-only.
 12. When a question has a translation, choosing that language shows the translated label.
+13. An anonymous visitor completes the Maldives Ocean Use Survey at phone (`390×844`) and portrait-tablet (`820×1180`) viewports, navigating every step, sector drawing, map settings, feature attributes, shape review, and submission via the on-screen controls. *Covered: `tests/survey.spec.ts`.*
 
 ---
 
