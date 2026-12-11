@@ -2,7 +2,9 @@ import { useTranslation } from "react-i18next";
 import { DataTablesColumnStats } from "@seasketch/geostats-types";
 import { isInternalWhenColumn } from "../../../../../dataLayers/dataTableQueryApi";
 import {
+  capitalizeUnit,
   DataTableV2Draft,
+  pluralUnitLabel,
   singularUnitLabel,
 } from "../draftState";
 
@@ -30,6 +32,10 @@ export default function SamplingUnitsSection({
   const { t } = useTranslation("admin:data");
 
   const unitSingular = singularUnitLabel(
+    draft.replicateLabel,
+    draft.replicateLabelCustom
+  );
+  const unitPlural = pluralUnitLabel(
     draft.replicateLabel,
     draft.replicateLabelCustom
   );
@@ -107,8 +113,8 @@ export default function SamplingUnitsSection({
           </div>
           <p className="text-xs text-gray-500">
             {t(
-              "Each {{unit}} is already grouped by site ({{joinColumn}}) and survey date. Select any extra columns needed to distinguish separate {{unit}}s conducted at the same site on the same day (for example transect number, zone, or haul).",
-              { unit: unitSingular, joinColumn }
+              "Each {{unit}} is already grouped by site ({{joinColumn}}) and survey date. Select any extra columns needed to distinguish separate {{units}} conducted at the same site on the same day (for example transect number, zone, or haul).",
+              { unit: unitSingular, units: unitPlural, joinColumn }
             )}
           </p>
         </div>
@@ -148,8 +154,8 @@ export default function SamplingUnitsSection({
           </div>
           <p className="text-xs text-gray-500">
             {t(
-              "When more than one row matches inside a single {{unit}}, choose how those rows are combined before averaging across {{unit}}s at each site.",
-              { unit: unitSingular }
+              "When more than one row matches inside a single {{unit}}, choose how those rows are combined before averaging across {{units}} at each site.",
+              { unit: unitSingular, units: unitPlural }
             )}
           </p>
         </div>
@@ -168,8 +174,8 @@ export default function SamplingUnitsSection({
             </div>
             <p className="mt-1 text-[11px] text-gray-600 leading-relaxed">
               {t(
-                "Use for counts, biomass, or percent cover split across rows (for example, fish recorded separately by size class or sex within a {{unit}}). Surveyed {{unit}}s with no sightings count as 0.",
-                { unit: unitSingular }
+                "Use for counts, biomass, or percent cover split across rows (for example, fish recorded separately by size class or sex within a {{unit}}). Surveyed {{units}} with no sightings count as 0.",
+                { unit: unitSingular, units: unitPlural }
               )}
             </p>
           </button>
@@ -188,8 +194,8 @@ export default function SamplingUnitsSection({
             </div>
             <p className="mt-1 text-[11px] text-gray-600 leading-relaxed">
               {t(
-                "Use for individual measurements such as fish lengths, shell sizes, or sub-sample concentrations. {{unit}}s with zero sightings are excluded from the average rather than averaged as 0.",
-                { unit: unitSingular }
+                "Use for individual measurements such as fish lengths, shell sizes, or sub-sample concentrations. {{unitsCap}} with zero sightings are excluded from the average rather than averaged as 0.",
+                { unitsCap: capitalizeUnit(unitPlural) }
               )}
             </p>
           </button>

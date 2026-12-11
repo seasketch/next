@@ -29,8 +29,8 @@ import {
   draftToSaveInput,
   extractPendingDraftFromJob,
   initDraftFromTable,
-  pluralUnitLabel,
-  singularUnitLabel,
+  shortPluralUnitLabel,
+  shortSingularUnitLabel,
 } from "./draftState";
 import DataTablePreviewTab from "./preview/DataTablePreviewTab";
 import BasicsDisplaySection from "./sections/BasicsDisplaySection";
@@ -83,6 +83,14 @@ export default function DataTableConfigModal({
   >(undefined);
   const [dimensionColumn, setDimensionColumn] = useState<string | null>(null);
   const [dismissedRestoreBanner, setDismissedRestoreBanner] = useState(false);
+  const [dismissedV1Banner, setDismissedV1Banner] = useState(false);
+  const tabBodyRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (tabBodyRef.current) {
+      tabBodyRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
 
   // Track a compile job started from this modal session
   const [submittedJobId, setSubmittedJobId] = useState<string | null>(null);
@@ -319,11 +327,11 @@ export default function DataTableConfigModal({
     ]
   );
 
-  const unitSingular = singularUnitLabel(
+  const unitSingular = shortSingularUnitLabel(
     draft.replicateLabel,
     draft.replicateLabelCustom
   );
-  const unitPlural = pluralUnitLabel(
+  const unitPlural = shortPluralUnitLabel(
     draft.replicateLabel,
     draft.replicateLabelCustom
   );
@@ -383,7 +391,10 @@ export default function DataTableConfigModal({
 
   return (
     <Modal
-      autoWidth
+      tipyTop
+      scrollable
+      panelClassName="!max-w-6xl w-[94vw] h-[88vh] flex flex-col"
+      bodyClassName="flex-1 min-h-0 flex flex-col px-6 py-4 overflow-hidden"
       onRequestClose={onClose}
       title={
         <div className="flex flex-wrap items-center gap-2">
@@ -427,13 +438,22 @@ export default function DataTableConfigModal({
         },
       ]}
     >
-      <div className="w-[92vw] max-w-5xl space-y-3">
+      <div className="flex flex-col flex-1 min-h-0 w-full min-w-0 space-y-3">
         {/* Version 1 upgrade info banner */}
-        {version === 1 && !savedSuccess && (
-          <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-950">
-            {t(
-              "Your current v1 settings have been loaded below. You can inspect the Preview tab and refine rules freely — the live v1 table on the map will remain untouched until you click Save and compilation finishes."
-            )}
+        {version === 1 && !savedSuccess && !dismissedV1Banner && (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11px] text-blue-950">
+            <span>
+              {t(
+                "Current v1 settings are loaded below. Refine rules and inspect Preview freely — the live v1 table stays untouched until Save & compilation finishes."
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() => setDismissedV1Banner(true)}
+              className="shrink-0 text-blue-700 hover:text-blue-900 font-medium"
+            >
+              {t("Dismiss")}
+            </button>
           </div>
         )}
 
@@ -560,7 +580,10 @@ export default function DataTableConfigModal({
         </div>
 
         {/* Tab body */}
-        <div className="max-h-[64vh] overflow-y-auto pr-1">
+        <div
+          ref={tabBodyRef}
+          className="flex-1 min-h-0 overflow-y-auto pr-1 pb-2"
+        >
           {activeTab === "preview" && (
             <DataTablePreviewTab
               summary={lastValidPreview}

@@ -4,7 +4,6 @@ import {
   AuthoringCoverageSummary,
   AuthoringSubjectCoverageEntry,
 } from "@seasketch/data-tables";
-import { ExclamationIcon } from "@heroicons/react/outline";
 
 type QuickFilter = "all" | "neverObserved" | "wideSurveyLocalSeen";
 type SortField = "subject" | "surveyedEvents" | "observedEvents" | "rangeGap";
@@ -27,7 +26,10 @@ export default function SubjectChecklistsPanel({
   const [sortAsc, setSortAsc] = useState(true);
 
   const { coverage, siteMatrix } = summary;
-  const subjects = coverage.subjectSummaries ?? [];
+  const subjects = useMemo(
+    () => coverage.subjectSummaries ?? [],
+    [coverage.subjectSummaries]
+  );
 
   // Overall study geographic span along primary axis (for Geographic Range Bars)
   const studySpan = useMemo(() => {
@@ -117,16 +119,14 @@ export default function SubjectChecklistsPanel({
     }
   };
 
-  const hasUniformWarning = summary.warnings.some(
-    (w) => w.code === "UNIFORM_SUBJECT_CHECKLIST"
-  );
-  const hasNeverObsWarning = summary.warnings.some(
-    (w) => w.code === "SUBJECTS_NEVER_OBSERVED"
-  );
-
   if (coverage.distinctSubjects === 0) {
     return null;
   }
+
+  const eventsDifferFromReplicates =
+    summary.funnel.events > 0 &&
+    summary.funnel.replicates > 0 &&
+    summary.funnel.events !== summary.funnel.replicates;
 
   return (
     <div className="rounded-lg border border-gray-200 bg-white p-3 space-y-3">
@@ -141,37 +141,31 @@ export default function SubjectChecklistsPanel({
             )}
           </p>
         </div>
-        <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-[11px] font-medium text-gray-700">
-          {t("{{count}} distinct species/subjects", {
-            count: coverage.distinctSubjects,
-          })}
-        </span>
+        <div className="flex items-center gap-1.5">
+          {eventsDifferFromReplicates && (
+            <span
+              className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-medium text-blue-800"
+              title={t(
+                "Checklist coverage is counted per distinct survey record ({{events}}), which can exceed grouped {{unit}} ({{replicates}}) when additional columns vary within a sampling unit.",
+                {
+                  events: summary.funnel.events.toLocaleString(),
+                  replicates: summary.funnel.replicates.toLocaleString(),
+                  unit: unitPlural,
+                }
+              )}
+            >
+              {t("{{events}} survey records", {
+                events: summary.funnel.events.toLocaleString(),
+              })}
+            </span>
+          )}
+          <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-[11px] font-medium text-gray-700">
+            {t("{{count}} distinct species/subjects", {
+              count: coverage.distinctSubjects,
+            })}
+          </span>
+        </div>
       </div>
-
-      {/* Plain-language health callouts */}
-      {hasUniformWarning && (
-        <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-          <ExclamationIcon className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
-          <div>
-            {t(
-              "All {{count}} species are recorded as looked-for in 100% of {{unit}} across every site and year. If different monitoring groups, regions, or years use different species lists, check whether zeros were filled across the whole dataset instead of per group.",
-              { count: coverage.distinctSubjects, unit: unitPlural }
-            )}
-          </div>
-        </div>
-      )}
-
-      {hasNeverObsWarning && (
-        <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-          <ExclamationIcon className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
-          <div>
-            {t(
-              "{{count}} code(s) appear only as zeros and are never observed with a non-zero value. Check whether any are 'no organisms seen' empty-survey codes or leftover codes from zero-filling.",
-              { count: coverage.neverObservedSubjectCount ?? neverObservedCount }
-            )}
-          </div>
-        </div>
-      )}
 
       {/* Quick-filter pills + search */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -271,10 +265,14 @@ export default function SubjectChecklistsPanel({
                   <td className="py-1.5 px-2 tabular-nums text-gray-700">
                     {entry.surveyedEvents.toLocaleString()}{" "}
                     <span className="text-gray-400">
-                      {t("({{pct}}% · {{sites}} sites)", {
-                        pct: Math.round(entry.surveyedEventShare * 100),
-                        sites: entry.surveyedSites,
-                      })}
+                      {entry.surveyedSites === 1
+                        ? t("({{pct}}% · 1 site)", {
+                            pct: Math.round(entry.surveyedEventShare * 100),
+                          })
+                        : t("({{pct}}% · {{sites}} sites)", {
+                            pct: Math.round(entry.surveyedEventShare * 100),
+                            sites: entry.surveyedSites,
+                          })}
                     </span>
                   </td>
                   <td className="py-1.5 px-2 tabular-nums">
@@ -286,7 +284,11 @@ export default function SubjectChecklistsPanel({
                       <span className="text-gray-800">
                         {entry.observedEvents.toLocaleString()}{" "}
                         <span className="text-gray-400">
-                          ({entry.observedSites} {t("sites")})
+                          {entry.observedSites === 1
+                            ? t("(1 site)")
+                            : t("({{sites}} sites)", {
+                                sites: entry.observedSites,
+                              })}
                         </span>
                       </span>
                     )}

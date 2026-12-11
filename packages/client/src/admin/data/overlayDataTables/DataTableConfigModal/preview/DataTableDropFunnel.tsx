@@ -272,13 +272,13 @@ export default function DataTableDropFunnel({
 
       {/* Blocking errors */}
       {blockingErrors.length > 0 && (
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           {blockingErrors.map((w, idx) => (
             <div
               key={`${w.code}-${idx}`}
-              className="flex items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900"
+              className="flex items-start gap-2 rounded-md border border-red-300 bg-red-50 px-2.5 py-1.5 text-[11px] leading-snug text-red-900"
             >
-              <ExclamationCircleIcon className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+              <ExclamationCircleIcon className="h-3.5 w-3.5 shrink-0 text-red-600 mt-0.5" />
               <div>
                 <span className="font-semibold mr-1">
                   {t("Needs attention before saving:")}
@@ -292,22 +292,22 @@ export default function DataTableDropFunnel({
 
       {/* Advisories */}
       {advisories.length > 0 && (
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           {advisories.map((w, idx) => {
             const isWarn = w.severity === "warning";
             return (
               <div
                 key={`${w.code}-${idx}`}
-                className={`flex items-start gap-2 rounded-md border px-3 py-2 text-xs ${
+                className={`flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-[11px] leading-snug ${
                   isWarn
                     ? "border-amber-200 bg-amber-50/90 text-amber-950"
                     : "border-blue-200 bg-blue-50/80 text-blue-950"
                 }`}
               >
                 {isWarn ? (
-                  <ExclamationIcon className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                  <ExclamationIcon className="h-3.5 w-3.5 shrink-0 text-amber-600 mt-0.5" />
                 ) : (
-                  <InformationCircleIcon className="h-4 w-4 shrink-0 text-blue-600 mt-0.5" />
+                  <InformationCircleIcon className="h-3.5 w-3.5 shrink-0 text-blue-600 mt-0.5" />
                 )}
                 <span>{w.message}</span>
               </div>

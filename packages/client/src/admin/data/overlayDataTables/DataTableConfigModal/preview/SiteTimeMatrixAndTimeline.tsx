@@ -398,7 +398,7 @@ export default function SiteTimeMatrixAndTimeline({
             >
               {TIMELINE_RESOLUTIONS.map((res) => (
                 <option key={res} value={res}>
-                  {res}
+                  {res.charAt(0).toUpperCase() + res.slice(1)}
                 </option>
               ))}
             </select>
@@ -489,20 +489,24 @@ export default function SiteTimeMatrixAndTimeline({
           style={{ width: leftAxisWidth, height: matrixHeight }}
           className="relative shrink-0 pr-2 text-[10px] text-gray-500 select-none overflow-hidden"
         >
-          {siteTicks.map((tick) => (
-            <div
-              key={`${tick.idx}-${tick.label}`}
-              style={{
-                top: `${(tick.idx / Math.max(1, sites.length)) * 100}%`,
-              }}
-              className={`absolute right-2 left-0 truncate text-right leading-none ${
-                tick.unmatched ? "text-amber-700 font-medium" : ""
-              }`}
-              title={tick.label}
-            >
-              {tick.label}
-            </div>
-          ))}
+          {siteTicks.map((tick) => {
+            const topPx = Math.min(
+              Math.max(0, (tick.idx / Math.max(1, sites.length)) * matrixHeight),
+              Math.max(0, matrixHeight - 12)
+            );
+            return (
+              <div
+                key={`${tick.idx}-${tick.label}`}
+                style={{ top: `${topPx}px` }}
+                className={`absolute right-2 left-0 truncate text-right leading-none ${
+                  tick.unmatched ? "text-amber-700 font-medium" : ""
+                }`}
+                title={tick.label}
+              >
+                {tick.label}
+              </div>
+            );
+          })}
         </div>
 
         {/* Heatmap canvas */}

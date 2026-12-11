@@ -368,7 +368,7 @@ export default function TimeSection({
             >
               {allowedViews.map((res) => (
                 <option key={res} value={res}>
-                  {res}
+                  {res.charAt(0).toUpperCase() + res.slice(1)}
                 </option>
               ))}
             </select>
@@ -391,7 +391,7 @@ export default function TimeSection({
                         : "border-gray-200 bg-white text-gray-600"
                     }`}
                   >
-                    {res}
+                    {res.charAt(0).toUpperCase() + res.slice(1)}
                   </button>
                 );
               })}

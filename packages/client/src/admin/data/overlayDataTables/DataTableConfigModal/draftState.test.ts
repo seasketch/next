@@ -10,6 +10,8 @@ import {
   extractPendingDraftFromJob,
   initDraftFromTable,
   pluralUnitLabel,
+  shortPluralUnitLabel,
+  shortSingularUnitLabel,
   singularUnitLabel,
 } from "./draftState";
 
@@ -155,5 +157,14 @@ describe("DataTableConfigModal draftState", () => {
     expect(pluralUnitLabel("transect")).toBe("transects");
     expect(pluralUnitLabel("custom", "haul")).toBe("hauls");
     expect(pluralUnitLabel("custom", "survey")).toBe("surveys");
+    expect(pluralUnitLabel("custom", "transect (60m² bottom area)")).toBe(
+      "transects (60m² bottom area)"
+    );
+    expect(
+      shortSingularUnitLabel("custom", "transect (60m² bottom area)")
+    ).toBe("transect");
+    expect(
+      shortPluralUnitLabel("custom", "transect (60m² bottom area)")
+    ).toBe("transects");
   });
 });

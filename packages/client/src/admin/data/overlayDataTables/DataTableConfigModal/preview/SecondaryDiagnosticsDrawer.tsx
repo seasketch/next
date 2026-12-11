@@ -39,7 +39,7 @@ export default function SecondaryDiagnosticsDrawer({
             <ChevronRightIcon className="h-4 w-4 text-gray-500" />
           )}
           <span>
-            {t("Sampling unit diagnostics & spot-checks ({{unit}})", {
+            {t("Sampling unit diagnostics & spot-checks · {{unit}}", {
               unit: unitPlural,
             })}
           </span>

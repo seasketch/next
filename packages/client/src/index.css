@@ -6114,6 +6114,10 @@ select{
   bottom:0px
 }
 
+.bottom-0\.5{
+  bottom:0.125rem
+}
+
 .bottom-1{
   bottom:0.25rem
 }
@@ -8135,6 +8139,10 @@ select{
   width:92vw
 }
 
+.w-\[94vw\]{
+  width:94vw
+}
+
 .w-\[calc\(100\%-2rem\)\]{
   width:calc(100% - 2rem)
 }
@@ -8917,6 +8925,10 @@ select{
   cursor:col-resize
 }
 
+.cursor-crosshair{
+  cursor:crosshair
+}
+
 .cursor-default{
   cursor:default
 }
@@ -9010,6 +9022,10 @@ select{
 
 .grid-cols-3{
   grid-template-columns:repeat(3, minmax(0, 1fr))
+}
+
+.grid-cols-4{
+  grid-template-columns:repeat(4, minmax(0, 1fr))
 }
 
 .grid-cols-6{
@@ -9887,6 +9903,11 @@ select{
   border-color:rgb(252 211 77 / var(--tw-border-opacity, 1))
 }
 
+.border-amber-400{
+  --tw-border-opacity:1;
+  border-color:rgb(251 191 36 / var(--tw-border-opacity, 1))
+}
+
 .border-amber-400\/40{
   border-color:rgb(251 191 36 / 0.4)
 }
@@ -9988,6 +10009,11 @@ select{
 .border-cool-gray-300{
   --tw-border-opacity:1;
   border-color:rgb(209 213 219 / var(--tw-border-opacity, 1))
+}
+
+.border-emerald-200{
+  --tw-border-opacity:1;
+  border-color:rgb(167 243 208 / var(--tw-border-opacity, 1))
 }
 
 .border-emerald-200\/70{
@@ -10457,6 +10483,11 @@ select{
   background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))
 }
 
+.bg-amber-200{
+  --tw-bg-opacity:1;
+  background-color:rgb(253 230 138 / var(--tw-bg-opacity, 1))
+}
+
 .bg-amber-200\/75{
   background-color:rgb(253 230 138 / 0.75)
 }
@@ -10468,6 +10499,10 @@ select{
 
 .bg-amber-50\/20{
   background-color:rgb(255 251 235 / 0.2)
+}
+
+.bg-amber-50\/40{
+  background-color:rgb(255 251 235 / 0.4)
 }
 
 .bg-amber-50\/60{
@@ -10693,6 +10728,10 @@ select{
   background-color:rgb(236 253 245 / var(--tw-bg-opacity, 1))
 }
 
+.bg-emerald-50\/70{
+  background-color:rgb(236 253 245 / 0.7)
+}
+
 .bg-emerald-500{
   --tw-bg-opacity:1;
   background-color:rgb(16 185 129 / var(--tw-bg-opacity, 1))
@@ -10827,6 +10866,10 @@ select{
 
 .bg-gray-900\/90{
   background-color:rgb(17 24 39 / 0.9)
+}
+
+.bg-gray-900\/95{
+  background-color:rgb(17 24 39 / 0.95)
 }
 
 .bg-gray-950\/70{
@@ -11886,6 +11929,10 @@ select{
   padding:0.5rem
 }
 
+.p-2\.5{
+  padding:0.625rem
+}
+
 .p-3{
   padding:0.75rem
 }
@@ -12810,6 +12857,11 @@ select{
   color:rgb(30 58 138 / 0.8)
 }
 
+.text-blue-950{
+  --tw-text-opacity:1;
+  color:rgb(23 37 84 / var(--tw-text-opacity, 1))
+}
+
 .text-cool-gray-400{
   --tw-text-opacity:1;
   color:rgb(156 163 175 / var(--tw-text-opacity, 1))
@@ -12851,6 +12903,11 @@ select{
 .text-emerald-900{
   --tw-text-opacity:1;
   color:rgb(6 78 59 / var(--tw-text-opacity, 1))
+}
+
+.text-emerald-950{
+  --tw-text-opacity:1;
+  color:rgb(2 44 34 / var(--tw-text-opacity, 1))
 }
 
 .text-gray-100{
@@ -13105,6 +13162,11 @@ select{
 .text-red-900{
   --tw-text-opacity:1;
   color:rgb(127 29 29 / var(--tw-text-opacity, 1))
+}
+
+.text-red-950{
+  --tw-text-opacity:1;
+  color:rgb(69 10 10 / var(--tw-text-opacity, 1))
 }
 
 .text-rose-700{
@@ -13489,6 +13551,10 @@ select{
   opacity:0.6
 }
 
+.opacity-65{
+  opacity:0.65
+}
+
 .opacity-70{
   opacity:0.7
 }
@@ -13816,6 +13882,11 @@ select{
 .ring-indigo-200{
   --tw-ring-opacity:1;
   --tw-ring-color:rgb(199 210 254 / var(--tw-ring-opacity, 1))
+}
+
+.ring-primary-300{
+  --tw-ring-opacity:1;
+  --tw-ring-color:rgb(71 163 220 / var(--tw-ring-opacity, 1))
 }
 
 .ring-primary-500{
@@ -15175,6 +15246,11 @@ input[type="checkbox"][indeterminate="true"]:checked {
   background-color:rgb(36 105 172 / 0.5)
 }
 
+.hover\:bg-primary-700:hover{
+  --tw-bg-opacity:1;
+  background-color:rgb(31 41 98 / var(--tw-bg-opacity, 1))
+}
+
 .hover\:bg-red-100:hover{
   --tw-bg-opacity:1;
   background-color:rgb(254 226 226 / var(--tw-bg-opacity, 1))
@@ -15589,6 +15665,17 @@ input[type="checkbox"][indeterminate="true"]:checked {
 
 .hover\:outline:hover{
   outline-style:solid
+}
+
+.hover\:ring-1:hover{
+  --tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);
+  --tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color);
+  box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)
+}
+
+.hover\:ring-primary-400:hover{
+  --tw-ring-opacity:1;
+  --tw-ring-color:rgb(61 153 210 / var(--tw-ring-opacity, 1))
 }
 
 .hover\:ring-red-400\/30:hover{
@@ -16790,6 +16877,10 @@ input[type="checkbox"][indeterminate="true"]:checked {
     width:16rem
   }
 
+  .sm\:w-72{
+    width:18rem
+  }
+
   .sm\:w-80{
     width:20rem
   }
@@ -16891,6 +16982,10 @@ input[type="checkbox"][indeterminate="true"]:checked {
 
   .sm\:grid-cols-3{
     grid-template-columns:repeat(3, minmax(0, 1fr))
+  }
+
+  .sm\:grid-cols-4{
+    grid-template-columns:repeat(4, minmax(0, 1fr))
   }
 
   .sm\:grid-cols-\[minmax\(0\2c 1fr\)_13\.5rem\]{
@@ -18100,6 +18195,10 @@ input[type="checkbox"][indeterminate="true"]:checked {
 
   .lg\:grid-cols-3{
     grid-template-columns:repeat(3, minmax(0, 1fr))
+  }
+
+  .lg\:grid-cols-7{
+    grid-template-columns:repeat(7, minmax(0, 1fr))
   }
 
   .lg\:flex-row{

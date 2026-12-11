@@ -382,19 +382,57 @@ export function singularUnitLabel(
   return replicateLabel;
 }
 
-/** Scientist-friendly plural unit name (e.g. "transects", "quadrats", "surveys"). */
+/**
+ * Strip a trailing parenthetical description (e.g. "transect (60m² bottom area)" -> "transect")
+ * for compact pills, buttons, and chart headers.
+ */
+export function shortSingularUnitLabel(
+  replicateLabel: string,
+  replicateLabelCustom?: string | null
+): string {
+  const full = singularUnitLabel(replicateLabel, replicateLabelCustom);
+  const parenIdx = full.indexOf("(");
+  if (parenIdx > 1) {
+    return full.slice(0, parenIdx).trim();
+  }
+  return full;
+}
+
+function pluralizeWord(word: string): string {
+  const trimmed = word.trim();
+  if (!trimmed) return trimmed;
+  if (/s$/i.test(trimmed)) return trimmed;
+  if (/y$/i.test(trimmed) && !/[aeiou]y$/i.test(trimmed)) {
+    // eslint-disable-next-line i18next/no-literal-string
+    return `${trimmed.slice(0, -1)}ies`;
+  }
+  // eslint-disable-next-line i18next/no-literal-string
+  return `${trimmed}s`;
+}
+
+/** Scientist-friendly plural unit name (e.g. "transects", "transects (60m² bottom area)"). */
 export function pluralUnitLabel(
   replicateLabel: string,
   replicateLabelCustom?: string | null
 ): string {
   const singular = singularUnitLabel(replicateLabel, replicateLabelCustom);
-  if (/s$/i.test(singular)) return singular;
-  if (/y$/i.test(singular) && !/[aeiou]y$/i.test(singular)) {
-    // eslint-disable-next-line i18next/no-literal-string
-    return `${singular.slice(0, -1)}ies`;
+  const parenIdx = singular.indexOf("(");
+  if (parenIdx > 1) {
+    const head = singular.slice(0, parenIdx).trim();
+    const tail = singular.slice(parenIdx).trim();
+    return `${pluralizeWord(head)} ${tail}`;
   }
-  // eslint-disable-next-line i18next/no-literal-string
-  return `${singular}s`;
+  return pluralizeWord(singular);
+}
+
+/** Compact plural unit name without parenthetical notes (e.g. "transects"). */
+export function shortPluralUnitLabel(
+  replicateLabel: string,
+  replicateLabelCustom?: string | null
+): string {
+  return pluralizeWord(
+    shortSingularUnitLabel(replicateLabel, replicateLabelCustom)
+  );
 }
 
 export function capitalizeUnit(unit: string): string {
