@@ -26,6 +26,8 @@ import {
   loadCoverageFile,
   r2CoverageBucket,
 } from "./dataTables/coverageCache";
+import { parseV2QueryPath } from "./dataTablesV2/params";
+import { handleV2DataTableQuery } from "./dataTablesV2/handlerV2";
 
 /** Browser cache lifetime for query JSON responses. */
 const BROWSER_MAX_AGE = 86400;
@@ -68,6 +70,10 @@ export async function handleDataTableQuery(
     return handleOrgQuery(request, env);
   }
   const pathname = url.pathname;
+  const v2Route = parseV2QueryPath(pathname);
+  if (v2Route) {
+    return handleV2DataTableQuery(request, env, v2Route);
+  }
   const isTemporalPreview = pathname.endsWith("/temporal-preview");
   const isNodataPreview = pathname.endsWith("/nodata-preview");
   const isCoveragePreview = pathname.endsWith("/coverage-preview");

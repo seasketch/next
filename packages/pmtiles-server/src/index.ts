@@ -18,6 +18,10 @@ import {
   parseOrgQueryParams,
 } from "./dataTables/orgQueryParams";
 import { QueryError } from "./dataTables/params";
+import {
+  isV2DataTableQueryPath,
+  isV2RawRequest,
+} from "./dataTablesV2/params";
 import { authorizeResource } from "./auth/resourceAuth";
 
 export {
@@ -233,10 +237,12 @@ export default class extends WorkerEntrypoint<Env> {
         ns: aclNamespaceFromRequest(request),
         enforce: resourceAclEnabled(this.env, resource),
         includeQueryInCacheKey: true,
-        // Aggregations (`op=`) are cacheable and cheap to reuse. Raw-row
-        // QA queries have no `op`, are unique per site, and are the ones
-        // that 503 on a Workers Caching fill well before the 30s CPU budget.
-        bypassWorkersCache: !url.searchParams.get("op"),
+        // Aggregations (v1 `op=` or v2 non-raw) are cacheable and immutable.
+        // Raw-row QA queries (v1 no `op`, or v2 `raw=1`/`explain=1`) bypass
+        // Workers Caching so large per-site payloads don't 503 on cache-fill.
+        bypassWorkersCache: isV2DataTableQueryPath(url.pathname)
+          ? isV2RawRequest(url.searchParams)
+          : !url.searchParams.get("op"),
         waitUntil: (p) => this.ctx.waitUntil(p),
       },
     );
