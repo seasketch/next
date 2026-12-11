@@ -5400,6 +5400,11 @@ export type FeatureFlags = {
    * and related map UI. Controlled from SeaSketch developer settings.
    */
   dataTables?: Maybe<Scalars['Boolean']>;
+  /**
+   * When true, project admins get the unified Data Tables v2 configuration
+   * modal, authoring Preview tab, and v2-default upload flow.
+   */
+  dataTablesV2Admin?: Maybe<Scalars['Boolean']>;
   iNaturalistLayers?: Maybe<Scalars['Boolean']>;
 };
 
@@ -20508,7 +20513,7 @@ export type JobDetailsFragment = (
     )> }
   )>, overlayDataTableUpload?: Maybe<(
     { __typename?: 'OverlayDataTableUpload' }
-    & Pick<OverlayDataTableUpload, 'id' | 'tableOfContentsItemId' | 'filename' | 'replaceOverlayDataTableId' | 'reprocessOfOverlayDataTableId'>
+    & Pick<OverlayDataTableUpload, 'id' | 'tableOfContentsItemId' | 'filename' | 'processingOptions' | 'replaceOverlayDataTableId' | 'reprocessOfOverlayDataTableId'>
   )> }
 );
 
@@ -23424,7 +23429,7 @@ export type ClientOverlayDataTableFragment = (
 
 export type OverlayDataTableDetailsFragment = (
   { __typename?: 'OverlayDataTable' }
-  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'originalCsvUrl' | 'derivedProductVersion' | 'derivedProductRevision' | 'derivedProductRemote' | 'withinReplicateOp' | 'zeroPopulationMode' | 'sentinelRules' | 'exclusionRules' | 'columnStatsUrl' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'diagnosticsUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
+  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'originalCsvUrl' | 'derivedProductVersion' | 'derivedProductRevision' | 'derivedProductRemote' | 'taxonSourceRemote' | 'withinReplicateOp' | 'zeroPopulationMode' | 'sentinelRules' | 'exclusionRules' | 'columnStatsUrl' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'diagnosticsUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
 );
 
 export type OverlayDataTableVisualizationMetadataQueryVariables = Exact<{
@@ -23685,6 +23690,74 @@ export type CreateOverlayDataTableReprocessMutation = (
     )>, projectBackgroundJob?: Maybe<(
       { __typename?: 'ProjectBackgroundJob' }
       & JobDetailsFragment
+    )> }
+  )> }
+);
+
+export type PreviewOverlayDataTableCoverageQueryVariables = Exact<{
+  tableId: Scalars['Int'];
+  config: Scalars['JSON'];
+  preferredResolution?: Maybe<Scalars['String']>;
+  maxTimelineColumns?: Maybe<Scalars['Int']>;
+  siteMatrixDimensionColumn?: Maybe<Scalars['String']>;
+}>;
+
+
+export type PreviewOverlayDataTableCoverageQuery = (
+  { __typename?: 'Query' }
+  & Pick<Query, 'previewOverlayDataTableCoverage'>
+);
+
+export type SaveOverlayDataTableV2ConfigMutationVariables = Exact<{
+  input: SaveOverlayDataTableV2ConfigInput;
+}>;
+
+
+export type SaveOverlayDataTableV2ConfigMutation = (
+  { __typename?: 'Mutation' }
+  & { saveOverlayDataTableV2Config?: Maybe<(
+    { __typename?: 'SaveOverlayDataTableV2ConfigPayload' }
+    & { overlayDataTableUpload?: Maybe<(
+      { __typename?: 'OverlayDataTableUpload' }
+      & OverlayDataTableUploadDetailsFragment
+    )>, projectBackgroundJob?: Maybe<(
+      { __typename?: 'ProjectBackgroundJob' }
+      & JobDetailsFragment
+    )> }
+  )> }
+);
+
+export type UploadOverlayDataTableTaxonSourceMutationVariables = Exact<{
+  input: UploadOverlayDataTableTaxonSourceInput;
+}>;
+
+
+export type UploadOverlayDataTableTaxonSourceMutation = (
+  { __typename?: 'Mutation' }
+  & { uploadOverlayDataTableTaxonSource?: Maybe<(
+    { __typename?: 'UploadOverlayDataTableTaxonSourcePayload' }
+    & { overlayDataTableUpload?: Maybe<(
+      { __typename?: 'OverlayDataTableUpload' }
+      & OverlayDataTableUploadDetailsFragment
+    )>, projectBackgroundJob?: Maybe<(
+      { __typename?: 'ProjectBackgroundJob' }
+      & JobDetailsFragment
+    )> }
+  )> }
+);
+
+export type ClearOverlayDataTableTaxonSourceMutationVariables = Exact<{
+  tableId: Scalars['Int'];
+}>;
+
+
+export type ClearOverlayDataTableTaxonSourceMutation = (
+  { __typename?: 'Mutation' }
+  & { clearOverlayDataTableTaxonSource?: Maybe<(
+    { __typename?: 'ClearOverlayDataTableTaxonSourcePayload' }
+    & { overlayDataTable?: Maybe<(
+      { __typename?: 'OverlayDataTable' }
+      & OverlayDataTableDetailsFragment
     )> }
   )> }
 );
@@ -23955,7 +24028,7 @@ export type ProjectMetadataFragment = (
     & Pick<RenderedAboutPageContent, 'lang' | 'html'>
   )>>>, featureFlags?: Maybe<(
     { __typename?: 'FeatureFlags' }
-    & Pick<FeatureFlags, 'iNaturalistLayers' | 'dataTables'>
+    & Pick<FeatureFlags, 'iNaturalistLayers' | 'dataTables' | 'dataTablesV2Admin'>
   )> }
 );
 
@@ -27048,7 +27121,7 @@ export type UpdateFeatureFlagsMutation = (
       & Pick<Project, 'id'>
       & { featureFlags?: Maybe<(
         { __typename?: 'FeatureFlags' }
-        & Pick<FeatureFlags, 'iNaturalistLayers' | 'dataTables'>
+        & Pick<FeatureFlags, 'iNaturalistLayers' | 'dataTables' | 'dataTablesV2Admin'>
       )> }
     )> }
   )> }
@@ -28088,6 +28161,7 @@ export const JobDetailsFragmentDoc = gql`
     id
     tableOfContentsItemId
     filename
+    processingOptions
     replaceOverlayDataTableId
     reprocessOfOverlayDataTableId
   }
@@ -28434,6 +28508,7 @@ export const OverlayDataTableDetailsFragmentDoc = gql`
   derivedProductVersion
   derivedProductRevision
   derivedProductRemote
+  taxonSourceRemote
   withinReplicateOp
   zeroPopulationMode
   sentinelRules
@@ -28984,6 +29059,7 @@ export const ProjectMetadataFragmentDoc = gql`
   featureFlags {
     iNaturalistLayers
     dataTables
+    dataTablesV2Admin
   }
 }
     `;
@@ -38265,6 +38341,162 @@ export function useCreateOverlayDataTableReprocessMutation(baseOptions?: Apollo.
 export type CreateOverlayDataTableReprocessMutationHookResult = ReturnType<typeof useCreateOverlayDataTableReprocessMutation>;
 export type CreateOverlayDataTableReprocessMutationResult = Apollo.MutationResult<CreateOverlayDataTableReprocessMutation>;
 export type CreateOverlayDataTableReprocessMutationOptions = Apollo.BaseMutationOptions<CreateOverlayDataTableReprocessMutation, CreateOverlayDataTableReprocessMutationVariables>;
+export const PreviewOverlayDataTableCoverageDocument = gql`
+    query PreviewOverlayDataTableCoverage($tableId: Int!, $config: JSON!, $preferredResolution: String, $maxTimelineColumns: Int, $siteMatrixDimensionColumn: String) {
+  previewOverlayDataTableCoverage(
+    tableId: $tableId
+    config: $config
+    preferredResolution: $preferredResolution
+    maxTimelineColumns: $maxTimelineColumns
+    siteMatrixDimensionColumn: $siteMatrixDimensionColumn
+  )
+}
+    `;
+
+/**
+ * __usePreviewOverlayDataTableCoverageQuery__
+ *
+ * To run a query within a React component, call `usePreviewOverlayDataTableCoverageQuery` and pass it any options that fit your needs.
+ * When your component renders, `usePreviewOverlayDataTableCoverageQuery` returns an object from Apollo Client that contains loading, error, and data properties
+ * you can use to render your UI.
+ *
+ * @param baseOptions options that will be passed into the query, supported options are listed on: https://www.apollographql.com/docs/react/api/react-hooks/#options;
+ *
+ * @example
+ * const { data, loading, error } = usePreviewOverlayDataTableCoverageQuery({
+ *   variables: {
+ *      tableId: // value for 'tableId'
+ *      config: // value for 'config'
+ *      preferredResolution: // value for 'preferredResolution'
+ *      maxTimelineColumns: // value for 'maxTimelineColumns'
+ *      siteMatrixDimensionColumn: // value for 'siteMatrixDimensionColumn'
+ *   },
+ * });
+ */
+export function usePreviewOverlayDataTableCoverageQuery(baseOptions: Apollo.QueryHookOptions<PreviewOverlayDataTableCoverageQuery, PreviewOverlayDataTableCoverageQueryVariables>) {
+        const options = {...defaultOptions, ...baseOptions}
+        return Apollo.useQuery<PreviewOverlayDataTableCoverageQuery, PreviewOverlayDataTableCoverageQueryVariables>(PreviewOverlayDataTableCoverageDocument, options);
+      }
+export function usePreviewOverlayDataTableCoverageLazyQuery(baseOptions?: Apollo.LazyQueryHookOptions<PreviewOverlayDataTableCoverageQuery, PreviewOverlayDataTableCoverageQueryVariables>) {
+          const options = {...defaultOptions, ...baseOptions}
+          return Apollo.useLazyQuery<PreviewOverlayDataTableCoverageQuery, PreviewOverlayDataTableCoverageQueryVariables>(PreviewOverlayDataTableCoverageDocument, options);
+        }
+export type PreviewOverlayDataTableCoverageQueryHookResult = ReturnType<typeof usePreviewOverlayDataTableCoverageQuery>;
+export type PreviewOverlayDataTableCoverageLazyQueryHookResult = ReturnType<typeof usePreviewOverlayDataTableCoverageLazyQuery>;
+export type PreviewOverlayDataTableCoverageQueryResult = Apollo.QueryResult<PreviewOverlayDataTableCoverageQuery, PreviewOverlayDataTableCoverageQueryVariables>;
+export const SaveOverlayDataTableV2ConfigDocument = gql`
+    mutation SaveOverlayDataTableV2Config($input: SaveOverlayDataTableV2ConfigInput!) {
+  saveOverlayDataTableV2Config(input: $input) {
+    overlayDataTableUpload {
+      ...OverlayDataTableUploadDetails
+    }
+    projectBackgroundJob {
+      ...JobDetails
+    }
+  }
+}
+    ${OverlayDataTableUploadDetailsFragmentDoc}
+${JobDetailsFragmentDoc}`;
+export type SaveOverlayDataTableV2ConfigMutationFn = Apollo.MutationFunction<SaveOverlayDataTableV2ConfigMutation, SaveOverlayDataTableV2ConfigMutationVariables>;
+
+/**
+ * __useSaveOverlayDataTableV2ConfigMutation__
+ *
+ * To run a mutation, you first call `useSaveOverlayDataTableV2ConfigMutation` within a React component and pass it any options that fit your needs.
+ * When your component renders, `useSaveOverlayDataTableV2ConfigMutation` returns a tuple that includes:
+ * - A mutate function that you can call at any time to execute the mutation
+ * - An object with fields that represent the current status of the mutation's execution
+ *
+ * @param baseOptions options that will be passed into the mutation, supported options are listed on: https://www.apollographql.com/docs/react/api/react-hooks/#options-2;
+ *
+ * @example
+ * const [saveOverlayDataTableV2ConfigMutation, { data, loading, error }] = useSaveOverlayDataTableV2ConfigMutation({
+ *   variables: {
+ *      input: // value for 'input'
+ *   },
+ * });
+ */
+export function useSaveOverlayDataTableV2ConfigMutation(baseOptions?: Apollo.MutationHookOptions<SaveOverlayDataTableV2ConfigMutation, SaveOverlayDataTableV2ConfigMutationVariables>) {
+        const options = {...defaultOptions, ...baseOptions}
+        return Apollo.useMutation<SaveOverlayDataTableV2ConfigMutation, SaveOverlayDataTableV2ConfigMutationVariables>(SaveOverlayDataTableV2ConfigDocument, options);
+      }
+export type SaveOverlayDataTableV2ConfigMutationHookResult = ReturnType<typeof useSaveOverlayDataTableV2ConfigMutation>;
+export type SaveOverlayDataTableV2ConfigMutationResult = Apollo.MutationResult<SaveOverlayDataTableV2ConfigMutation>;
+export type SaveOverlayDataTableV2ConfigMutationOptions = Apollo.BaseMutationOptions<SaveOverlayDataTableV2ConfigMutation, SaveOverlayDataTableV2ConfigMutationVariables>;
+export const UploadOverlayDataTableTaxonSourceDocument = gql`
+    mutation UploadOverlayDataTableTaxonSource($input: UploadOverlayDataTableTaxonSourceInput!) {
+  uploadOverlayDataTableTaxonSource(input: $input) {
+    overlayDataTableUpload {
+      ...OverlayDataTableUploadDetails
+    }
+    projectBackgroundJob {
+      ...JobDetails
+    }
+  }
+}
+    ${OverlayDataTableUploadDetailsFragmentDoc}
+${JobDetailsFragmentDoc}`;
+export type UploadOverlayDataTableTaxonSourceMutationFn = Apollo.MutationFunction<UploadOverlayDataTableTaxonSourceMutation, UploadOverlayDataTableTaxonSourceMutationVariables>;
+
+/**
+ * __useUploadOverlayDataTableTaxonSourceMutation__
+ *
+ * To run a mutation, you first call `useUploadOverlayDataTableTaxonSourceMutation` within a React component and pass it any options that fit your needs.
+ * When your component renders, `useUploadOverlayDataTableTaxonSourceMutation` returns a tuple that includes:
+ * - A mutate function that you can call at any time to execute the mutation
+ * - An object with fields that represent the current status of the mutation's execution
+ *
+ * @param baseOptions options that will be passed into the mutation, supported options are listed on: https://www.apollographql.com/docs/react/api/react-hooks/#options-2;
+ *
+ * @example
+ * const [uploadOverlayDataTableTaxonSourceMutation, { data, loading, error }] = useUploadOverlayDataTableTaxonSourceMutation({
+ *   variables: {
+ *      input: // value for 'input'
+ *   },
+ * });
+ */
+export function useUploadOverlayDataTableTaxonSourceMutation(baseOptions?: Apollo.MutationHookOptions<UploadOverlayDataTableTaxonSourceMutation, UploadOverlayDataTableTaxonSourceMutationVariables>) {
+        const options = {...defaultOptions, ...baseOptions}
+        return Apollo.useMutation<UploadOverlayDataTableTaxonSourceMutation, UploadOverlayDataTableTaxonSourceMutationVariables>(UploadOverlayDataTableTaxonSourceDocument, options);
+      }
+export type UploadOverlayDataTableTaxonSourceMutationHookResult = ReturnType<typeof useUploadOverlayDataTableTaxonSourceMutation>;
+export type UploadOverlayDataTableTaxonSourceMutationResult = Apollo.MutationResult<UploadOverlayDataTableTaxonSourceMutation>;
+export type UploadOverlayDataTableTaxonSourceMutationOptions = Apollo.BaseMutationOptions<UploadOverlayDataTableTaxonSourceMutation, UploadOverlayDataTableTaxonSourceMutationVariables>;
+export const ClearOverlayDataTableTaxonSourceDocument = gql`
+    mutation ClearOverlayDataTableTaxonSource($tableId: Int!) {
+  clearOverlayDataTableTaxonSource(input: {tableId: $tableId}) {
+    overlayDataTable {
+      ...OverlayDataTableDetails
+    }
+  }
+}
+    ${OverlayDataTableDetailsFragmentDoc}`;
+export type ClearOverlayDataTableTaxonSourceMutationFn = Apollo.MutationFunction<ClearOverlayDataTableTaxonSourceMutation, ClearOverlayDataTableTaxonSourceMutationVariables>;
+
+/**
+ * __useClearOverlayDataTableTaxonSourceMutation__
+ *
+ * To run a mutation, you first call `useClearOverlayDataTableTaxonSourceMutation` within a React component and pass it any options that fit your needs.
+ * When your component renders, `useClearOverlayDataTableTaxonSourceMutation` returns a tuple that includes:
+ * - A mutate function that you can call at any time to execute the mutation
+ * - An object with fields that represent the current status of the mutation's execution
+ *
+ * @param baseOptions options that will be passed into the mutation, supported options are listed on: https://www.apollographql.com/docs/react/api/react-hooks/#options-2;
+ *
+ * @example
+ * const [clearOverlayDataTableTaxonSourceMutation, { data, loading, error }] = useClearOverlayDataTableTaxonSourceMutation({
+ *   variables: {
+ *      tableId: // value for 'tableId'
+ *   },
+ * });
+ */
+export function useClearOverlayDataTableTaxonSourceMutation(baseOptions?: Apollo.MutationHookOptions<ClearOverlayDataTableTaxonSourceMutation, ClearOverlayDataTableTaxonSourceMutationVariables>) {
+        const options = {...defaultOptions, ...baseOptions}
+        return Apollo.useMutation<ClearOverlayDataTableTaxonSourceMutation, ClearOverlayDataTableTaxonSourceMutationVariables>(ClearOverlayDataTableTaxonSourceDocument, options);
+      }
+export type ClearOverlayDataTableTaxonSourceMutationHookResult = ReturnType<typeof useClearOverlayDataTableTaxonSourceMutation>;
+export type ClearOverlayDataTableTaxonSourceMutationResult = Apollo.MutationResult<ClearOverlayDataTableTaxonSourceMutation>;
+export type ClearOverlayDataTableTaxonSourceMutationOptions = Apollo.BaseMutationOptions<ClearOverlayDataTableTaxonSourceMutation, ClearOverlayDataTableTaxonSourceMutationVariables>;
 export const ProjectAccessControlSettingsDocument = gql`
     query ProjectAccessControlSettings($slug: String!) {
   projectBySlug(slug: $slug) {
@@ -44298,6 +44530,7 @@ export const UpdateFeatureFlagsDocument = gql`
       featureFlags {
         iNaturalistLayers
         dataTables
+        dataTablesV2Admin
       }
     }
   }
@@ -45578,6 +45811,7 @@ export const namedOperations = {
     getTilePackage: 'getTilePackage',
     OverlayDataTableVisualizationMetadata: 'OverlayDataTableVisualizationMetadata',
     OverlayDataTableVisualizationMetadataForLayer: 'OverlayDataTableVisualizationMetadataForLayer',
+    PreviewOverlayDataTableCoverage: 'PreviewOverlayDataTableCoverage',
     ProjectAccessControlSettings: 'ProjectAccessControlSettings',
     ProjectChangeLogHistory: 'ProjectChangeLogHistory',
     ChangeLogEntityLookups: 'ChangeLogEntityLookups',
@@ -45764,6 +45998,9 @@ export const namedOperations = {
     UpdateOverlayDataTableOrganism: 'UpdateOverlayDataTableOrganism',
     CreateOverlayDataTableOrganismReprocess: 'CreateOverlayDataTableOrganismReprocess',
     CreateOverlayDataTableReprocess: 'CreateOverlayDataTableReprocess',
+    SaveOverlayDataTableV2Config: 'SaveOverlayDataTableV2Config',
+    UploadOverlayDataTableTaxonSource: 'UploadOverlayDataTableTaxonSource',
+    ClearOverlayDataTableTaxonSource: 'ClearOverlayDataTableTaxonSource',
     updateProjectAccessControlSettings: 'updateProjectAccessControlSettings',
     toggleLanguageSupport: 'toggleLanguageSupport',
     setTranslatedProps: 'setTranslatedProps',

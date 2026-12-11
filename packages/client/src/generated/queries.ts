@@ -5398,6 +5398,11 @@ export type FeatureFlags = {
    * and related map UI. Controlled from SeaSketch developer settings.
    */
   dataTables?: Maybe<Scalars['Boolean']>;
+  /**
+   * When true, project admins get the unified Data Tables v2 configuration
+   * modal, authoring Preview tab, and v2-default upload flow.
+   */
+  dataTablesV2Admin?: Maybe<Scalars['Boolean']>;
   iNaturalistLayers?: Maybe<Scalars['Boolean']>;
 };
 
@@ -20506,7 +20511,7 @@ export type JobDetailsFragment = (
     )> }
   )>, overlayDataTableUpload?: Maybe<(
     { __typename?: 'OverlayDataTableUpload' }
-    & Pick<OverlayDataTableUpload, 'id' | 'tableOfContentsItemId' | 'filename' | 'replaceOverlayDataTableId' | 'reprocessOfOverlayDataTableId'>
+    & Pick<OverlayDataTableUpload, 'id' | 'tableOfContentsItemId' | 'filename' | 'processingOptions' | 'replaceOverlayDataTableId' | 'reprocessOfOverlayDataTableId'>
   )> }
 );
 
@@ -23422,7 +23427,7 @@ export type ClientOverlayDataTableFragment = (
 
 export type OverlayDataTableDetailsFragment = (
   { __typename?: 'OverlayDataTable' }
-  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'originalCsvUrl' | 'derivedProductVersion' | 'derivedProductRevision' | 'derivedProductRemote' | 'withinReplicateOp' | 'zeroPopulationMode' | 'sentinelRules' | 'exclusionRules' | 'columnStatsUrl' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'diagnosticsUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
+  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'originalCsvUrl' | 'derivedProductVersion' | 'derivedProductRevision' | 'derivedProductRemote' | 'taxonSourceRemote' | 'withinReplicateOp' | 'zeroPopulationMode' | 'sentinelRules' | 'exclusionRules' | 'columnStatsUrl' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'diagnosticsUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
 );
 
 export type OverlayDataTableVisualizationMetadataQueryVariables = Exact<{
@@ -23683,6 +23688,74 @@ export type CreateOverlayDataTableReprocessMutation = (
     )>, projectBackgroundJob?: Maybe<(
       { __typename?: 'ProjectBackgroundJob' }
       & JobDetailsFragment
+    )> }
+  )> }
+);
+
+export type PreviewOverlayDataTableCoverageQueryVariables = Exact<{
+  tableId: Scalars['Int'];
+  config: Scalars['JSON'];
+  preferredResolution?: Maybe<Scalars['String']>;
+  maxTimelineColumns?: Maybe<Scalars['Int']>;
+  siteMatrixDimensionColumn?: Maybe<Scalars['String']>;
+}>;
+
+
+export type PreviewOverlayDataTableCoverageQuery = (
+  { __typename?: 'Query' }
+  & Pick<Query, 'previewOverlayDataTableCoverage'>
+);
+
+export type SaveOverlayDataTableV2ConfigMutationVariables = Exact<{
+  input: SaveOverlayDataTableV2ConfigInput;
+}>;
+
+
+export type SaveOverlayDataTableV2ConfigMutation = (
+  { __typename?: 'Mutation' }
+  & { saveOverlayDataTableV2Config?: Maybe<(
+    { __typename?: 'SaveOverlayDataTableV2ConfigPayload' }
+    & { overlayDataTableUpload?: Maybe<(
+      { __typename?: 'OverlayDataTableUpload' }
+      & OverlayDataTableUploadDetailsFragment
+    )>, projectBackgroundJob?: Maybe<(
+      { __typename?: 'ProjectBackgroundJob' }
+      & JobDetailsFragment
+    )> }
+  )> }
+);
+
+export type UploadOverlayDataTableTaxonSourceMutationVariables = Exact<{
+  input: UploadOverlayDataTableTaxonSourceInput;
+}>;
+
+
+export type UploadOverlayDataTableTaxonSourceMutation = (
+  { __typename?: 'Mutation' }
+  & { uploadOverlayDataTableTaxonSource?: Maybe<(
+    { __typename?: 'UploadOverlayDataTableTaxonSourcePayload' }
+    & { overlayDataTableUpload?: Maybe<(
+      { __typename?: 'OverlayDataTableUpload' }
+      & OverlayDataTableUploadDetailsFragment
+    )>, projectBackgroundJob?: Maybe<(
+      { __typename?: 'ProjectBackgroundJob' }
+      & JobDetailsFragment
+    )> }
+  )> }
+);
+
+export type ClearOverlayDataTableTaxonSourceMutationVariables = Exact<{
+  tableId: Scalars['Int'];
+}>;
+
+
+export type ClearOverlayDataTableTaxonSourceMutation = (
+  { __typename?: 'Mutation' }
+  & { clearOverlayDataTableTaxonSource?: Maybe<(
+    { __typename?: 'ClearOverlayDataTableTaxonSourcePayload' }
+    & { overlayDataTable?: Maybe<(
+      { __typename?: 'OverlayDataTable' }
+      & OverlayDataTableDetailsFragment
     )> }
   )> }
 );
@@ -23953,7 +24026,7 @@ export type ProjectMetadataFragment = (
     & Pick<RenderedAboutPageContent, 'lang' | 'html'>
   )>>>, featureFlags?: Maybe<(
     { __typename?: 'FeatureFlags' }
-    & Pick<FeatureFlags, 'iNaturalistLayers' | 'dataTables'>
+    & Pick<FeatureFlags, 'iNaturalistLayers' | 'dataTables' | 'dataTablesV2Admin'>
   )> }
 );
 
@@ -27046,7 +27119,7 @@ export type UpdateFeatureFlagsMutation = (
       & Pick<Project, 'id'>
       & { featureFlags?: Maybe<(
         { __typename?: 'FeatureFlags' }
-        & Pick<FeatureFlags, 'iNaturalistLayers' | 'dataTables'>
+        & Pick<FeatureFlags, 'iNaturalistLayers' | 'dataTables' | 'dataTablesV2Admin'>
       )> }
     )> }
   )> }
@@ -28086,6 +28159,7 @@ export const JobDetailsFragmentDoc = /*#__PURE__*/ gql`
     id
     tableOfContentsItemId
     filename
+    processingOptions
     replaceOverlayDataTableId
     reprocessOfOverlayDataTableId
   }
@@ -28432,6 +28506,7 @@ export const OverlayDataTableDetailsFragmentDoc = /*#__PURE__*/ gql`
   derivedProductVersion
   derivedProductRevision
   derivedProductRemote
+  taxonSourceRemote
   withinReplicateOp
   zeroPopulationMode
   sentinelRules
@@ -28982,6 +29057,7 @@ export const ProjectMetadataFragmentDoc = /*#__PURE__*/ gql`
   featureFlags {
     iNaturalistLayers
     dataTables
+    dataTablesV2Admin
   }
 }
     `;
@@ -32787,6 +32863,52 @@ export const CreateOverlayDataTableReprocessDocument = /*#__PURE__*/ gql`
 }
     ${OverlayDataTableUploadDetailsFragmentDoc}
 ${JobDetailsFragmentDoc}`;
+export const PreviewOverlayDataTableCoverageDocument = /*#__PURE__*/ gql`
+    query PreviewOverlayDataTableCoverage($tableId: Int!, $config: JSON!, $preferredResolution: String, $maxTimelineColumns: Int, $siteMatrixDimensionColumn: String) {
+  previewOverlayDataTableCoverage(
+    tableId: $tableId
+    config: $config
+    preferredResolution: $preferredResolution
+    maxTimelineColumns: $maxTimelineColumns
+    siteMatrixDimensionColumn: $siteMatrixDimensionColumn
+  )
+}
+    `;
+export const SaveOverlayDataTableV2ConfigDocument = /*#__PURE__*/ gql`
+    mutation SaveOverlayDataTableV2Config($input: SaveOverlayDataTableV2ConfigInput!) {
+  saveOverlayDataTableV2Config(input: $input) {
+    overlayDataTableUpload {
+      ...OverlayDataTableUploadDetails
+    }
+    projectBackgroundJob {
+      ...JobDetails
+    }
+  }
+}
+    ${OverlayDataTableUploadDetailsFragmentDoc}
+${JobDetailsFragmentDoc}`;
+export const UploadOverlayDataTableTaxonSourceDocument = /*#__PURE__*/ gql`
+    mutation UploadOverlayDataTableTaxonSource($input: UploadOverlayDataTableTaxonSourceInput!) {
+  uploadOverlayDataTableTaxonSource(input: $input) {
+    overlayDataTableUpload {
+      ...OverlayDataTableUploadDetails
+    }
+    projectBackgroundJob {
+      ...JobDetails
+    }
+  }
+}
+    ${OverlayDataTableUploadDetailsFragmentDoc}
+${JobDetailsFragmentDoc}`;
+export const ClearOverlayDataTableTaxonSourceDocument = /*#__PURE__*/ gql`
+    mutation ClearOverlayDataTableTaxonSource($tableId: Int!) {
+  clearOverlayDataTableTaxonSource(input: {tableId: $tableId}) {
+    overlayDataTable {
+      ...OverlayDataTableDetails
+    }
+  }
+}
+    ${OverlayDataTableDetailsFragmentDoc}`;
 export const ProjectAccessControlSettingsDocument = /*#__PURE__*/ gql`
     query ProjectAccessControlSettings($slug: String!) {
   projectBySlug(slug: $slug) {
@@ -34893,6 +35015,7 @@ export const UpdateFeatureFlagsDocument = /*#__PURE__*/ gql`
       featureFlags {
         iNaturalistLayers
         dataTables
+        dataTablesV2Admin
       }
     }
   }
@@ -35368,6 +35491,7 @@ export const namedOperations = {
     getTilePackage: 'getTilePackage',
     OverlayDataTableVisualizationMetadata: 'OverlayDataTableVisualizationMetadata',
     OverlayDataTableVisualizationMetadataForLayer: 'OverlayDataTableVisualizationMetadataForLayer',
+    PreviewOverlayDataTableCoverage: 'PreviewOverlayDataTableCoverage',
     ProjectAccessControlSettings: 'ProjectAccessControlSettings',
     ProjectChangeLogHistory: 'ProjectChangeLogHistory',
     ChangeLogEntityLookups: 'ChangeLogEntityLookups',
@@ -35554,6 +35678,9 @@ export const namedOperations = {
     UpdateOverlayDataTableOrganism: 'UpdateOverlayDataTableOrganism',
     CreateOverlayDataTableOrganismReprocess: 'CreateOverlayDataTableOrganismReprocess',
     CreateOverlayDataTableReprocess: 'CreateOverlayDataTableReprocess',
+    SaveOverlayDataTableV2Config: 'SaveOverlayDataTableV2Config',
+    UploadOverlayDataTableTaxonSource: 'UploadOverlayDataTableTaxonSource',
+    ClearOverlayDataTableTaxonSource: 'ClearOverlayDataTableTaxonSource',
     updateProjectAccessControlSettings: 'updateProjectAccessControlSettings',
     toggleLanguageSupport: 'toggleLanguageSupport',
     setTranslatedProps: 'setTranslatedProps',

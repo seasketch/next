@@ -54,6 +54,7 @@ fragment OverlayDataTableDetails on OverlayDataTable {
   derivedProductVersion
   derivedProductRevision
   derivedProductRemote
+  taxonSourceRemote
   withinReplicateOp
   zeroPopulationMode
   sentinelRules
@@ -364,6 +365,54 @@ mutation CreateOverlayDataTableReprocess(
     }
     projectBackgroundJob {
       ...JobDetails
+    }
+  }
+}
+
+query PreviewOverlayDataTableCoverage(
+  $tableId: Int!
+  $config: JSON!
+  $preferredResolution: String
+  $maxTimelineColumns: Int
+  $siteMatrixDimensionColumn: String
+) {
+  previewOverlayDataTableCoverage(
+    tableId: $tableId
+    config: $config
+    preferredResolution: $preferredResolution
+    maxTimelineColumns: $maxTimelineColumns
+    siteMatrixDimensionColumn: $siteMatrixDimensionColumn
+  )
+}
+
+mutation SaveOverlayDataTableV2Config($input: SaveOverlayDataTableV2ConfigInput!) {
+  saveOverlayDataTableV2Config(input: $input) {
+    overlayDataTableUpload {
+      ...OverlayDataTableUploadDetails
+    }
+    projectBackgroundJob {
+      ...JobDetails
+    }
+  }
+}
+
+mutation UploadOverlayDataTableTaxonSource(
+  $input: UploadOverlayDataTableTaxonSourceInput!
+) {
+  uploadOverlayDataTableTaxonSource(input: $input) {
+    overlayDataTableUpload {
+      ...OverlayDataTableUploadDetails
+    }
+    projectBackgroundJob {
+      ...JobDetails
+    }
+  }
+}
+
+mutation ClearOverlayDataTableTaxonSource($tableId: Int!) {
+  clearOverlayDataTableTaxonSource(input: { tableId: $tableId }) {
+    overlayDataTable {
+      ...OverlayDataTableDetails
     }
   }
 }

@@ -47,6 +47,7 @@ fragment ProjectMetadata on Project {
   featureFlags {
     iNaturalistLayers
     dataTables
+    dataTablesV2Admin
   }
 }
 

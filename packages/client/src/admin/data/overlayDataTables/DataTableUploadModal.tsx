@@ -188,6 +188,7 @@ export default function DataTableUploadModal({
   canonicalOverlayJoinColumn,
   replaceTableId,
   initialFile,
+  initialDerivedProductVersion,
   onUploadStarted,
   uploadOverlayDataTable,
 }: {
@@ -198,6 +199,7 @@ export default function DataTableUploadModal({
   canonicalOverlayJoinColumn: string;
   replaceTableId?: number;
   initialFile?: File | null;
+  initialDerivedProductVersion?: "0";
   onUploadStarted: () => void;
   uploadOverlayDataTable?: ProjectBackgroundJobManager["uploadOverlayDataTable"];
 }) {
@@ -461,6 +463,9 @@ export default function DataTableUploadModal({
         joinColumn,
         overlayJoinColumn,
         name: defaultName(file.name),
+        ...(!replaceTableId && initialDerivedProductVersion === "0"
+          ? { initialDerivedProductVersion: "0" }
+          : {}),
       };
       await uploadOverlayDataTable({
         tableOfContentsItemId,

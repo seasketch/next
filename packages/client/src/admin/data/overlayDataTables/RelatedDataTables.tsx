@@ -32,6 +32,7 @@ import DataTableUploadModal from "./DataTableUploadModal";
 import DataTableTemporalEditor from "./DataTableTemporalEditor";
 import DataTableNodataEditor from "./DataTableNodataEditor";
 import DataTableOrganismEditor from "./DataTableOrganismEditor";
+import DataTableConfigModal from "./DataTableConfigModal/DataTableConfigModal";
 import { organismInfoOrNull } from "./dataTableOrganismForm";
 import { useTrackOverlayDataTableJob } from "./useDataTableReprocessJob";
 import {
@@ -1208,9 +1209,16 @@ function DataTableRow({
   const [temporalOpen, setTemporalOpen] = useState(false);
   const [nodataOpen, setNodataOpen] = useState(false);
   const [organismOpen, setOrganismOpen] = useState(false);
+  const [v2ConfigOpen, setV2ConfigOpen] = useState(false);
   const sameJoinColumn = table.joinColumn === table.overlayJoinColumn;
   const { data: projectMeta, loading: projectLoading } =
     useCurrentProjectMetadata();
+  const dataTablesV2Admin = Boolean(
+    projectMeta?.project?.featureFlags?.dataTablesV2Admin
+  );
+  const derivedVersion = table.derivedProductVersion ?? 0;
+  const isV2Table = derivedVersion >= 2;
+  const isUnconfiguredV0 = derivedVersion === 0;
   const parquetFilename = parquetDownloadFilename(table.name, table.version);
   const accessToken = projectMeta?.project?.mapAccessToken;
   const parquetHref = table.parquetUrl
@@ -1223,12 +1231,24 @@ function DataTableRow({
     accessToken,
     !projectLoading
   );
+  const originalCsvHref =
+    table.originalCsvUrl && csvFilename
+      ? withHostedDownloadAuth(table.originalCsvUrl, accessToken) ||
+        table.originalCsvUrl
+      : csvAction.href;
   const { columnStats } = useDataTableColumnStats(
     columnStatsUrlForTable(table),
     projectMeta?.project?.mapAccessToken
   );
   const organism = organismInfoOrNull(table.organism);
   const activeJob = job && isActiveDataTableJob(job) ? job : undefined;
+  const failedCompileJob =
+    job &&
+    job.state === ProjectBackgroundJobState.Failed &&
+    (job.overlayDataTableUpload?.processingOptions as { kind?: string } | null)
+      ?.kind === "compile_v2"
+      ? job
+      : undefined;
   const { confirm } = useDialog();
   const trackOverlayJob = useTrackOverlayDataTableJob();
   const [createReprocess] = useCreateOverlayDataTableReprocessMutation();
@@ -1258,14 +1278,40 @@ function DataTableRow({
     <li className="rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="truncate font-medium text-gray-900" title={table.name}>
-            {table.name}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="truncate font-medium text-gray-900" title={table.name}>
+              {table.name}
+            </div>
+            {dataTablesV2Admin && isUnconfiguredV0 && (
+              <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-900">
+                {t("Needs configuration — hidden from map users")}
+              </span>
+            )}
+            {dataTablesV2Admin && isV2Table && (
+              <span className="inline-flex items-center rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-900">
+                {t("v2")}
+              </span>
+            )}
           </div>
           <span className="text-gray-400 text-xs font-normal">
             {t("v{{version}}", { version: table.version })}
           </span>
         </div>
         {!activeJob && (
+          <div className="flex items-center gap-1 shrink-0">
+            {dataTablesV2Admin && (isUnconfiguredV0 || isV2Table) && (
+              <button
+                type="button"
+                onClick={() => setV2ConfigOpen(true)}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ${
+                  isUnconfiguredV0
+                    ? "bg-primary-600 text-white hover:bg-primary-700"
+                    : "border border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+                }`}
+              >
+                {t("Configure")}
+              </button>
+            )}
           <DropdownMenu.Root modal={false}>
             <DropdownMenu.Trigger asChild>
               <button
@@ -1284,36 +1330,55 @@ function DataTableRow({
                 onCloseAutoFocus={(event) => event.preventDefault()}
                 className="z-50 min-w-[12rem] rounded-md border border-black/5 bg-white p-1 text-sm shadow-lg"
               >
-                <DropdownMenu.Item
-                  className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
-                  onSelect={() => setSettingsOpen(true)}
-                >
-                  {t("Display settings")}
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
-                  onSelect={() => setTemporalOpen(true)}
-                >
-                  {t("Time settings")}
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
-                  onSelect={() => setNodataOpen(true)}
-                >
-                  {t("No-data values")}
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
-                  onSelect={() => setOrganismOpen(true)}
-                >
-                  {t("Subjects and organisms")}
-                </DropdownMenu.Item>
+                {dataTablesV2Admin && (
+                  <>
+                    <DropdownMenu.Item
+                      className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 font-medium text-primary-700 outline-none data-[highlighted]:bg-primary-50"
+                      onSelect={() => setV2ConfigOpen(true)}
+                    >
+                      {derivedVersion === 1
+                        ? t("Configure / Upgrade (v2)")
+                        : t("Configure & Preview (v2)")}
+                    </DropdownMenu.Item>
+                    {!isV2Table && !isUnconfiguredV0 && (
+                      <DropdownMenu.Separator className="my-1 h-px bg-gray-200" />
+                    )}
+                  </>
+                )}
+                {(!dataTablesV2Admin || (!isV2Table && !isUnconfiguredV0)) && (
+                  <>
+                    <DropdownMenu.Item
+                      className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
+                      onSelect={() => setSettingsOpen(true)}
+                    >
+                      {t("Display settings")}
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                      className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
+                      onSelect={() => setTemporalOpen(true)}
+                    >
+                      {t("Time settings")}
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                      className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
+                      onSelect={() => setNodataOpen(true)}
+                    >
+                      {t("No-data values")}
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                      className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
+                      onSelect={() => setOrganismOpen(true)}
+                    >
+                      {t("Subjects and organisms")}
+                    </DropdownMenu.Item>
+                  </>
+                )}
                 <DropdownMenu.Separator className="my-1 h-px bg-gray-200" />
-                {table.parquetUrl ? (
-                  csvAction.href ? (
+                {table.parquetUrl || table.originalCsvUrl ? (
+                  originalCsvHref ? (
                     <DropdownMenu.Item asChild>
                       <a
-                        href={csvAction.href}
+                        href={originalCsvHref}
                         download={csvFilename}
                         target="_blank"
                         rel="noreferrer"
@@ -1332,7 +1397,7 @@ function DataTableRow({
                     </DropdownMenu.Item>
                   )
                 ) : null}
-                {parquetHref ? (
+                {parquetHref && !isV2Table ? (
                   <DropdownMenu.Item asChild>
                     <a
                       href={parquetHref}
@@ -1351,12 +1416,14 @@ function DataTableRow({
                 >
                   {t("Upload new version")}
                 </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
-                  onSelect={() => void startReindex()}
-                >
-                  {t("Optimize for faster queries")}
-                </DropdownMenu.Item>
+                {!isV2Table && !isUnconfiguredV0 && (
+                  <DropdownMenu.Item
+                    className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
+                    onSelect={() => void startReindex()}
+                  >
+                    {t("Optimize for faster queries")}
+                  </DropdownMenu.Item>
+                )}
                 <DropdownMenu.Item
                   className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-red-600 outline-none data-[highlighted]:bg-red-50"
                   onSelect={() => onDelete(table.id)}
@@ -1366,6 +1433,7 @@ function DataTableRow({
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
+          </div>
         )}
       </div>
       {activeJob ? (
@@ -1457,6 +1525,18 @@ function DataTableRow({
           onJobStarted={onRefresh}
         />
       ) : null}
+      {v2ConfigOpen ? (
+        <DataTableConfigModal
+          table={table}
+          tableOfContentsItemId={tableOfContentsItemId}
+          columnStats={columnStats}
+          accessToken={accessToken}
+          activeJob={activeJob}
+          lastFailedCompileJob={failedCompileJob}
+          onClose={() => setV2ConfigOpen(false)}
+          onSaved={onRefresh}
+        />
+      ) : null}
     </li>
   );
 }
@@ -1521,6 +1601,10 @@ function PendingDataTableUploadRow({
 
 export default function RelatedDataTables({ item }: RelatedDataTablesProps) {
   const { t } = useTranslation("admin:data");
+  const { data: projectMeta } = useCurrentProjectMetadata();
+  const dataTablesV2Admin = Boolean(
+    projectMeta?.project?.featureFlags?.dataTablesV2Admin
+  );
   const [uploadOpen, setUploadOpen] = useState(false);
   const [replaceId, setReplaceId] = useState<number | undefined>();
   const [pendingFile, setPendingFile] = useState<File | null>(null);
@@ -1865,6 +1949,7 @@ export default function RelatedDataTables({ item }: RelatedDataTablesProps) {
         canonicalOverlayJoinColumn={overlayJoinColumn}
         replaceTableId={replaceId}
         initialFile={pendingFile}
+        initialDerivedProductVersion={dataTablesV2Admin ? "0" : undefined}
         onUploadStarted={onUploadStarted}
         uploadOverlayDataTable={manager?.uploadOverlayDataTable.bind(manager)}
       />

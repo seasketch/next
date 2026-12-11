@@ -13,6 +13,11 @@ const FeatureFlagsPlugin = makeExtendSchemaPlugin((build) => {
         and related map UI. Controlled from SeaSketch developer settings.
         """
         dataTables: Boolean
+        """
+        When true, project admins get the unified Data Tables v2 configuration
+        modal, authoring Preview tab, and v2-default upload flow.
+        """
+        dataTablesV2Admin: Boolean
       }
 
       extend type Project {

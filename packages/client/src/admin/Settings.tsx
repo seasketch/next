@@ -1363,6 +1363,27 @@ function SuperUserSettings() {
                   "When enabled, project administrators can attach related data tables to layers and display them on the map. Alpha quality."
                 )}
               />
+              <InputBlock
+                input={
+                  <Switch
+                    isToggled={Boolean(
+                      data?.project?.featureFlags?.dataTablesV2Admin
+                    )}
+                    onClick={(enabled) => {
+                      updateFeatureFlags({
+                        variables: {
+                          slug,
+                          flags: { dataTablesV2Admin: enabled },
+                        },
+                      });
+                    }}
+                  />
+                }
+                title={t("Enable Data Tables v2 Admin")}
+                description={t(
+                  "When enabled, project administrators use the unified Data Tables v2 configuration modal and authoring preview."
+                )}
+              />
               {updateFeatureFlagsState.error && (
                 <p className="text-sm text-red-900">
                   {updateFeatureFlagsState.error.message}

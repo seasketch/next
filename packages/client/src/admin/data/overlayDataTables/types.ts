@@ -4,4 +4,5 @@ export type DataTableUploadProcessingOptions = {
   joinColumn: string;
   overlayJoinColumn: string;
   name: string;
+  initialDerivedProductVersion?: "0";
 };
