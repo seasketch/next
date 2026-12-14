@@ -1,5 +1,8 @@
-const deployedOrigin =
-  "https://sketch-preprocessing-worker.underbluewaters.workers.dev";
+// Custom domain for the sketch-preprocessing-worker. Some institutional
+// networks block *.workers.dev, which made clipping fail with "Failed to
+// fetch". The Worker still answers on its workers.dev hostname for clients
+// that were built before this domain existed.
+const deployedOrigin = "https://clipping.seasketch.org";
 
 /**
  * Clip and warm-cache endpoint. `npm run dev` sets

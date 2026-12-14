@@ -59,7 +59,7 @@ These processes run on the laptop during `npm run dev`. The work they do still r
 | Cloudflare Images | Account API and `imagedelivery.net`, for forum and survey images. Bookmark captures in test mode do not use it | Bookmark journey uses the API. Other image uploads are not in the current journeys |
 | Mapbox | Styles and tiles from `api.mapbox.com`. The map is blank without the token | Same. CI supplies `REACT_APP_MAPBOX_ACCESS_TOKEN`. The screenshotter also needs it to draw the captured map |
 | Google Maps | 2D tiles from `tile.googleapis.com`. The API keeps a session with `GOOGLE_MAPS_2D_TILE_API_KEY` | Template has no key. Current journeys use the Mapbox basemaps |
-| ArcGIS | The developer's API key, the customer's ArcGIS server, `arcgis-catalog-proxy.underbluewaters.workers.dev`, and `arcgis-export.seasketch.org` | Not used by current journeys |
+| ArcGIS | The developer's API key, the customer's ArcGIS server, `arcgis-proxy.seasketch.org`, and `arcgis-export.seasketch.org` | Not used by current journeys |
 | Global Fishing Watch | `gateway.api.globalfishingwatch.org`, when a layer's URL is that host | Not used by current journeys |
 | Cloudflare AI Gateway | `gateway.ai.cloudflare.com`, for column intelligence and the AI data analyst | Template has no token |
 | Cloudflare analytics | GraphQL API at `api.cloudflare.com`, for visitor metrics on `tiles.seasketch.org` | Template has no token |

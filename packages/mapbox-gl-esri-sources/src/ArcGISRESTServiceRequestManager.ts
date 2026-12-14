@@ -263,7 +263,10 @@ function fetchWithProxy(url: string, init?: RequestInit) {
   const searchParams = Url.searchParams;
   const location = Url.origin + Url.pathname;
   searchParams.set("location", location);
-  Url.host = "arcgis-catalog-proxy.underbluewaters.workers.dev";
+  // Custom domain for the arcgis-catalog-proxy Worker. Some institutional
+  // networks block *.workers.dev. The Worker still answers on
+  // arcgis-catalog-proxy.underbluewaters.workers.dev for older clients.
+  Url.host = "arcgis-proxy.seasketch.org";
   Url.pathname = "";
   Url.protocol = "https:";
   console.log("fetchWithProxy", Url.toString());

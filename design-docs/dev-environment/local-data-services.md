@@ -307,7 +307,7 @@ Messages are lost if the container restarts. That is acceptable: the queue carri
 | Overlay analysis | `OVERLAY_WORKER_DEV_HANDLER=http://localhost:3007` | `OVERLAY_WORKER_LAMBDA_ARN` | public-config / production-secret |
 | Results queue | `OVERLAY_ENGINE_WORKER_SQS_QUEUE_URL=http://localhost:9324/000000000000/overlay-engine-results`, `SQS_ENDPOINT=http://localhost:9324` | An `https://sqs.<region>.amazonaws.com/…` URL, such as the per-developer queues `SQSStack` provisions | public-config / per-environment-name |
 | Fragment creation | `FRAGMENT_WORKER_DEV_HANDLER=http://localhost:3008` | `FRAGMENT_WORKER_LAMBDA_ARN` | public-config / production-secret |
-| Sketch preprocessing | `REACT_APP_SKETCH_PREPROCESSING_URL=http://localhost:8789` | The deployed `workers.dev` URL | public-config |
+| Sketch preprocessing | `REACT_APP_SKETCH_PREPROCESSING_URL=http://localhost:8789` | The deployed Worker at `https://clipping.seasketch.org` | public-config |
 | Worker token | `OVERLAY_ENGINE_ACCESS_TOKEN_SECRET_ARN` unset, so no header is sent | The ARN, with AWS credentials | production-secret |
 | Containers | In `compose.yaml`: `host.docker.internal` values for storage, Postgres, and `SQS_ENDPOINT`; `STORAGE_ORIGIN_MAP` for URLs that arrive in events; `extra_hosts: host-gateway` | Not applicable | public-config |
 
