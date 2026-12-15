@@ -6,6 +6,7 @@ import {
   screenshotPageOrigin,
 } from "../src/screenshotterClient";
 import { withTimeout } from "../src/withTimeout";
+import { withIsolatedSentryScope } from "../src/sentryScope";
 import * as Sentry from "@sentry/node";
 
 const ISSUER = (process.env.ISSUER || "seasketch.org")
@@ -70,6 +71,7 @@ async function createBookmarkScreenshot(
     span.finish();
     span = transaction.startChild({ op: "setup and sign auth token" });
     const bookmark = rows[0];
+    // Lands on this job's scope only. See withIsolatedSentryScope.
     Sentry.setExtra("bookmark", bookmark);
 
     // Get the dimensions and clipping details for bookmark
@@ -191,4 +193,7 @@ async function createBookmarkScreenshot(
 
 // The browser snapshot gives up after 60s. This also covers signing tokens
 // and uploading the PNG to Cloudflare Images.
-export default withTimeout(90000, createBookmarkScreenshot);
+export default withTimeout(
+  90000,
+  withIsolatedSentryScope(createBookmarkScreenshot)
+);

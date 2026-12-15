@@ -195,10 +195,10 @@ export default React.memo(function MapboxMap(props: OverlayMapProps) {
                     Please visit the following link to troubleshoot the issue.{" "}
                     <a
                       className="text-primary-500 underline"
-                      href="https://webglreport.com/"
+                      href="https://webglreport.com/?v=2"
                       target="_blank"
                     >
-                      https://webglreport.com/
+                      https://webglreport.com/?v=2
                     </a>
                   </Trans>
                 </span>

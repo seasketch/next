@@ -3,6 +3,7 @@ import mapboxgl, { AnyLayer, GeoJSONSourceRaw } from "mapbox-gl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import slugify from "slugify";
 import { caseStudies } from "./caseStudies";
+import createDecorativeMap from "./createDecorativeMap";
 import {
   useProjectListingQuery,
   useWhereWeWorkQuery,
@@ -19,6 +20,7 @@ type FeatureCollection = {
 export default function ProjectsMap() {
   const mapRef = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<mapboxgl.Map | null>(null);
+  const [mapUnavailable, setMapUnavailable] = useState(false);
 
   // Get Google Maps 2D tiles session
   const { data: whereData } = useWhereWeWorkQuery();
@@ -63,7 +65,7 @@ export default function ProjectsMap() {
     const session = whereData?.gmapssatellitesession?.session;
     if (!session) return;
 
-    const newMap = new mapboxgl.Map({
+    const newMap = createDecorativeMap({
       container: mapRef.current,
       style: {
         version: 8,
@@ -175,6 +177,12 @@ export default function ProjectsMap() {
       attributionControl: false,
       logoPosition: "top-left",
     });
+
+    // No WebGL 2 in this browser. The page keeps its search bar and listing.
+    if (!newMap) {
+      setMapUnavailable(true);
+      return;
+    }
 
     setMap(newMap);
     newMap.addControl(
@@ -312,13 +320,15 @@ export default function ProjectsMap() {
   return (
     <section className="relative h-128 bg-slate-900">
       <div ref={mapRef} className="w-full h-full absolute top-0 left-0 z-0" />
-      <div className="absolute xl:top-4 xl:right-4 right-2 top-2 opacity-70">
-        <img
-          src="/GoogleMaps_Logo_White_4x.png"
-          alt="Google Maps"
-          className="h-5"
-        />
-      </div>
+      {!mapUnavailable && (
+        <div className="absolute xl:top-4 xl:right-4 right-2 top-2 opacity-70">
+          <img
+            src="/GoogleMaps_Logo_White_4x.png"
+            alt="Google Maps"
+            className="h-5"
+          />
+        </div>
+      )}
       <div className="absolute top-0 left-0 w-full h-1/3 bg-gradient-to-b from-slate-900/70 to-transparent z-10 pointer-events-none"></div>
       <div className="absolute bottom-0 left-0 w-full h-1/4 bg-gradient-to-t from-slate-800 to-transparent via-slate-800/90 z-10 pointer-events-none"></div>
     </section>

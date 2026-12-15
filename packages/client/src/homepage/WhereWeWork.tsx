@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useWhereWeWorkQuery } from "../generated/graphql";
 import slugify from "slugify";
 import { caseStudies, BBox } from "./caseStudies";
+import createDecorativeMap from "./createDecorativeMap";
 
 const GOOGLE_MAPS_TILE_URL =
   "https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}";
@@ -20,6 +21,7 @@ export default function WhereWeWork({ onBBoxCallback }: WhereWeWorkProps) {
   const { data } = useWhereWeWorkQuery();
   const mapRef = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<mapboxgl.Map | null>(null);
+  const [mapUnavailable, setMapUnavailable] = useState(false);
   const [flashSlug, setFlashSlug] = useState<string | null>(null);
   const listContainerRef = useRef<HTMLUListElement>(null);
   const listItemRefs = useRef<Record<string, HTMLLIElement | null>>({});
@@ -31,7 +33,7 @@ export default function WhereWeWork({ onBBoxCallback }: WhereWeWorkProps) {
     const session = data?.gmapssatellitesession?.session;
     if (!session) return;
 
-    const newMap = new mapboxgl.Map({
+    const newMap = createDecorativeMap({
       container: mapRef.current,
       style: {
         version: 8,
@@ -144,6 +146,12 @@ export default function WhereWeWork({ onBBoxCallback }: WhereWeWorkProps) {
       attributionControl: false,
       logoPosition: "bottom-left",
     });
+
+    // No WebGL 2 in this browser. The section still lists the case studies.
+    if (!newMap) {
+      setMapUnavailable(true);
+      return;
+    }
 
     // @ts-ignore
     (window as any).newMap = newMap;
@@ -352,13 +360,15 @@ export default function WhereWeWork({ onBBoxCallback }: WhereWeWorkProps) {
           </div>
         </div>
       </div>
-      <div className="absolute xl:bottom-8 right-2 xl:left-2 bottom-[150px] z-10 opacity-70">
-        <img
-          src="/GoogleMaps_Logo_White_4x.png"
-          alt="Google Maps"
-          className="h-5"
-        />
-      </div>
+      {!mapUnavailable && (
+        <div className="absolute xl:bottom-8 right-2 xl:left-2 bottom-[150px] z-10 opacity-70">
+          <img
+            src="/GoogleMaps_Logo_White_4x.png"
+            alt="Google Maps"
+            className="h-5"
+          />
+        </div>
+      )}
     </section>
   );
 }
