@@ -1020,6 +1020,41 @@ export function finalizeAggregatedGroupsV2(args: {
 }
 
 /**
+ * Routes any `q.<col>` survey filter whose column was promoted by the v2 compiler
+ * to `observations.parquet` (absent from `events.parquet`, present in
+ * `observations.parquet`) into `observationFilters` so clients filtering on
+ * compiler-promoted observation attributes (e.g. `common_name`, `notes`,
+ * row-level metadata) do not receive HTTP 400. Genuinely unknown columns remain
+ * in `surveyFilters` so `compileV2Filters` still rejects them with HTTP 400.
+ */
+export function normalizeV2QueryFilters(input: V2QueryInput): V2QueryInput {
+  if (input.query.surveyFilters.length === 0) return input;
+  const eventColumns = extractV2Columns(input.eventsMetadata);
+  const obsColumns = extractV2Columns(input.observationsMetadata);
+
+  let rerouted = false;
+  const nextSurvey: V2Filter[] = [];
+  const promotedToObs: V2Filter[] = [];
+  for (const filter of input.query.surveyFilters) {
+    if (!eventColumns.has(filter.column) && obsColumns.has(filter.column)) {
+      promotedToObs.push(filter);
+      rerouted = true;
+    } else {
+      nextSurvey.push(filter);
+    }
+  }
+  if (!rerouted) return input;
+  return {
+    ...input,
+    query: {
+      ...input.query,
+      surveyFilters: nextSurvey,
+      observationFilters: [...input.query.observationFilters, ...promotedToObs],
+    },
+  };
+}
+
+/**
  * 4-step typed-array v2 aggregation engine:
  *   1. Scan `events.parquet` (`q.*` + `when.*`) → `eventToLocalRep: Int32Array(E)`
  *   2. Range-read `surveyed.bin` (`v.<subject>` or `_any_subject`) → `repSurveyed`
@@ -1029,18 +1064,19 @@ export function finalizeAggregatedGroupsV2(args: {
 export async function executeV2(
   input: V2QueryInput,
 ): Promise<V2AggregateResult> {
+  const resolvedInput = normalizeV2QueryFilters(input);
   const t0 = Date.now();
-  const eventsScan = await scanActiveEventsV2(input);
+  const eventsScan = await scanActiveEventsV2(resolvedInput);
   const t1 = Date.now();
 
-  const surveyed = await evaluateSurveyedReplicatesV2(input, eventsScan);
+  const surveyed = await evaluateSurveyedReplicatesV2(resolvedInput, eventsScan);
   const t2 = Date.now();
 
-  const obs = await scanObservationsV2(input, eventsScan, surveyed);
+  const obs = await scanObservationsV2(resolvedInput, eventsScan, surveyed);
   const t3 = Date.now();
 
   const { groups, series } = finalizeAggregatedGroupsV2({
-    query: input.query,
+    query: resolvedInput.query,
     eventsScan,
     surveyed,
     obs,

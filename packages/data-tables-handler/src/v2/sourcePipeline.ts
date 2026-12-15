@@ -55,7 +55,11 @@ import type { OverlayFeatureIndex } from "./overlayFeatureIndex";
 const SENTINEL_NAME_REGEX =
   /^(no[_\s-]?org|nosp|none|no[_\s-]?data|not[_\s-]?(recorded|done|surveyed|sampled)|aborted|empty|blank|null|n\/a|na|unknown|unidentified)$/i;
 
-const NOTES_COLUMN_REGEX = /^(notes?|comments?|remarks?|obs_?notes?)$/i;
+const NOTES_COLUMN_REGEX =
+  /(?:^|_)(?:notes?|comments?|remarks?)$|notes$/i;
+
+const ROW_INDEX_COLUMN_REGEX =
+  /^(?:column\d+|unnamed:\s*\d+|row_?id|rowid|index|x1|\.\.\.\d+)$/i;
 
 const SUBJECT_SUMMARIES_CAP = 500;
 const VALUES_HISTOGRAM_LIMIT = 500;
@@ -99,6 +103,32 @@ function toInt(v: unknown): number {
   return Number.isFinite(n) ? Math.trunc(n) : 0;
 }
 
+function parseFiniteNumericValue(value: string | number): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+export interface ExclusionTypeMismatchEntry {
+  ruleId: string;
+  label?: string;
+  column: string;
+  columnType: string;
+  invalidValues: string[];
+}
+
+export interface MissingConfiguredColumnEntry {
+  field: string;
+  column: string;
+}
+
 /**
  * Compiles one `ExclusionCondition` into a DuckDB boolean SQL expression.
  * Returns `"FALSE"` if the referenced column does not exist in `source.parquet`.
@@ -121,12 +151,16 @@ export function exclusionConditionToSql(
     case "notIn": {
       const vals = cond.values || [];
       if (vals.length === 0) return "FALSE";
-      const allNumbers =
-        !ci &&
-        isNumericDuckDbType(duckType) &&
-        vals.every((v) => typeof v === "number" && Number.isFinite(v));
-      if (allNumbers) {
-        const list = (vals as number[]).map(sqlNumber).join(", ");
+      if (isNumericDuckDbType(duckType)) {
+        const numericVals: number[] = [];
+        for (const v of vals) {
+          const parsed = parseFiniteNumericValue(v);
+          if (parsed !== null) numericVals.push(parsed);
+        }
+        if (numericVals.length === 0) {
+          return cond.op === "in" ? "FALSE" : "TRUE";
+        }
+        const list = numericVals.map(sqlNumber).join(", ");
         return cond.op === "in"
           ? `(TRY_CAST(${col} AS DOUBLE) IN (${list}))`
           : `(${col} IS NULL OR TRY_CAST(${col} AS DOUBLE) NOT IN (${list}))`;
@@ -153,6 +187,13 @@ export function exclusionConditionToSql(
             : cond.op === "gt"
               ? ">"
               : ">=";
+      if (isNumericDuckDbType(duckType) && cond.value !== undefined) {
+        const parsed = parseFiniteNumericValue(cond.value);
+        if (parsed !== null) {
+          return `(TRY_CAST(${col} AS DOUBLE) ${sqlOp} ${sqlNumber(parsed)})`;
+        }
+        return "FALSE";
+      }
       if (typeof cond.value === "number" && Number.isFinite(cond.value)) {
         return `(TRY_CAST(${col} AS DOUBLE) ${sqlOp} ${sqlNumber(cond.value)})`;
       }
@@ -198,10 +239,21 @@ export function sentinelRuleToSql(
   rule: SentinelRule,
   columnTypes: Map<string, string>,
 ): string {
-  if (!columnTypes.has(rule.column) || rule.values.length === 0) {
+  const duckType = columnTypes.get(rule.column);
+  if (!duckType || rule.values.length === 0) {
     return "FALSE";
   }
   const col = quoteIdent(rule.column);
+  if (isNumericDuckDbType(duckType)) {
+    const numericVals: number[] = [];
+    for (const v of rule.values) {
+      const parsed = parseFiniteNumericValue(v);
+      if (parsed !== null) numericVals.push(parsed);
+    }
+    if (numericVals.length === 0) return "FALSE";
+    const list = numericVals.map(sqlNumber).join(", ");
+    return `(TRY_CAST(${col} AS DOUBLE) IN (${list}))`;
+  }
   const ci = Boolean(rule.caseInsensitive);
   const expr = ci
     ? `LOWER(CAST(${col} AS VARCHAR))`
@@ -230,6 +282,10 @@ export interface V2PipelineContext {
   observationColumns: string[];
   /** Non-detail candidate survey columns that vary within a single replicate. */
   withinEventVaryingSurveyColumns: string[];
+  /** Configured columns referenced in `config` that do not exist in `source.parquet`. */
+  missingConfiguredColumns: MissingConfiguredColumnEntry[];
+  /** Exclusion conditions whose values do not match a numeric column type. */
+  exclusionTypeMismatches: ExclusionTypeMismatchEntry[];
   /** Row-accounting & rule statistics collected during pipeline execution. */
   stats: {
     sourceRows: number;
@@ -363,6 +419,78 @@ export async function buildV2SourcePipeline(
       ),
     ),
   );
+
+  // Collect missing configured column references and numeric exclusion type mismatches
+  // so diagnostics surface silent config typos rather than quietly dropping them.
+  const missingConfiguredColumns: MissingConfiguredColumnEntry[] = [];
+  const seenMissing = new Set<string>();
+  const recordMissingColumn = (field: string, col: string) => {
+    if (!col || columnTypes.has(col)) return;
+    const key = `${field}:${col}`;
+    if (seenMissing.has(key)) return;
+    seenMissing.add(key);
+    missingConfiguredColumns.push({ field, column: col });
+  };
+  if (config.subjectColumn) {
+    recordMissingColumn("subjectColumn", config.subjectColumn);
+  }
+  for (const c of config.visualizationColumns) {
+    recordMissingColumn("visualizationColumns", c);
+  }
+  for (const c of config.additionalReplicateIdentifiers) {
+    recordMissingColumn("additionalReplicateIdentifiers", c);
+  }
+  for (const c of config.observationDetailColumns) {
+    recordMissingColumn("observationDetailColumns", c);
+  }
+  for (const c of config.requiredFilterColumns ?? []) {
+    recordMissingColumn("requiredFilterColumns", c);
+  }
+  for (const rule of config.exclusionRules) {
+    for (const cond of rule.conditions || []) {
+      recordMissingColumn("exclusionRules", cond.column);
+    }
+  }
+  for (const rule of config.sentinelRules) {
+    recordMissingColumn("sentinelRules", rule.column);
+  }
+
+  const exclusionTypeMismatches: ExclusionTypeMismatchEntry[] = [];
+  for (const rule of config.exclusionRules) {
+    for (const cond of rule.conditions || []) {
+      const duckType = columnTypes.get(cond.column);
+      if (!duckType || !isNumericDuckDbType(duckType)) continue;
+      if (cond.op === "in" || cond.op === "notIn") {
+        const invalidValues = (cond.values || [])
+          .filter((v) => parseFiniteNumericValue(v) === null)
+          .map((v) => String(v));
+        if (invalidValues.length > 0) {
+          exclusionTypeMismatches.push({
+            ruleId: rule.id,
+            ...(rule.label ? { label: rule.label } : {}),
+            column: cond.column,
+            columnType: duckType,
+            invalidValues,
+          });
+        }
+      } else if (
+        (cond.op === "lt" ||
+          cond.op === "lte" ||
+          cond.op === "gt" ||
+          cond.op === "gte") &&
+        cond.value !== undefined &&
+        parseFiniteNumericValue(cond.value) === null
+      ) {
+        exclusionTypeMismatches.push({
+          ruleId: rule.id,
+          ...(rule.label ? { label: rule.label } : {}),
+          column: cond.column,
+          columnType: duckType,
+          invalidValues: [String(cond.value)],
+        });
+      }
+    }
+  }
 
   // -------------------------------------------------------------------------
   // Stage 1: Exclusions
@@ -737,10 +865,14 @@ export async function buildV2SourcePipeline(
         }
       }
 
-      // Classify columns already resolved by zero-vs-nonzero activity or notes regex
-      // before running any subject-level checks on the remaining columns.
+      // Classify columns already resolved by zero-vs-nonzero activity, notes regex,
+      // or row-index name regex before running any subject-level checks.
       const remainingForSubjCheck: Array<{ col: string; idx: number }> = [];
       const alreadyPromotedIdx = new Set<number>();
+      let nonSentinelRows = 0;
+      for (const r of inspGroupRows) {
+        nonSentinelRows += toInt(r.grp_rows);
+      }
       for (let i = 0; i < varyingCandidates.length; i++) {
         const col = varyingCandidates[i];
         const znn = znnCounts[i];
@@ -752,25 +884,62 @@ export async function buildV2SourcePipeline(
           zeroShare < 0.05 &&
           (nonZeroShare > 0.01 || nonZeroShare > zeroShare * 2);
         const isNotesLike = NOTES_COLUMN_REGEX.test(col);
-        if (isObservationOnlyOnZeroPopulated || isNotesLike) {
+        const isRowIndexName = ROW_INDEX_COLUMN_REGEX.test(col);
+        if (isObservationOnlyOnZeroPopulated || isNotesLike || isRowIndexName) {
           alreadyPromotedIdx.add(i);
         } else {
           remainingForSubjCheck.push({ col, idx: i });
         }
       }
 
-      // When a subject column is configured, check whether any remaining varying
-      // column is functionally determined by `subjectColumn` (e.g. `species_code`,
-      // `common_name`, `class`, `family`, `trophicgroup`, `targeted` in Estuary
-      // Fish Seine). Uses O(1) MIN/MAX per subject (zero hash tables!).
-      let subjectFdRow: Record<string, unknown> = {};
-      if (subjectColumn && remainingForSubjCheck.length > 0) {
-        const qSubj = quoteIdent(subjectColumn);
-        const fdInner = remainingForSubjCheck.map(
+      // Compute distinct cardinality for remaining varying columns once so we can
+      // detect unique row-ID columns (card / rows >= 0.9), reverse subject synonyms,
+      // and high-cardinality within-subject observation attributes.
+      let cardRow: Record<string, unknown> = {};
+      if (remainingForSubjCheck.length > 0) {
+        const cardSelects = remainingForSubjCheck.map(
           ({ col, idx }) =>
-            `(MIN(${quoteIdent(col)}) IS DISTINCT FROM MAX(${quoteIdent(col)})) AS sfd_multi_${idx}`,
+            `COUNT(DISTINCT ${quoteIdent(col)})::BIGINT AS card_${idx}`,
         );
-        const fdOuter = remainingForSubjCheck.map(
+        const cardRes = await all<Record<string, unknown>>(
+          conn,
+          `SELECT ${cardSelects.join(", ")} FROM _v2_cleaned WHERE NOT __is_null_sentinel AND NOT __is_zero_sentinel`,
+        );
+        cardRow = cardRes[0] || {};
+      }
+
+      // Promote unique-per-row ID columns (e.g. arbitrary CSV index columns whose
+      // values are >= 90% unique across rows) before subject FD checks.
+      const remainingAfterRowId: Array<{ col: string; idx: number }> = [];
+      for (const entry of remainingForSubjCheck) {
+        const card = toInt(cardRow[`card_${entry.idx}`]);
+        const isUniqueRowId =
+          nonSentinelRows >= 20 && card >= nonSentinelRows * 0.9;
+        if (isUniqueRowId) {
+          alreadyPromotedIdx.add(entry.idx);
+        } else {
+          remainingAfterRowId.push(entry);
+        }
+      }
+
+      // When a subject column is configured, check whether any remaining varying
+      // column is functionally determined by `subjectColumn` (forward FD, case- and
+      // whitespace-normalized, e.g. `species_code`, `common_name`, `class`, `family`)
+      // OR uniquely determines `subjectColumn` (reverse FD, e.g. a scientific-name
+      // synonym column with spelling variants like `Species Name` -> `Common_Name`).
+      let subjectFdRow: Record<string, unknown> = {};
+      const reverseSubjectSynonymIdx = new Set<number>();
+      if (subjectColumn && remainingAfterRowId.length > 0) {
+        const qSubj = quoteIdent(subjectColumn);
+        const fdInner = remainingAfterRowId.map(({ col, idx }) => {
+          const q = quoteIdent(col);
+          const colType = columnTypes.get(col) || "";
+          const normExpr = /CHAR|TEXT|STRING/i.test(colType)
+            ? `NULLIF(LOWER(TRIM(CAST(${q} AS VARCHAR))), '')`
+            : q;
+          return `(MIN(${normExpr}) IS DISTINCT FROM MAX(${normExpr})) AS sfd_multi_${idx}`;
+        });
+        const fdOuter = remainingAfterRowId.map(
           ({ idx }) =>
             `AVG(CASE WHEN sfd_multi_${idx} THEN 1.0 ELSE 0.0 END)::DOUBLE AS sfd_vary_frac_${idx}`,
         );
@@ -785,6 +954,40 @@ export async function buildV2SourcePipeline(
            )`,
         );
         subjectFdRow = fdRes[0] || {};
+        const totalSubjectsForRev = toInt(subjectFdRow.total_subjects);
+
+        if (totalSubjectsForRev >= 3) {
+          for (const { col, idx } of remainingAfterRowId) {
+            const varyFrac = Number(subjectFdRow[`sfd_vary_frac_${idx}`] ?? 1);
+            if (varyFrac <= 0.05) continue;
+            const card = toInt(cardRow[`card_${idx}`]);
+            // A taxonomic/subject synonym column has at least half as many distinct
+            // values as subjects (and at least 3), ruling out low-cardinality survey
+            // strata like `level` (`BOT`/`MID`/`CAN`) or `method_code`.
+            if (card < 3 || card < totalSubjectsForRev * 0.5 || card > 50_000) {
+              continue;
+            }
+            const q = quoteIdent(col);
+            const revRes = await all<{ total_vals: number; multi_vals: number }>(
+              conn,
+              `SELECT
+                 COUNT(*)::BIGINT AS total_vals,
+                 COUNT(*) FILTER (WHERE is_multi)::BIGINT AS multi_vals
+               FROM (
+                 SELECT (MIN(${qSubj}) IS DISTINCT FROM MAX(${qSubj})) AS is_multi
+                 FROM _v2_cleaned
+                 WHERE NOT __is_null_sentinel AND NOT __is_zero_sentinel
+                   AND ${q} IS NOT NULL AND ${qSubj} IS NOT NULL
+                 GROUP BY ${q}
+               )`,
+            );
+            const totalVals = toInt(revRes[0]?.total_vals);
+            const multiVals = toInt(revRes[0]?.multi_vals);
+            if (totalVals >= 3 && multiVals / totalVals <= 0.05) {
+              reverseSubjectSynonymIdx.add(idx);
+            }
+          }
+        }
       }
       const totalSubjectsForFd = toInt(subjectFdRow.total_subjects);
 
@@ -792,13 +995,12 @@ export async function buildV2SourcePipeline(
       // if a remaining varying column varies within the same (rep_key, subject)
       // and has high distinct cardinality (> 50).
       let subjectVarRow: Record<string, unknown> = {};
-      let sparseCardRow: Record<string, unknown> = {};
-      if (zeroRows === 0 && subjectColumn && remainingForSubjCheck.length > 0) {
-        const svInner = remainingForSubjCheck.map(({ col, idx }) => {
+      if (zeroRows === 0 && subjectColumn && remainingAfterRowId.length > 0) {
+        const svInner = remainingAfterRowId.map(({ col, idx }) => {
           const q = quoteIdent(col);
           return `(MIN(${q}) IS DISTINCT FROM MAX(${q}) OR (COUNT(${q}) > 0 AND COUNT(${q}) < COUNT(*))) AS sv_${idx}`;
         });
-        const svOuter = remainingForSubjCheck.map(
+        const svOuter = remainingAfterRowId.map(
           ({ idx }) =>
             `COUNT(*) FILTER (WHERE sv_${idx})::BIGINT AS sv_cnt_${idx}`,
         );
@@ -813,20 +1015,11 @@ export async function buildV2SourcePipeline(
            )`,
         );
         subjectVarRow = svRes[0] || {};
-
-        const cardSelects = remainingForSubjCheck.map(
-          ({ col, idx }) => `COUNT(DISTINCT ${quoteIdent(col)})::BIGINT AS card_${idx}`,
-        );
-        const cardRes = await all<Record<string, unknown>>(
-          conn,
-          `SELECT ${cardSelects.join(", ")} FROM _v2_cleaned WHERE NOT __is_null_sentinel AND NOT __is_zero_sentinel`,
-        );
-        sparseCardRow = cardRes[0] || {};
       }
 
       for (let i = 0; i < varyingCandidates.length; i++) {
         const col = varyingCandidates[i];
-        const card = toInt(sparseCardRow[`card_${i}`]);
+        const card = toInt(cardRow[`card_${i}`]);
 
         const varyFracPerSubject = Number(
           subjectFdRow[`sfd_vary_frac_${i}`] ?? 1,
@@ -834,7 +1027,7 @@ export async function buildV2SourcePipeline(
         const isSubjectAttribute =
           subjectColumn !== null &&
           totalSubjectsForFd >= 3 &&
-          varyFracPerSubject <= 0.05;
+          (varyFracPerSubject <= 0.05 || reverseSubjectSynonymIdx.has(i));
 
         const variesWithinSubject =
           zeroRows === 0 &&
@@ -982,10 +1175,7 @@ export async function buildV2SourcePipeline(
     );
     allNullExcludedEvents = toInt(excludedEventsRes[0]?.all_null_cnt);
 
-    const replicateIdExpr =
-      replicateColumns.length === 0
-        ? `(ROW_NUMBER() OVER (ORDER BY ${eventOrderSql}) - 1)::INTEGER`
-        : `(DENSE_RANK() OVER (ORDER BY ${repOrderSql}) - 1)::INTEGER`;
+    const replicateIdExpr = `(DENSE_RANK() OVER (ORDER BY ${repOrderSql}) - 1)::INTEGER`;
 
     await run(
       conn,
@@ -1061,10 +1251,15 @@ export async function buildV2SourcePipeline(
   // Stage 7: Build `_v2_observations` (omitting `replicate_id`!)
   // -------------------------------------------------------------------------
   const obsColsSql = observationColumns.map(quoteIdent).join(", ");
-  const obsKeepWhere =
-    subjectColumn !== null
-      ? `NOT __is_zero_sentinel AND (__has_non_zero_val OR __is_mixed_zero_null)`
-      : `NOT __is_zero_sentinel AND __has_non_null_val`;
+  // Explicit zero rows can be folded into `surveyed.bin` when within-replicate
+  // aggregation is `sum` (adding 0 does not change the replicate sum). When
+  // `withinReplicateOp === "mean"`, dropping explicit 0 rows in a replicate
+  // that also has positive rows would bias the within-replicate average upward.
+  const canFoldExplicitZeros =
+    subjectColumn !== null && config.withinReplicateOp !== "mean";
+  const obsKeepWhere = canFoldExplicitZeros
+    ? `NOT __is_zero_sentinel AND (__has_non_zero_val OR __is_mixed_zero_null)`
+    : `NOT __is_zero_sentinel AND __has_non_null_val`;
 
   const obsOrderSql = subjectColumn
     ? `${quoteIdent(subjectColumn)} ASC NULLS LAST, event_id ASC`
@@ -1109,7 +1304,7 @@ export async function buildV2SourcePipeline(
        COUNT(*)::BIGINT AS retained_rows,
        COUNT(*) FILTER (WHERE ${obsKeepWhere})::BIGINT AS obs_count,
        ${
-         subjectColumn !== null
+         canFoldExplicitZeros
            ? `COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __is_explicit_zero AND NOT __is_mixed_zero_null)::BIGINT`
            : `0::BIGINT`
        } AS folded_zero_rows,
@@ -1227,6 +1422,8 @@ export async function buildV2SourcePipeline(
     eventColumns,
     observationColumns,
     withinEventVaryingSurveyColumns,
+    missingConfiguredColumns,
+    exclusionTypeMismatches,
     stats: {
       sourceRows,
       retainedRows,
@@ -2648,6 +2845,37 @@ export async function computeAuthoringCoverageSummary(
       details: {
         neverObservedSubjectCount,
         samples: sampleNever,
+      },
+    });
+  }
+
+  if (ctx.missingConfiguredColumns.length > 0) {
+    const uniqueMissing = Array.from(
+      new Set(ctx.missingConfiguredColumns.map((m) => m.column)),
+    );
+    warnings.push({
+      code: "MISSING_CONFIGURED_COLUMNS",
+      severity: "warning",
+      message: `${uniqueMissing.length} configured column(s) do not exist in this file (${uniqueMissing.slice(0, 5).join(", ")}${uniqueMissing.length > 5 ? ", …" : ""}) and were ignored. Check your column selections for typos or renamed headers.`,
+      details: {
+        columns: uniqueMissing,
+        entries: ctx.missingConfiguredColumns,
+      },
+    });
+  }
+
+  if (ctx.exclusionTypeMismatches.length > 0) {
+    const mismatchCols = Array.from(
+      new Set(ctx.exclusionTypeMismatches.map((m) => m.column)),
+    );
+    const sample = ctx.exclusionTypeMismatches[0];
+    warnings.push({
+      code: "EXCLUSION_TYPE_MISMATCH",
+      severity: "warning",
+      message: `Exclusion rule on numeric column "${sample.column}" (${sample.columnType}) includes non-numeric value(s) (${sample.invalidValues.slice(0, 5).join(", ")}${sample.invalidValues.length > 5 ? ", …" : ""}) that cannot match any rows.`,
+      details: {
+        columns: mismatchCols,
+        rules: ctx.exclusionTypeMismatches,
       },
     });
   }

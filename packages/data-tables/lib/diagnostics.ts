@@ -364,7 +364,9 @@ export type KnownAuthoringWarningCode =
   | "UNIFORM_SUBJECT_CHECKLIST"
   | "SUBJECTS_NEVER_OBSERVED"
   | "WITHIN_EVENT_VARYING_COLUMNS"
-  | "UNCONFIGURED_SENTINEL_CANDIDATES";
+  | "UNCONFIGURED_SENTINEL_CANDIDATES"
+  | "MISSING_CONFIGURED_COLUMNS"
+  | "EXCLUSION_TYPE_MISMATCH";
 
 /** Structured diagnostic notice surfaced in the admin Preview tab and persisted in `diagnostics.json`. */
 export interface AuthoringDiagnosticWarning {

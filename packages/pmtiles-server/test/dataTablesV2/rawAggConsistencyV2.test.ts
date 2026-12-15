@@ -706,4 +706,24 @@ describe("dataTablesV2 aggregate & raw/explain consistency", () => {
     expect(multiRes!.rangesFetched).toBe(1);
     expect(rangeReadCalls).toBe(2); // 1 coalesced range GET for all 3 slices!
   });
+
+  it("routes q.<col> filters on promoted observation columns to observations.parquet and still rejects unknown columns with 400", async () => {
+    // `sex` lives on observations.parquet (not events.parquet). A client sending
+    // `q.sex=MALE` (e.g. for a compiler-promoted observation column not listed in
+    // `observationDetailColumns`) must match `v.sex=MALE` identically in both
+    // `executeV2` and `executeRawV2`.
+    const viaQ = await runPair(
+      "column=count&groupBy=site&v.classcode=SPUL&q.sex=MALE&within=sum",
+    );
+    const viaV = await runPair(
+      "column=count&groupBy=site&v.classcode=SPUL&v.sex=MALE&within=sum",
+    );
+    expect(viaQ.agg.groups).toEqual(viaV.agg.groups);
+    expect(viaQ.raw.rows).toEqual(viaV.raw.rows);
+
+    // A genuinely nonexistent column must still fail with HTTP 400.
+    await expect(
+      runPair("column=count&groupBy=site&q.no_such_col=foo&within=sum"),
+    ).rejects.toMatchObject({ status: 400 });
+  });
 });

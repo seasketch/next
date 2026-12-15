@@ -1,6 +1,6 @@
 # Data Tables v1 vs v2 — comparison and proposed fixes
 
-Status: **review only**. This records what the office-machine comparison found and how to fix it. No compiler, query-engine, or schema change is included. Do not start those changes until this note has been checked.
+Status: **resolved locally (December 14, 2026)**. The original office-machine comparison is preserved below for history; see the [Post-Fix Resolution & Re-Verification](#post-fix-resolution--re-verification) section at the bottom and [independent-oracle-audit.md](independent-oracle-audit.md) for the implemented compiler fixes, California config updates, and 32-table verification results.
 
 Related: [implementation-plan.md](implementation-plan.md), [zero-populated-storage-and-query-analysis.md](zero-populated-storage-and-query-analysis.md).
 
@@ -130,3 +130,36 @@ After a recompile of the five tables in the first section, these should hold:
 - Fish Transects, Swath, and Point Contact: stay exact, including every species pooled.
 
 Reef Check all-species totals should stay on the v2 definition (sum within the survey, then mean across surveys) unless we deliberately keep a simple-mode "average the published rows" path. That is a product choice, separate from the replicate-id bug. Both engines rejecting `Amount` is a bad visualization column in the stored config, not a query-engine disagreement.
+
+---
+
+## Post-Fix Resolution & Re-Verification (December 14, 2026)
+
+All three compiler fixes proposed above — plus two additional hardening fixes identified in [independent-oracle-audit.md](independent-oracle-audit.md) — have been implemented in the codebase, and all 23 affected local California V2 tables have been updated and recompiled through `save_overlay_data_table_v2_config` (`rev = 2`, `#5` at `rev = 3`):
+
+### Codebase Fixes Implemented
+1. **`replicate_id` always uses `DENSE_RANK()` on the replicate key** (`packages/data-tables-handler/src/v2/sourcePipeline.ts`): Removed the `replicateColumns.length === 0` `ROW_NUMBER()` fallback in the non-summary branch.
+2. **Numeric exclusion & sentinel coercion** (`sourcePipeline.ts`): Numeric columns now parse finite numeric strings (e.g. `"-88"`) and compare via `TRY_CAST(col AS DOUBLE)` in both `exclusionConditionToSql` and `sentinelRuleToSql`.
+3. **Principled column partitioning + safe `q.<col>` filter routing** (`sourcePipeline.ts`, `packages/pmtiles-server/src/dataTablesV2/executeV2.ts`, `rawV2.ts`): Promotes row-index columns (`column00`, unique-per-row IDs), compound `*notes` columns (`lengthnotes`, `identificationnotes`), case/whitespace-variant subject FDs (`common_name`), and reverse-FD taxonomic synonyms (`Species Name`) to `observations.parquet` while preserving genuine sub-replicate strata (`level`, `method_code`). `normalizeV2QueryFilters` routes `q.<col>` filters on compiler-promoted observation columns to `observations.parquet` instead of returning HTTP 400.
+4. **`withinReplicateOp === "mean"` zero-folding guard** (`sourcePipeline.ts`): Preserves explicit `0` rows in `observations.parquet` when `withinReplicateOp === "mean"`.
+5. **Compile-time config diagnostics** (`packages/data-tables/lib/diagnostics.ts`, `sourcePipeline.ts`, `previewInsights.ts`): Added `MISSING_CONFIGURED_COLUMNS` and `EXCLUSION_TYPE_MISMATCH` warnings.
+
+### Live 32-Table Verification Results (`http://localhost:8788`)
+- **All 32 / 32 active California V2 tables (`88 / 88` scenario checks across `pooled_all`, `top_all`, and `sparse_all`) match the independent DuckDB oracle with `0` mismatches (`< 1e-6`).**
+- **`0` `MISSING_CONFIGURED_COLUMNS` warnings and `0` `EXCLUSION_TYPE_MISMATCH` warnings across all 32 `diagnostics.json` artifacts.**
+- **Spot-check verification against ground truth & live MARINe API (`marinedb.ucsc.edu`):**
+  - **#7 Vegetative Cover** (`Salicornia pacifica @ CC-MCS`): **`34.14%`** (`n = 154`, all `1,533` `-88.0` rows excluded; previously `4.32%`).
+  - **#8 & #9 Hook-and-Line** (`Gopher Rockfish @ BH26`): both **`1.1212`** (`n = 4` with `ID_Cell_per_Trip`, fixing the +33% rate-summing bug).
+  - **#13 Kelp Forest Fish Transects** (`SPUL @ SCAI_LOVERS_COVE`): **`3.333`** (`n = 24` on `survey_year`; previously doubled to `6.667`; `NO_ORG` hidden via `zero` sentinel; `level` untouched).
+  - **#16 Mid-Depth Biomass** (`Vermilion Rockfish @ Campus Point_SMCA_MPA`): **`0.4268`** (`n = 1`; `158` events = `158` reps; previously `0.071`).
+  - **#18 Reef Check Fish** (`Black Perch @ Macklyn Cove`): **`0.0625`** (`n = 4`, `142` non-null sites, `0` bogus OR/WA zero sites — Phase 0 baseline now **0 value diffs**).
+  - **#22 Reef Check Urchin Size** (`Red Urchin @ Crystal Cove`): **`256.0`** (`n = 2`; `509` events = `509` reps; previously `20.48`).
+  - **#26 Rocky Intertidal LTM Percent Cover** (`MYTCAL` with required filter `q.target_assemblage=mytilus`): `HOP = 85.24%`, `BML = 93.60%` — **exact match to MARINe live API**.
+  - **#27 Rocky Intertidal LTM Sea Stars** (`PISOCH @ ESP`): **`112.46`** (`n = 13`, `2,104` replicates; exact match to MARINe live API and pooled queries fixed).
+  - **#28 Sandy Beach Birds** (`WeGu @ Read`): **`68.33`** (`n = 18`; `648` events = `648` reps; previously `9.18`).
+  - **#29 Sandy Beach Kelp** (`luetkeana @ Asil`, synced to production's Dec 11 `excludedValues: {}`): **`456.44`** (`n = 25`; `769` events = `769` reps; previously `219.44`).
+  - **#31 Sandy Beach Fish (BRUVs)**: `events` reduced from `5,311 → 1,543` (`1:1` with replicates).
+  - **#32 Sandy Beach Fish (Seine)**: switched to `subject_column = "species_code"` with `NOSP` zero sentinel (`637` matched rows) and broken string `month` exclusion removed.
+
+Production rollout notes for all California config updates are recorded in [implementation-plan.md](implementation-plan.md) (Phase 7).
+

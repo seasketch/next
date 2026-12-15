@@ -55,6 +55,7 @@ describe("previewInsights", () => {
       "species"
     );
     expect(tabForWarningCode("NODATA_MATCHED_KEY_COLUMN")).toBe("cleaning");
+    expect(tabForWarningCode("EXCLUSION_TYPE_MISMATCH")).toBe("cleaning");
     // Fixed outside this modal, or not recognized.
     expect(tabForWarningCode("UNMATCHED_JOIN_KEYS")).toBeNull();
     expect(tabForWarningCode("SOMETHING_NEW")).toBeNull();

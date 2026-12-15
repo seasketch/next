@@ -7,6 +7,7 @@ import {
   evaluateReplicateOutcome,
   evaluateSurveyedReplicatesV2,
   finalizeAggregatedGroupsV2,
+  normalizeV2QueryFilters,
   scanActiveEventsV2,
   scanObservationsV2,
   toV2JsonValue,
@@ -63,18 +64,19 @@ export async function executeRawV2(
   options?: { includeWhen?: boolean },
 ): Promise<V2RawResult> {
   const includeWhen = options?.includeWhen ?? false;
-  const { query } = input;
+  const resolvedInput = normalizeV2QueryFilters(input);
+  const { query } = resolvedInput;
 
   const t0 = Date.now();
-  const eventsScan = await scanActiveEventsV2(input, {
+  const eventsScan = await scanActiveEventsV2(resolvedInput, {
     alwaysReadWhen: true,
   });
   const t1 = Date.now();
 
-  const surveyed = await evaluateSurveyedReplicatesV2(input, eventsScan);
+  const surveyed = await evaluateSurveyedReplicatesV2(resolvedInput, eventsScan);
   const t2 = Date.now();
 
-  const obs = await scanObservationsV2(input, eventsScan, surveyed);
+  const obs = await scanObservationsV2(resolvedInput, eventsScan, surveyed);
   const t3 = Date.now();
 
   // Compute per-replicate outcomes using the EXACT same function as `executeV2`.

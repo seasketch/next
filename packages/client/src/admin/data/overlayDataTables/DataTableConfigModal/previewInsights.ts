@@ -51,6 +51,7 @@ export function tabForWarningCode(code: string): ConfigTab | null {
     case "UNCONFIGURED_SENTINEL_CANDIDATES":
       return "species";
     case "NODATA_MATCHED_KEY_COLUMN":
+    case "EXCLUSION_TYPE_MISMATCH":
       return "cleaning";
     default:
       return null;

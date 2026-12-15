@@ -600,4 +600,364 @@ describe("Data Tables v2 DuckDB sourcePipeline, authoringCoverage & compileV2", 
       tmp.removeCallback();
     }
   });
+
+  it("assigns shared replicate_id via DENSE_RANK when additionalReplicateIdentifiers is empty and a survey column varies within a visit", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const parquetPath = path.join(tmp.name, "visit_level.parquet");
+      // 2 visits: (S1, 2022-05-01) and (S1, 2023-05-01).
+      // Each visit has 2 method_code values ("IP", "GSES") -> 4 events,
+      // but because additionalReplicateIdentifiers is [], replicate_id MUST
+      // group by (site, date) -> 2 replicates, NOT 4!
+      const csv = [
+        "site,date,method_code,species,count",
+        "S1,2022-05-01,IP,PISASTER,4",
+        "S1,2022-05-01,IP,KATHARINA,1",
+        "S1,2022-05-01,GSES,PISASTER,2",
+        "S1,2022-05-01,GSES,EVASTERIAS,1",
+        "S1,2023-05-01,IP,PISASTER,6",
+        "S1,2023-05-01,IP,KATHARINA,3",
+        "S1,2023-05-01,GSES,EVASTERIAS,5",
+        "S1,2023-05-01,GSES,KATHARINA,2",
+      ].join("\n");
+      await writeParquetFromCsv(
+        csv,
+        path.join(tmp.name, "visit_level.csv"),
+        parquetPath,
+      );
+
+      const outDir = path.join(tmp.name, "out");
+      const compiled = await compileV2ToDirectory({
+        sourceParquetPath: parquetPath,
+        config: {
+          joinColumn: "site",
+          overlayJoinColumn: "site",
+          visualizationColumns: ["count"],
+          subjectColumn: "species",
+          observationDetailColumns: [],
+          additionalReplicateIdentifiers: [],
+          withinReplicateOp: "sum",
+          zeroPopulationMode: "any_missing_subjects",
+          sentinelRules: [],
+          exclusionRules: [],
+          nodataValues: [],
+          temporal: {
+            version: 1,
+            granularity: "row",
+            nativeResolution: "day",
+            coverage: {
+              kind: "interval",
+              start: "2022-05-01",
+              end: "2023-05-01",
+              precision: "day",
+            },
+            mapping: {
+              type: "row",
+              startColumn: "_when_start",
+              endColumn: "_when_end",
+              sourceColumns: {
+                kind: "instant",
+                column: "date",
+                format: "iso",
+              },
+            },
+          },
+        },
+        tableName: "Visit Level Replicates",
+        revision: 1,
+        outputDir: outDir,
+      });
+
+      assert.equal(compiled.diagnostics.funnel.events, 4);
+      assert.equal(compiled.diagnostics.funnel.replicates, 2);
+
+      await withDuckDb(async (conn) => {
+        const repRows = await all<{ replicate_id: number; ev_cnt: number }>(
+          conn,
+          `SELECT replicate_id, COUNT(*)::INTEGER AS ev_cnt
+           FROM read_parquet('${compiled.eventsParquetPath}')
+           GROUP BY replicate_id
+           ORDER BY replicate_id`,
+        );
+        assert.deepEqual(repRows, [
+          { replicate_id: 0, ev_cnt: 2 },
+          { replicate_id: 1, ev_cnt: 2 },
+        ]);
+      });
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("matches stringified numeric exclusion values on DOUBLE columns and warns on non-numeric exclusion values", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const parquetPath = path.join(tmp.name, "numeric_excl.parquet");
+      const csv = [
+        "site,month,species,estimatedcover",
+        "S1,1,SP_A,-88.0",
+        "S1,1,SP_B,12.5",
+        "S1,2,SP_A,25.0",
+        "S1,2,SP_B,-88.0",
+      ].join("\n");
+      await writeParquetFromCsv(
+        csv,
+        path.join(tmp.name, "numeric_excl.csv"),
+        parquetPath,
+      );
+
+      const summary = await handleAuthoringCoverage({
+        action: "authoringCoverage",
+        sourceParquetRemote: `file://${parquetPath}`,
+        config: {
+          joinColumn: "site",
+          overlayJoinColumn: "site",
+          visualizationColumns: ["estimatedcover"],
+          subjectColumn: "species",
+          observationDetailColumns: [],
+          additionalReplicateIdentifiers: ["month"],
+          withinReplicateOp: "sum",
+          zeroPopulationMode: "any_missing_subjects",
+          sentinelRules: [],
+          exclusionRules: [
+            {
+              id: "drop-neg88",
+              label: "Drop -88 sentinel cover",
+              conditions: [
+                { column: "estimatedcover", op: "in", values: ["-88"] },
+              ],
+            },
+            {
+              id: "bad-month-strings",
+              label: "Non-numeric months on BIGINT column",
+              conditions: [
+                { column: "month", op: "in", values: ["Aug", "Dec"] },
+              ],
+            },
+          ],
+          nodataValues: [],
+          temporal: null,
+        },
+      });
+
+      // Stringified "-88" MUST match DOUBLE -88.0 rows (2 rows dropped)!
+      assert.equal(summary.funnel.exclusions.totalDroppedRows, 2);
+      assert.equal(summary.funnel.exclusions.perRule[0].droppedRows, 2);
+      assert.equal(summary.funnel.exclusions.perRule[1].droppedRows, 0);
+      assert.equal(summary.funnel.retainedRows, 2);
+
+      // Non-numeric strings on BIGINT `month` emit EXCLUSION_TYPE_MISMATCH.
+      const mismatch = summary.warnings.find(
+        (w) => w.code === "EXCLUSION_TYPE_MISMATCH",
+      );
+      assert.ok(mismatch, "expected EXCLUSION_TYPE_MISMATCH warning");
+      assert.deepEqual(mismatch.details?.columns, ["month"]);
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("promotes row-index columns, compound *notes columns, case-variant FDs, and reverse-FD synonym columns to observations.parquet", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const parquetPath = path.join(tmp.name, "partition_cleanup.parquet");
+      // 30 rows across 3 visits; column00 is a 1..30 row index;
+      // lengthnotes / identificationnotes are compound notes columns;
+      // common_name has capitalization inconsistency ("kelp bass" vs "Kelp Bass");
+      // species_synonym has spelling typos per species (forward FD fails, reverse FD holds!).
+      const rows = [
+        "column00,site,year,species,common_name,species_synonym,lengthnotes,identificationnotes,count",
+      ];
+      let idx = 1;
+      for (const yr of [2021, 2022, 2023]) {
+        rows.push(
+          `${idx++},S1,${yr},SP_A,Kelp Bass,Paralabrax clathratus,ok,clear,4`,
+          `${idx++},S1,${yr},SP_A,kelp bass,Paralabrax clathratuss,note2,,2`,
+          `${idx++},S1,${yr},SP_B,Vermilion Rockfish,Sebastes miniatus,,good,5`,
+          `${idx++},S1,${yr},SP_B,Vermilion Rockfish,Sebastes minatus,fast,,1`,
+          `${idx++},S1,${yr},SP_C,California Sheephead,Semicossyphus pulcher,,,3`,
+          `${idx++},S1,${yr},SP_C,california sheephead,Semicossyphus pulcherr,juv,,2`,
+          `${idx++},S1,${yr},SP_D,Garibaldi,Hypsypops rubicundus,,,6`,
+          `${idx++},S1,${yr},SP_D,Garibaldi,Hypsypops rubicunduss,,,1`,
+        );
+      }
+      await writeParquetFromCsv(
+        rows.join("\n"),
+        path.join(tmp.name, "partition_cleanup.csv"),
+        parquetPath,
+      );
+
+      const outDir = path.join(tmp.name, "out");
+      const compiled = await compileV2ToDirectory({
+        sourceParquetPath: parquetPath,
+        config: {
+          joinColumn: "site",
+          overlayJoinColumn: "site",
+          visualizationColumns: ["count"],
+          subjectColumn: "species",
+          observationDetailColumns: [],
+          additionalReplicateIdentifiers: [],
+          withinReplicateOp: "sum",
+          zeroPopulationMode: "any_missing_subjects",
+          sentinelRules: [],
+          exclusionRules: [],
+          nodataValues: [],
+          temporal: {
+            version: 1,
+            granularity: "row",
+            nativeResolution: "year",
+            coverage: {
+              kind: "interval",
+              start: "2021",
+              end: "2023",
+              precision: "year",
+            },
+            mapping: {
+              type: "row",
+              startColumn: "_when_start",
+              endColumn: "_when_end",
+              sourceColumns: {
+                kind: "instant",
+                column: "year",
+                format: "year",
+              },
+            },
+          },
+        },
+        tableName: "Partition Cleanup",
+        revision: 1,
+        outputDir: outDir,
+      });
+
+      // Exactly 3 visits -> 3 events and 3 replicates (zero event bloat!).
+      assert.equal(compiled.diagnostics.funnel.events, 3);
+      assert.equal(compiled.diagnostics.funnel.replicates, 3);
+      assert.deepEqual(
+        compiled.diagnostics.replicates.withinEventVaryingSurveyColumns,
+        [],
+      );
+
+      await withDuckDb(async (conn) => {
+        const evCols = (
+          await all<{ column_name: string }>(
+            conn,
+            `DESCRIBE SELECT * FROM read_parquet('${compiled.eventsParquetPath}')`,
+          )
+        ).map((r) => r.column_name);
+        const obsCols = (
+          await all<{ column_name: string }>(
+            conn,
+            `DESCRIBE SELECT * FROM read_parquet('${compiled.observationsParquetPath}')`,
+          )
+        ).map((r) => r.column_name);
+        for (const col of [
+          "column00",
+          "common_name",
+          "species_synonym",
+          "lengthnotes",
+          "identificationnotes",
+        ]) {
+          assert.ok(!evCols.includes(col), `${col} should not be on events.parquet`);
+          assert.ok(obsCols.includes(col), `${col} should be on observations.parquet`);
+        }
+      });
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("preserves explicit zero rows in observations.parquet when withinReplicateOp is mean", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const parquetPath = path.join(tmp.name, "mean_zeros.parquet");
+      // Within replicate (S1, T1), SP_A has both 0 and 10 -> within-replicate mean MUST be 5,
+      // not 10, so the explicit 0 row must NOT be folded away!
+      const csv = [
+        "site,transect,species,cover",
+        "S1,T1,SP_A,0",
+        "S1,T1,SP_A,10",
+        "S1,T2,SP_A,0",
+      ].join("\n");
+      await writeParquetFromCsv(
+        csv,
+        path.join(tmp.name, "mean_zeros.csv"),
+        parquetPath,
+      );
+
+      const outDir = path.join(tmp.name, "out");
+      const compiled = await compileV2ToDirectory({
+        sourceParquetPath: parquetPath,
+        config: {
+          joinColumn: "site",
+          overlayJoinColumn: "site",
+          visualizationColumns: ["cover"],
+          subjectColumn: "species",
+          observationDetailColumns: [],
+          additionalReplicateIdentifiers: ["transect"],
+          withinReplicateOp: "mean",
+          zeroPopulationMode: "filtered_subjects_only",
+          sentinelRules: [],
+          exclusionRules: [],
+          nodataValues: [],
+          temporal: null,
+        },
+        tableName: "Mean Explicit Zeros",
+        revision: 1,
+        outputDir: outDir,
+      });
+
+      assert.equal(compiled.diagnostics.funnel.foldedZeroRows, 0);
+      assert.equal(compiled.diagnostics.funnel.observations, 3);
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("emits MISSING_CONFIGURED_COLUMNS warning when config references nonexistent columns", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const parquetPath = path.join(tmp.name, "missing_cols.parquet");
+      const csv = [
+        "site,Transect_n,species,Size_cm,Count",
+        "S1,1,SP_A,10,4",
+        "S1,2,SP_A,12,6",
+      ].join("\n");
+      await writeParquetFromCsv(
+        csv,
+        path.join(tmp.name, "missing_cols.csv"),
+        parquetPath,
+      );
+
+      const summary = await handleAuthoringCoverage({
+        action: "authoringCoverage",
+        sourceParquetRemote: `file://${parquetPath}`,
+        config: {
+          joinColumn: "site",
+          overlayJoinColumn: "site",
+          visualizationColumns: ["Count", "Amount"],
+          subjectColumn: "species",
+          observationDetailColumns: ["Size_cm", "Sex_Age"],
+          additionalReplicateIdentifiers: ["Transect"],
+          requiredFilterColumns: ["Size_bin_cm"],
+          withinReplicateOp: "sum",
+          zeroPopulationMode: "any_missing_subjects",
+          sentinelRules: [],
+          exclusionRules: [],
+          nodataValues: [],
+          temporal: null,
+        },
+      });
+
+      const missing = summary.warnings.find(
+        (w) => w.code === "MISSING_CONFIGURED_COLUMNS",
+      );
+      assert.ok(missing, "expected MISSING_CONFIGURED_COLUMNS warning");
+      assert.deepEqual(
+        new Set(missing.details?.columns as string[]),
+        new Set(["Amount", "Sex_Age", "Transect", "Size_bin_cm"]),
+      );
+    } finally {
+      tmp.removeCallback();
+    }
+  });
 });
