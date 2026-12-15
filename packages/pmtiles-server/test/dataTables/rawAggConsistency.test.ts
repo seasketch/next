@@ -440,4 +440,46 @@ describe("raw-row output for the QA/QC rows modal", () => {
       }
     }
   });
+
+  it("keeps string filters consistent between raw and agg for SQL nulls, literal 'null', and regex metacharacters", async () => {
+    const buf = parquetWriteBuffer({
+      columnData: [
+        { name: "site", data: ["A", "A", "A", "B", "B"], type: "STRING" },
+        {
+          name: "label",
+          data: [null, "null", "foo.bar[0]+(x)", "fooXbar", null],
+          type: "STRING",
+        },
+        { name: "val", data: [10, 20, 30, 40, 50], type: "DOUBLE" },
+      ],
+    });
+    const file = asyncBufferFromArrayBuffer(buf);
+    const meta = await parquetMetadataAsync(file);
+
+    for (const qs of [
+      "q.label=null",
+      "q.label=eq.null",
+      "q.label=neq.null",
+      `q.label=${encodeURIComponent("eq.foo.bar[0]+(x)")}`,
+      `q.label=${encodeURIComponent('in.(null,"foo.bar[0]+(x)")')}`,
+    ]) {
+      const raw = await run(file, meta, `${qs}&limit=100`);
+      const agg = await run(file, meta, `op=count,sum&column=val&${qs}`);
+      const expected = recompute(raw.result.rows as Row[], "val");
+      expect(agg.result.rowsMatched).toBe(raw.result.rowsMatched);
+      const group = agg.result.groups?.[0] as Row | undefined;
+      if (expected.valueCount === 0) {
+        expect(group?.count ?? 0).toBe(0);
+      } else {
+        expect(group).toBeDefined();
+        expect(group!.count).toBe(expected.valueCount);
+        expect(group!.sum as number).toBeCloseTo(expected.sum, 6);
+      }
+    }
+
+    // Specifically ensure q.label=null matches ONLY the literal "null" row, never SQL null rows.
+    const literalNullRaw = await run(file, meta, "q.label=null&limit=100");
+    expect(literalNullRaw.result.rowsMatched).toBe(1);
+    expect((literalNullRaw.result.rows as Row[])[0].val).toBe(20);
+  });
 });

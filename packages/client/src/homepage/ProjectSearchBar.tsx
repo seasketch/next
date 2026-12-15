@@ -1,20 +1,8 @@
 /* eslint-disable i18next/no-literal-string */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useHistory } from "react-router-dom";
-import { gql, useQuery } from "@apollo/client";
 import { createPortal } from "react-dom";
-
-const PROJECT_SEARCH = gql`
-  query ProjectSearch($query: String!) {
-    searchProjects(query: $query) {
-      id
-      name
-      description
-      logoUrl
-      slug
-    }
-  }
-`;
+import { useProjectSearchQuery } from "../generated/graphql";
 
 export default function ProjectSearchBar() {
   const history = useHistory();
@@ -45,7 +33,7 @@ export default function ProjectSearchBar() {
     return () => clearTimeout(handle);
   }, [query]);
 
-  const { data, loading } = useQuery(PROJECT_SEARCH, {
+  const { data, loading } = useProjectSearchQuery({
     skip: debouncedQuery.length < 2,
     variables: { query: debouncedQuery },
     fetchPolicy: "cache-and-network",
