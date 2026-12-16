@@ -34,10 +34,32 @@ export type OrganismPreviewPayload = {
   includeLowConfidenceMatches?: boolean;
   valueCount: number;
   classifiedCount: number;
+  catalogCount?: number;
+  catalogClassifiedCount?: number;
   rows: OrganismCatalogRow[];
 };
 
 export type OrganismPreviewConfidenceFilter = "all" | "high" | "unresolved";
+
+export type OrganismPreviewFilter =
+  | OrganismPreviewConfidenceFilter
+  | "used"
+  | "missingFromTaxonTable"
+  | "notInDataTable";
+
+export interface TaxonTableMatchDiagnostics {
+  dataTableDistinctCount: number;
+  taxonTableDistinctCount: number;
+  taxonTableRowCount: number;
+  matchedCount: number;
+  missingFromTaxonTable: Array<{ value: string; occurrenceCount: number }>;
+  missingRowCount: number;
+  extraInTaxonTable: string[];
+  conflictingDuplicates: Array<{
+    code: string;
+    rowCount: number;
+  }>;
+}
 
 export function emptyOrganismForm(): OrganismEditorFormState {
   return {
@@ -67,7 +89,7 @@ export function formStateFromOrganism(
 
 export function configFromForm(
   form: OrganismEditorFormState,
-  options?: { classHeaders?: string[] }
+  options?: { classHeaders?: string[]; preserveClassJoinColumn?: boolean }
 ): DataTableOrganismConfig | null {
   if (!form.column.trim() || !isOrganismValueKind(form.valueKind)) {
     return null;
@@ -89,7 +111,10 @@ export function configFromForm(
     valueKind: form.valueKind,
     roles: form.roles,
   };
-  if (classHeaders.length > 0) {
+  if (
+    classHeaders.length > 0 ||
+    (options?.preserveClassJoinColumn && classJoinColumn.length > 0)
+  ) {
     config.classJoinColumn = classJoinColumn;
   }
   return config;
@@ -227,6 +252,22 @@ export function isOrganismPreviewPayload(
     typeof value.classifiedCount !== "number" ||
     !Number.isInteger(value.classifiedCount) ||
     value.classifiedCount < 0
+  ) {
+    return false;
+  }
+  if (
+    value.catalogCount !== undefined &&
+    (typeof value.catalogCount !== "number" ||
+      !Number.isInteger(value.catalogCount) ||
+      value.catalogCount < 0)
+  ) {
+    return false;
+  }
+  if (
+    value.catalogClassifiedCount !== undefined &&
+    (typeof value.catalogClassifiedCount !== "number" ||
+      !Number.isInteger(value.catalogClassifiedCount) ||
+      value.catalogClassifiedCount < 0)
   ) {
     return false;
   }
@@ -388,11 +429,76 @@ function classRowForValue(
   );
 }
 
+function buildJoinedRow(options: {
+  value: string;
+  occurrenceCount: number;
+  inDataTable: boolean;
+  classRow: Record<string, unknown> | undefined;
+  config: DataTableOrganismConfig;
+}): OrganismCatalogRow {
+  const { value, occurrenceCount, inDataTable, classRow, config } = options;
+  const scientificFromRole = firstRoleText(classRow, config, "scientificName");
+  const genusFromRole = taxonPart(firstRoleText(classRow, config, "genus"));
+  const species = taxonPart(firstRoleText(classRow, config, "species"));
+  const suppliedScientific =
+    scientificFromRole ||
+    (genusFromRole
+      ? species
+        ? `${genusFromRole} ${species}`
+        : genusFromRole
+      : null);
+  const scientific =
+    suppliedScientific ||
+    (config.valueKind === "scientificName" ? value : null);
+  const genus = genusFromRole || genusFromOrganismName(scientific);
+  const suppliedCommon = firstRoleText(classRow, config, "commonName");
+  const commonName =
+    suppliedCommon || (config.valueKind === "commonName" ? value : null);
+  let wormsAphiaId: number | null = null;
+  if (classRow) {
+    for (const column of columnsWithRole(config.roles, "wormsAphiaId")) {
+      const id = cellInt(cellFromRow(classRow, column));
+      if (id) {
+        wormsAphiaId = id;
+        break;
+      }
+    }
+  }
+  const description =
+    allRoleTexts(classRow, config, "description").join(" ") || null;
+  const commonNames = uniqueStrings([
+    commonName,
+    ...allRoleTexts(classRow, config, "commonName"),
+  ]);
+  const row: OrganismCatalogRow = {
+    value,
+    scientific_name: scientific,
+    common_name: commonName,
+    common_names: commonNames,
+    genus,
+    family: null,
+    ancestor_names: [],
+    description,
+    inat_taxon_id: null,
+    worms_aphia_id: wormsAphiaId,
+    search_text: "",
+    occurrence_count: occurrenceCount,
+    confidence: "unresolved",
+    in_data_table: inDataTable,
+    in_taxon_table: Boolean(classRow),
+    supplied_scientific_name: suppliedScientific,
+    supplied_common_name: suppliedCommon,
+  };
+  row.search_text = buildOrganismSearchText(row);
+  return row;
+}
+
 /** Class-table / identity-column join only. Does not call taxonomy APIs. */
 export function joinOrganismCatalogRows(options: {
   values: Array<{ value: string; occurrenceCount: number }>;
   classRows?: Array<Record<string, unknown>>;
   config: DataTableOrganismConfig;
+  includeExtraClassRows?: boolean;
 }): OrganismCatalogRow[] {
   const classRows = options.classRows || [];
   const headers = classRows[0] ? Object.keys(classRows[0]) : [];
@@ -403,68 +509,144 @@ export function joinOrganismCatalogRows(options: {
             header.toLowerCase() === options.config.classJoinColumn!.toLowerCase()
         ) || null
       : null;
-  return options.values.map((item) => {
+  const seenKeys = new Set<string>();
+  const rows: OrganismCatalogRow[] = options.values.map((item) => {
+    seenKeys.add(item.value.trim().toLowerCase());
     const classRow = classRowForValue(item.value, classRows, joinColumn);
-    const scientificFromRole = firstRoleText(
-      classRow,
-      options.config,
-      "scientificName"
-    );
-    const genusFromRole = taxonPart(
-      firstRoleText(classRow, options.config, "genus")
-    );
-    const species = taxonPart(
-      firstRoleText(classRow, options.config, "species")
-    );
-    const scientific =
-      scientificFromRole ||
-      (genusFromRole
-        ? species
-          ? `${genusFromRole} ${species}`
-          : genusFromRole
-        : null) ||
-      (options.config.valueKind === "scientificName" ? item.value : null);
-    const genus = genusFromRole || genusFromOrganismName(scientific);
-    const commonName =
-      firstRoleText(classRow, options.config, "commonName") ||
-      (options.config.valueKind === "commonName" ? item.value : null);
-    let wormsAphiaId: number | null = null;
-    if (classRow) {
-      for (const column of columnsWithRole(
-        options.config.roles,
-        "wormsAphiaId"
-      )) {
-        const id = cellInt(cellFromRow(classRow, column));
-        if (id) {
-          wormsAphiaId = id;
-          break;
-        }
-      }
-    }
-    const description =
-      allRoleTexts(classRow, options.config, "description").join(" ") || null;
-    const commonNames = uniqueStrings([
-      commonName,
-      ...allRoleTexts(classRow, options.config, "commonName"),
-    ]);
-    const row: OrganismCatalogRow = {
+    return buildJoinedRow({
       value: item.value,
-      scientific_name: scientific,
-      common_name: commonName,
-      common_names: commonNames,
-      genus,
-      family: null,
-      ancestor_names: [],
-      description,
-      inat_taxon_id: null,
-      worms_aphia_id: wormsAphiaId,
-      search_text: "",
-      occurrence_count: item.occurrenceCount,
-      confidence: "unresolved",
-    };
-    row.search_text = buildOrganismSearchText(row);
-    return row;
+      occurrenceCount: item.occurrenceCount,
+      inDataTable: true,
+      classRow,
+      config: options.config,
+    });
   });
+
+  if (options.includeExtraClassRows && joinColumn) {
+    const extraSeen = new Set<string>();
+    const extras: OrganismCatalogRow[] = [];
+    for (const classRow of classRows) {
+      const code = cellText(cellFromRow(classRow, joinColumn));
+      if (!code) continue;
+      const key = code.toLowerCase();
+      if (seenKeys.has(key) || extraSeen.has(key)) continue;
+      extraSeen.add(key);
+      extras.push(
+        buildJoinedRow({
+          value: code,
+          occurrenceCount: 0,
+          inDataTable: false,
+          classRow,
+          config: options.config,
+        })
+      );
+    }
+    extras.sort((a, b) =>
+      a.value.localeCompare(b.value, undefined, { numeric: true })
+    );
+    rows.push(...extras);
+  }
+
+  return rows;
+}
+
+/**
+ * Compute live matching diagnostics between the Data Table's distinct subject
+ * values and an uploaded Taxonomic Table CSV.
+ */
+export function computeTaxonTableMatchDiagnostics(options: {
+  distinctValues: Array<{ value: string; occurrenceCount: number }>;
+  classRows: Array<Record<string, string>>;
+  joinColumn: string;
+  roles: OrganismRoles;
+}): TaxonTableMatchDiagnostics | null {
+  const { distinctValues, classRows, joinColumn, roles } = options;
+  if (!joinColumn || classRows.length === 0) return null;
+
+  const headers = classRows[0] ? Object.keys(classRows[0]) : [];
+  const actualJoin = headers.find(
+    (h) => h.toLowerCase() === joinColumn.toLowerCase()
+  );
+  if (!actualJoin) return null;
+
+  const compareCols = headers.filter(
+    (h) => h !== actualJoin && rolesForColumn(roles, h).length > 0
+  );
+  const sigCols =
+    compareCols.length > 0
+      ? compareCols
+      : headers.filter((h) => h !== actualJoin);
+
+  const byKey = new Map<
+    string,
+    { code: string; count: number; signatures: Set<string> }
+  >();
+  for (const row of classRows) {
+    const code = cellText(cellFromRow(row, actualJoin));
+    if (!code) continue;
+    const key = code.toLowerCase();
+    const sig = sigCols
+      .map((col) => (cellText(cellFromRow(row, col)) || "").toLowerCase())
+      .join("\u0000");
+    const entry = byKey.get(key);
+    if (!entry) {
+      byKey.set(key, { code, count: 1, signatures: new Set([sig]) });
+    } else {
+      entry.count += 1;
+      entry.signatures.add(sig);
+    }
+  }
+
+  const dataKeys = new Set<string>();
+  let matchedCount = 0;
+  let missingRowCount = 0;
+  const missingFromTaxonTable: Array<{ value: string; occurrenceCount: number }> =
+    [];
+  for (const item of distinctValues) {
+    const trimmed = item.value.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    dataKeys.add(key);
+    if (byKey.has(key)) {
+      matchedCount += 1;
+    } else {
+      missingFromTaxonTable.push(item);
+      missingRowCount += item.occurrenceCount;
+    }
+  }
+  missingFromTaxonTable.sort(
+    (a, b) =>
+      b.occurrenceCount - a.occurrenceCount ||
+      a.value.localeCompare(b.value, undefined, { numeric: true })
+  );
+
+  const extraInTaxonTable: string[] = [];
+  const conflictingDuplicates: Array<{ code: string; rowCount: number }> = [];
+  for (const [key, entry] of byKey.entries()) {
+    if (!dataKeys.has(key)) {
+      extraInTaxonTable.push(entry.code);
+    }
+    if (entry.count > 1 && entry.signatures.size > 1) {
+      conflictingDuplicates.push({ code: entry.code, rowCount: entry.count });
+    }
+  }
+  extraInTaxonTable.sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true })
+  );
+  conflictingDuplicates.sort((a, b) =>
+    a.code.localeCompare(b.code, undefined, { numeric: true })
+  );
+
+  return {
+    dataTableDistinctCount: dataKeys.size,
+    taxonTableDistinctCount: byKey.size,
+    taxonTableRowCount: classRows.length,
+    matchedCount,
+    missingFromTaxonTable,
+    missingRowCount,
+    extraInTaxonTable,
+    conflictingDuplicates,
+  };
 }
 
 export function organismFormIsDirty(
@@ -536,6 +718,8 @@ export function organismPreviewSearchText(row: OrganismCatalogRow): string {
     row.value,
     row.scientific_name,
     row.common_name,
+    row.supplied_scientific_name,
+    row.supplied_common_name,
     ...(row.common_names || []),
     row.genus,
     row.family,
@@ -552,15 +736,27 @@ export function organismPreviewSearchText(row: OrganismCatalogRow): string {
 export function filterOrganismPreviewRows(
   rows: OrganismCatalogRow[],
   query: unknown,
-  confidence: OrganismPreviewConfidenceFilter = "all"
+  filter: OrganismPreviewFilter = "all"
 ): OrganismCatalogRow[] {
   const needle =
     typeof query === "string" ? query.trim().toLowerCase() : "";
   return rows.filter((row) => {
-    if (confidence === "high" && row.confidence !== "high") {
+    if (filter === "used" && row.in_data_table === false) {
       return false;
     }
-    if (confidence === "unresolved" && row.confidence === "high") {
+    if (filter === "high" && row.confidence !== "high") {
+      return false;
+    }
+    if (filter === "unresolved" && row.confidence === "high") {
+      return false;
+    }
+    if (
+      filter === "missingFromTaxonTable" &&
+      (row.in_data_table === false || row.in_taxon_table !== false)
+    ) {
+      return false;
+    }
+    if (filter === "notInDataTable" && row.in_data_table !== false) {
       return false;
     }
     if (!needle) return true;
@@ -643,7 +839,8 @@ export function organismJobProgressMessage(
   if (
     message === "downloading parquet" ||
     message === "downloading" ||
-    message === "downloading source parquet"
+    message === "downloading source parquet" ||
+    message === "reading distinct subjects"
   ) {
     return { kind: "key", key: "reading-table" };
   }
@@ -683,7 +880,12 @@ export function organismJobProgressMessage(
       total: match[3],
     };
   }
-  if (message === "writing catalog" || message === "committing v2 revision") {
+  if (
+    message === "writing catalog" ||
+    message === "committing v2 revision" ||
+    message === "uploading taxonomy catalog" ||
+    message === "committing taxonomy revision"
+  ) {
     return { kind: "key", key: "writing" };
   }
   return null;

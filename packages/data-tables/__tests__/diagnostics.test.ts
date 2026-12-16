@@ -150,6 +150,36 @@ describe("diagnostics type guards", () => {
     assert.equal(
       isAuthoringCoverageSummary({
         ...summary,
+        timeline: {
+          ...summary.timeline,
+          nativeHistogram: { resolution: "day", buckets: [] },
+        },
+      }),
+      true
+    );
+    assert.equal(
+      isAuthoringCoverageSummary({
+        ...summary,
+        timeline: {
+          ...summary.timeline,
+          nativeHistogram: { resolution: "hour", buckets: [] },
+        },
+      }),
+      false
+    );
+    assert.equal(
+      isAuthoringCoverageSummary({
+        ...summary,
+        timeline: {
+          ...summary.timeline,
+          nativeHistogram: null,
+        },
+      }),
+      false
+    );
+    assert.equal(
+      isAuthoringCoverageSummary({
+        ...summary,
         siteMatrix: { ...summary.siteMatrix, orientation: "diagonal" },
       }),
       false

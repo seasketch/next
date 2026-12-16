@@ -74,6 +74,14 @@ describe("normalizeOrgQueryTableRef", () => {
     expect(
       normalizeOrgQueryTableRef(`/${TABLE_A}/organism-search.json`)
     ).toBe(TABLE_A);
+    expect(
+      normalizeOrgQueryTableRef(`/${TABLE_A}/taxon/3/organism-search.json`)
+    ).toBe(`${TABLE_A}/taxon/3`);
+    expect(
+      normalizeOrgQueryTableRef(
+        `https://uploads.seasketch.org/${TABLE_A}/taxon/12`
+      )
+    ).toBe(`${TABLE_A}/taxon/12`);
   });
 
   it("rejects null, traversal, and non-table paths", () => {

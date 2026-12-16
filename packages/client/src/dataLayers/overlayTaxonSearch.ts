@@ -15,9 +15,9 @@ export const OVERLAY_TAXON_SEARCH_LIMIT = 300;
 export const OVERLAY_TAXON_SEARCH_MIN_LENGTH = 2;
 
 const PUBLISHED_TABLE =
-  /^projects\/[^/]+\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/dataTables\/[^/]+(?:\/v2\/[1-9]\d*)?$/i;
+  /^projects\/[^/]+\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/dataTables\/[^/]+(?:\/(?:v2|taxon)\/[1-9]\d*)?$/i;
 const LEGACY_TABLE =
-  /^[^/]+\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/dataTables\/[^/]+(?:\/v2\/[1-9]\d*)?$/i;
+  /^[^/]+\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/dataTables\/[^/]+(?:\/(?:v2|taxon)\/[1-9]\d*)?$/i;
 
 export function isOrgQueryTablePrefix(prefix: string): boolean {
   return PUBLISHED_TABLE.test(prefix) || LEGACY_TABLE.test(prefix);
@@ -45,6 +45,7 @@ export type OverlayTaxonTable = {
   derivedProductVersion?: number | null;
   queryUrl?: string | null;
   queryV2Url?: string | null;
+  orgQueryUrl?: string | null;
   organism?: unknown;
   deletedAt?: string | null;
   replacedById?: number | null;
@@ -95,10 +96,24 @@ export function collectEnrichedDataTables(
       if (!table.stableId || table.deletedAt || table.replacedById) continue;
       if (table.derivedProductVersion === 0) continue;
       if (!isOrganismInfo(table.organism)) continue;
-      const activeUrl =
-        table.derivedProductVersion === 2 ? table.queryV2Url : table.queryUrl;
-      if (typeof activeUrl !== "string" || !activeUrl) continue;
-      const location = tableLocationFromQueryUrl(activeUrl);
+      let location: { origin: string; prefix: string } | null = null;
+      if (typeof table.orgQueryUrl === "string" && table.orgQueryUrl) {
+        try {
+          const parsed = new URL(table.orgQueryUrl);
+          const tablesParam = parsed.searchParams.get("tables");
+          if (tablesParam) {
+            location = { origin: parsed.origin, prefix: tablesParam };
+          }
+        } catch {
+          // fall back to query URL below
+        }
+      }
+      if (!location) {
+        const activeUrl =
+          table.derivedProductVersion === 2 ? table.queryV2Url : table.queryUrl;
+        if (typeof activeUrl !== "string" || !activeUrl) continue;
+        location = tableLocationFromQueryUrl(activeUrl);
+      }
       if (!location || !isOrgQueryTablePrefix(location.prefix)) continue;
       const folders = folderLabels(item, byStableId);
       entries.push({

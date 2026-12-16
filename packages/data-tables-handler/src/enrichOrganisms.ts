@@ -246,6 +246,12 @@ export async function enrichOrganismValues(options: {
   sourceRows?: Map<string, ClassTableRow>;
   config: DataTableOrganismConfig;
   clients: TaxonomyClients;
+  /**
+   * When true and `classRows` are provided, also classify every code from the
+   * Taxonomic Table CSV that is not present in `values` (marked with
+   * `in_data_table: false, in_taxon_table: true`).
+   */
+  includeExtraClassRows?: boolean;
   onProgress?: (update: TaxonomyResolveProgress) => Promise<void> | void;
 }): Promise<OrganismCatalogRow[]> {
   if (!isDataTableOrganismConfig(options.config)) {
@@ -254,29 +260,99 @@ export async function enrichOrganismValues(options: {
   const classRows = options.classRows || [];
   const headers = classRows[0] ? Object.keys(classRows[0]) : [];
   const joinColumn = classTableJoinColumn(options.config, headers);
+
+  // Build lookup map from lowercased join code -> first matching classRow.
+  const classRowByKey = new Map<string, ClassTableRow>();
+  const orderedClassCodes: Array<{ code: string; key: string; row: ClassTableRow }> = [];
+  if (joinColumn) {
+    for (const row of classRows) {
+      const code = cellText(cellFromRow(row, joinColumn));
+      if (!code) continue;
+      const key = code.toLowerCase();
+      if (!classRowByKey.has(key)) {
+        classRowByKey.set(key, row);
+        orderedClassCodes.push({ code, key, row });
+      }
+    }
+  }
+
+  type EnrichEntry = {
+    value: string;
+    occurrenceCount: number;
+    inDataTable: boolean;
+    inTaxonTable: boolean;
+    classRow?: ClassTableRow;
+    sourceRow?: ClassTableRow;
+  };
+
+  const entries: EnrichEntry[] = [];
+  const seenKeys = new Set<string>();
+  const hasTaxonTable = Boolean(joinColumn && classRows.length > 0);
+
+  for (const item of options.values) {
+    const key = item.value.trim().toLowerCase();
+    seenKeys.add(key);
+    const classRow = joinColumn ? classRowByKey.get(key) : undefined;
+    entries.push({
+      value: item.value,
+      occurrenceCount: item.occurrenceCount,
+      inDataTable: true,
+      inTaxonTable: Boolean(classRow),
+      classRow,
+      sourceRow: options.sourceRows?.get(item.value),
+    });
+  }
+
+  if (options.includeExtraClassRows && hasTaxonTable) {
+    for (const item of orderedClassCodes) {
+      if (seenKeys.has(item.key)) continue;
+      seenKeys.add(item.key);
+      entries.push({
+        value: item.code,
+        occurrenceCount: 0,
+        inDataTable: false,
+        inTaxonTable: true,
+        classRow: item.row,
+        sourceRow: undefined,
+      });
+    }
+  }
+
   const inputs: ResolveOrganismInput[] = [];
+  const suppliedByIndex: Array<{
+    scientificName: string | null;
+    commonName: string | null;
+    extraNames: string[];
+    genus: string | null;
+    wormsAphiaId: number | null;
+  }> = [];
   const descriptions: Array<string | null> = [];
   const resolveIndexes: number[] = [];
-  const resolvedByIndex = new Array(options.values.length).fill(null) as Array<
+  const resolvedByIndex = new Array(entries.length).fill(null) as Array<
     Awaited<ReturnType<typeof resolveOrganismTaxa>>[number] | null
   >;
 
-  for (let i = 0; i < options.values.length; i++) {
-    const item = options.values[i];
-    const classRow = classRowForValue(item.value, classRows, joinColumn);
-    const sourceRow = options.sourceRows?.get(item.value);
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
     const input = resolveInputFromValue(
-      item.value,
+      entry.value,
       options.config,
-      classRow,
-      sourceRow
+      entry.classRow,
+      entry.sourceRow
     );
+    suppliedByIndex[i] = {
+      scientificName: input.scientificName ?? null,
+      commonName: input.commonName ?? null,
+      extraNames: input.extraNames || [],
+      genus: input.genus ?? null,
+      wormsAphiaId: input.wormsAphiaId ?? null,
+    };
     descriptions[i] =
       allRoleTextsFromRows(
         options.config,
         "description",
-        classRow,
-        sourceRow
+        entry.classRow,
+        entry.sourceRow
       ).join(" ") || null;
     const hasTaxonSignal = Boolean(
       input.wormsAphiaId ||
@@ -304,9 +380,11 @@ export async function enrichOrganismValues(options: {
 
   // eslint-disable-next-line no-console
   console.log(
-    `[data-tables-handler] organism resolve ${inputs.length}/${options.values.length} values` +
+    `[data-tables-handler] organism resolve ${inputs.length}/${entries.length} values` +
       (joinColumn ? ` (class join ${joinColumn})` : " (no class join)"),
     {
+      inDataTable: entries.filter((e) => e.inDataTable).length,
+      extraTaxonRows: entries.filter((e) => !e.inDataTable).length,
       withAphiaId: inputs.filter((input) => input.wormsAphiaId).length,
       withScientificName: inputs.filter((input) => input.scientificName).length,
       withGenusSpecies: inputs.filter((input) => input.genus && input.species)
@@ -327,22 +405,39 @@ export async function enrichOrganismValues(options: {
     await options.onProgress({ phase: "wikidata", done: 1, total: 1 });
   }
 
-  const rows: OrganismCatalogRow[] = options.values.map((item, i) => {
+  const rows: OrganismCatalogRow[] = entries.map((entry, i) => {
     const resolved = resolvedByIndex[i]!;
+    const supplied = suppliedByIndex[i]!;
+    const scientificName = resolved.scientificName || supplied.scientificName;
+    const commonName = resolved.commonName || supplied.commonName;
+    const commonNames = uniqueStrings([
+      commonName,
+      ...(resolved.commonNames || []),
+      supplied.commonName,
+      ...supplied.extraNames,
+    ]);
     const row: OrganismCatalogRow = {
-      value: item.value,
-      scientific_name: resolved.scientificName,
-      common_name: resolved.commonName,
-      common_names: resolved.commonNames,
-      genus: resolved.genus,
+      value: entry.value,
+      scientific_name: scientificName,
+      common_name: commonName,
+      common_names: commonNames,
+      genus: resolved.genus || supplied.genus,
       family: resolved.family,
       ancestor_names: resolved.ancestorNames,
       description: descriptions[i],
       inat_taxon_id: resolved.inatTaxonId,
-      worms_aphia_id: resolved.wormsAphiaId,
+      worms_aphia_id: resolved.wormsAphiaId || supplied.wormsAphiaId,
       search_text: "",
-      occurrence_count: item.occurrenceCount,
+      occurrence_count: entry.occurrenceCount,
       confidence: resolved.confidence,
+      in_data_table: entry.inDataTable,
+      ...(hasTaxonTable ? { in_taxon_table: entry.inTaxonTable } : {}),
+      ...(supplied.scientificName
+        ? { supplied_scientific_name: supplied.scientificName }
+        : {}),
+      ...(supplied.commonName
+        ? { supplied_common_name: supplied.commonName }
+        : {}),
     };
     row.search_text = buildOrganismSearchText(row);
     return row;
@@ -355,7 +450,8 @@ export function serializeOrganismSearchIndex(
   column: string
 ): string {
   const mini = new MiniSearch(ORGANISM_SEARCH_INDEX_OPTIONS);
-  mini.addAll(rows.map((row) => catalogRowToSearchDocument(row, column)));
+  const searchableRows = rows.filter((row) => row.in_data_table !== false);
+  mini.addAll(searchableRows.map((row) => catalogRowToSearchDocument(row, column)));
   return JSON.stringify(mini);
 }
 

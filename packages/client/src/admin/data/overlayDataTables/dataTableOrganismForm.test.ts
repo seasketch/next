@@ -2,6 +2,7 @@ import { describe, expect, it } from "@jest/globals";
 import { OrganismCatalogRow } from "@seasketch/geostats-types";
 import {
   classTableJoinColumnName,
+  computeTaxonTableMatchDiagnostics,
   configFromForm,
   distinctValuesFromColumnStats,
   emptyOrganismForm,
@@ -438,5 +439,98 @@ describe("isOrganismPreviewPayload / filterOrganismPreviewRows", () => {
       filterOrganismPreviewRows(payload.rows, "", "unresolved")
     ).toEqual([payload.rows[1]]);
     expect(filterOrganismPreviewRows(payload.rows, "nope")).toEqual([]);
+  });
+
+  it("filters by catalog presence modes (used, missingFromTaxonTable, notInDataTable)", () => {
+    const usedMatched = row({
+      value: "SPUL",
+      in_data_table: true,
+      in_taxon_table: true,
+    });
+    const usedMissing = row({
+      value: "MYSTERY",
+      in_data_table: true,
+      in_taxon_table: false,
+      confidence: "unresolved",
+    });
+    const extraCsv = row({
+      value: "EXTRA_CSV",
+      in_data_table: false,
+      in_taxon_table: true,
+      occurrence_count: 0,
+    });
+    const mixed = [usedMatched, usedMissing, extraCsv];
+
+    expect(filterOrganismPreviewRows(mixed, "", "used")).toEqual([
+      usedMatched,
+      usedMissing,
+    ]);
+    expect(
+      filterOrganismPreviewRows(mixed, "", "missingFromTaxonTable")
+    ).toEqual([usedMissing]);
+    expect(filterOrganismPreviewRows(mixed, "", "notInDataTable")).toEqual([
+      extraCsv,
+    ]);
+    expect(filterOrganismPreviewRows(mixed, "", "all")).toEqual(mixed);
+  });
+});
+
+describe("computeTaxonTableMatchDiagnostics & includeExtraClassRows", () => {
+  it("reports matched, missing, extra, and conflicting duplicate codes", () => {
+    const diag = computeTaxonTableMatchDiagnostics({
+      distinctValues: [
+        { value: "SPUL", occurrenceCount: 15 },
+        { value: "MISS_A", occurrenceCount: 3 },
+        { value: "MISS_B", occurrenceCount: 10 },
+      ],
+      classRows: [
+        { classcode: "spul", Common_Name: "Sheephead" },
+        { classcode: "EXTRA1", Common_Name: "Kelp Bass" },
+        { classcode: "DUP_OK", Common_Name: "Garibaldi" },
+        { classcode: "DUP_OK", Common_Name: "Garibaldi" },
+        { classcode: "DUP_BAD", Common_Name: "Rockfish A" },
+        { classcode: "DUP_BAD", Common_Name: "Rockfish B" },
+      ],
+      joinColumn: "classcode",
+      roles: { Common_Name: "commonName" },
+    });
+    expect(diag).not.toBeNull();
+    expect(diag?.matchedCount).toBe(1);
+    expect(diag?.dataTableDistinctCount).toBe(3);
+    expect(diag?.missingRowCount).toBe(13);
+    expect(diag?.missingFromTaxonTable.map((m) => m.value)).toEqual([
+      "MISS_B",
+      "MISS_A",
+    ]);
+    expect(diag?.extraInTaxonTable).toEqual(["DUP_BAD", "DUP_OK", "EXTRA1"]);
+    expect(diag?.conflictingDuplicates).toEqual([
+      { code: "DUP_BAD", rowCount: 2 },
+    ]);
+  });
+
+  it("appends extra Taxonomic Table rows when includeExtraClassRows is true", () => {
+    const joined = joinOrganismCatalogRows({
+      values: [{ value: "SPUL", occurrenceCount: 4 }],
+      classRows: [
+        { classcode: "SPUL", Common_Name: "Sheephead" },
+        { classcode: "PCLA", Common_Name: "Kelp Bass" },
+      ],
+      config: {
+        column: "classcode",
+        valueKind: "code",
+        classJoinColumn: "classcode",
+        roles: { Common_Name: "commonName" },
+      },
+      includeExtraClassRows: true,
+    });
+    expect(joined).toHaveLength(2);
+    expect(joined[0].value).toBe("SPUL");
+    expect(joined[0].in_data_table).toBe(true);
+    expect(joined[0].in_taxon_table).toBe(true);
+    expect(joined[1].value).toBe("PCLA");
+    expect(joined[1].in_data_table).toBe(false);
+    expect(joined[1].in_taxon_table).toBe(true);
+    expect(joined[1].occurrence_count).toBe(0);
+    expect(joined[1].supplied_common_name).toBe("Kelp Bass");
   });
 });

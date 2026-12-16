@@ -342,6 +342,48 @@ export function buildTaxonSourceRemote(
 }
 
 /**
+ * Preserved original Taxonomic Table CSV for admin download and re-mapping:
+ * `projects/{slug}/public/{sourceUuid}/dataTables/{stableId}/taxon/original/{filename}`
+ */
+export function buildTaxonSourceCsvRemote(
+  slug: string,
+  sourceUuid: string,
+  stableId: string,
+  filename: string,
+) {
+  const bucket = resolveTilesBucket();
+  if (!sourceUuid || !stableId) {
+    throw new Error("sourceUuid and stableId are required for taxon CSV remote");
+  }
+  const safeName = storedCsvObjectName(filename);
+  const key = `projects/${slug}/public/${sourceUuid}/dataTables/${stableId}/taxon/original/${safeName}`;
+  return { remote: `r2://${bucket}/${key}`, key, bucket, filename: safeName };
+}
+
+/**
+ * Immutable independent taxonomy product revision directory (or a file inside it):
+ * `projects/{slug}/public/{sourceUuid}/dataTables/{stableId}/taxon/{revision}[/{filename}]`
+ */
+export function buildTaxonProductRemote(
+  slug: string,
+  sourceUuid: string,
+  stableId: string,
+  revision: number,
+  filename?: string,
+) {
+  const bucket = resolveTilesBucket();
+  if (!sourceUuid || !stableId) {
+    throw new Error("sourceUuid and stableId are required for taxon product remote");
+  }
+  if (!Number.isInteger(revision) || revision <= 0) {
+    throw new Error(`Invalid taxon product revision: ${revision}`);
+  }
+  const baseKey = `projects/${slug}/public/${sourceUuid}/dataTables/${stableId}/taxon/${revision}`;
+  const key = filename ? `${baseKey}/${filename}` : baseKey;
+  return { remote: `r2://${bucket}/${key}`, key, bucket };
+}
+
+/**
  * Fetch ETag / ContentLength metadata for an R2 object without downloading its body.
  * Returns `null` if the object does not exist.
  */
@@ -376,8 +418,8 @@ export async function headR2Object(
 }
 
 /**
- * Recursively deletes every R2 object under a `v2/{rev}` directory prefix.
- * Refuses to run unless the prefix ends in `/v2/<positive-int>` as a safety rail.
+ * Recursively deletes every R2 object under a `v2/{rev}` or `taxon/{rev}` directory prefix.
+ * Refuses to run unless the prefix ends in `/v2/<positive-int>` or `/taxon/<positive-int>` as a safety rail.
  */
 export async function deleteR2Prefix(prefixRemote: string): Promise<number> {
   if (!/^r2:\/\//.test(prefixRemote)) {
@@ -385,7 +427,7 @@ export async function deleteR2Prefix(prefixRemote: string): Promise<number> {
   }
   assertOwned(prefixRemote);
   const normalized = prefixRemote.replace(/\/+$/, "");
-  if (!/\/v2\/[1-9][0-9]*$/.test(normalized)) {
+  if (!/\/(?:v2|taxon)\/[1-9][0-9]*$/.test(normalized)) {
     throw new Error(
       `Refusing to delete non-revision prefix: ${prefixRemote}`,
     );

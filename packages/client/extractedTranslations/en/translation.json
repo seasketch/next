@@ -1,4 +1,10 @@
 {
+  "Loading WoRMS classification ({{done}}/{{total}})…": "Loading WoRMS classification ({{done}}/{{total}})…",
+  "Looking up WoRMS ids ({{done}}/{{total}})…": "Looking up WoRMS ids ({{done}}/{{total}})…",
+  "Looking up taxa ({{done}}/{{total}})…": "Looking up taxa ({{done}}/{{total}})…",
+  "Looking up {{phase}} ({{done}}/{{total}})…": "Looking up {{phase}} ({{done}}/{{total}})…",
+  "Matching iNaturalist ids ({{done}}/{{total}})…": "Matching iNaturalist ids ({{done}}/{{total}})…",
+  "Matching scientific names ({{done}}/{{total}})…": "Matching scientific names ({{done}}/{{total}})…",
   "camera": "camera",
   "quadrat": "quadrat",
   "replicate": "replicate",

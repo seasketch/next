@@ -34,6 +34,10 @@ ALTER TABLE public.overlay_data_tables
   ADD COLUMN IF NOT EXISTS derived_product_revision integer DEFAULT 0 NOT NULL,
   ADD COLUMN IF NOT EXISTS derived_product_remote text,
   ADD COLUMN IF NOT EXISTS taxon_source_remote text,
+  ADD COLUMN IF NOT EXISTS taxon_source_filename text,
+  ADD COLUMN IF NOT EXISTS taxon_source_csv_remote text,
+  ADD COLUMN IF NOT EXISTS taxon_product_revision integer DEFAULT 0 NOT NULL,
+  ADD COLUMN IF NOT EXISTS taxon_product_remote text,
   ADD COLUMN IF NOT EXISTS within_replicate_op public.overlay_data_table_within_replicate_op DEFAULT 'sum' NOT NULL,
   ADD COLUMN IF NOT EXISTS zero_population_mode public.overlay_data_table_zero_population_mode DEFAULT 'any_missing_subjects' NOT NULL,
   ADD COLUMN IF NOT EXISTS sentinel_rules jsonb DEFAULT '[]'::jsonb NOT NULL,
@@ -53,6 +57,12 @@ BEGIN
     ALTER TABLE public.overlay_data_tables
       ADD CONSTRAINT overlay_data_tables_derived_product_revision_check CHECK (derived_product_revision >= 0);
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'overlay_data_tables_taxon_product_revision_check'
+  ) THEN
+    ALTER TABLE public.overlay_data_tables
+      ADD CONSTRAINT overlay_data_tables_taxon_product_revision_check CHECK (taxon_product_revision >= 0);
+  END IF;
 END $$;
 
 COMMENT ON COLUMN public.overlay_data_tables.derived_product_version IS
@@ -65,7 +75,19 @@ COMMENT ON COLUMN public.overlay_data_tables.derived_product_remote IS
   'R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/v2/<rev>) holding the active v2 compiled artifacts (events.parquet, observations.parquet, surveyed.bin, column-stats.json, diagnostics.json, and optional organism sidecars). Null for v1 tables.';
 
 COMMENT ON COLUMN public.overlay_data_tables.taxon_source_remote IS
-  'R2 object URI for the persisted normalized taxonomy lookup table (taxon/taxon-source.parquet) joined against subject_column during v2 compiles. Managed independently of observation table reprocessing.';
+  'R2 object URI for the persisted normalized taxonomy lookup table (taxon/taxon-source.parquet). Managed independently of observation table reprocessing.';
+
+COMMENT ON COLUMN public.overlay_data_tables.taxon_source_filename IS
+  'Original uploaded filename of the Taxonomic Table CSV (e.g. MLPA_kelpforest_taxon_table.10.csv) preserved for admin display and download.';
+
+COMMENT ON COLUMN public.overlay_data_tables.taxon_source_csv_remote IS
+  'R2 object URI for the preserved original Taxonomic Table CSV (taxon/original/<filename>) so admins can download or edit column assignments without re-uploading.';
+
+COMMENT ON COLUMN public.overlay_data_tables.taxon_product_revision IS
+  'Monotonic revision for independent taxonomy products (0 until first standalone classification). Incremented on each classification run so published copies keep referencing their immutable taxon/<rev>/ prefix.';
+
+COMMENT ON COLUMN public.overlay_data_tables.taxon_product_remote IS
+  'R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/taxon/<rev>) holding independent taxonomy sidecars (organism-catalog.parquet, organism-search.json, organism-preview.json).';
 
 COMMENT ON COLUMN public.overlay_data_tables.within_replicate_op IS
   'v2 within-replicate aggregation operation (sum or mean). Across-replicate aggregation is always mean.';
@@ -300,6 +322,10 @@ begin
     derived_product_revision,
     derived_product_remote,
     taxon_source_remote,
+    taxon_source_filename,
+    taxon_source_csv_remote,
+    taxon_product_revision,
+    taxon_product_remote,
     within_replicate_op,
     zero_population_mode,
     sentinel_rules,
@@ -345,6 +371,10 @@ begin
     odt.derived_product_revision,
     odt.derived_product_remote,
     odt.taxon_source_remote,
+    odt.taxon_source_filename,
+    odt.taxon_source_csv_remote,
+    odt.taxon_product_revision,
+    odt.taxon_product_remote,
     odt.within_replicate_op,
     odt.zero_population_mode,
     odt.sentinel_rules,
@@ -440,6 +470,10 @@ begin
     derived_product_revision,
     derived_product_remote,
     taxon_source_remote,
+    taxon_source_filename,
+    taxon_source_csv_remote,
+    taxon_product_revision,
+    taxon_product_remote,
     within_replicate_op,
     zero_population_mode,
     sentinel_rules,
@@ -487,6 +521,10 @@ begin
     odt.derived_product_revision,
     odt.derived_product_remote,
     odt.taxon_source_remote,
+    odt.taxon_source_filename,
+    odt.taxon_source_csv_remote,
+    odt.taxon_product_revision,
+    odt.taxon_product_remote,
     odt.within_replicate_op,
     odt.zero_population_mode,
     odt.sentinel_rules,
@@ -566,6 +604,10 @@ AS $$
         'derived_product_revision', odt.derived_product_revision,
         'derived_product_remote', odt.derived_product_remote,
         'taxon_source_remote', odt.taxon_source_remote,
+        'taxon_source_filename', odt.taxon_source_filename,
+        'taxon_source_csv_remote', odt.taxon_source_csv_remote,
+        'taxon_product_revision', odt.taxon_product_revision,
+        'taxon_product_remote', odt.taxon_product_remote,
         'within_replicate_op', odt.within_replicate_op,
         'zero_population_mode', odt.zero_population_mode,
         'sentinel_rules', odt.sentinel_rules,
@@ -711,6 +753,10 @@ begin
     derived_product_revision,
     derived_product_remote,
     taxon_source_remote,
+    taxon_source_filename,
+    taxon_source_csv_remote,
+    taxon_product_revision,
+    taxon_product_remote,
     within_replicate_op,
     zero_population_mode,
     sentinel_rules,
@@ -764,6 +810,10 @@ begin
     0,
     null,
     old_row.taxon_source_remote,
+    old_row.taxon_source_filename,
+    old_row.taxon_source_csv_remote,
+    coalesce(old_row.taxon_product_revision, 0),
+    old_row.taxon_product_remote,
     coalesce(old_row.within_replicate_op, 'sum'::public.overlay_data_table_within_replicate_op),
     coalesce(old_row.zero_population_mode, 'any_missing_subjects'::public.overlay_data_table_zero_population_mode),
     coalesce(old_row.sentinel_rules, '[]'::jsonb),
@@ -2243,6 +2293,11 @@ begin
     v_organism := coalesce(
       p_organism,
       case
+        when nullif(btrim(coalesce(v_cfg->>'subjectColumn', '')), '') is null then null
+        when v_old.taxon_product_remote is not null
+             and v_old.organism is not null
+             and v_old.organism->>'column' = nullif(btrim(coalesce(v_cfg->>'subjectColumn', '')), '')
+          then v_old.organism
         when v_cfg->'organism' is null or v_cfg->'organism' = 'null'::jsonb then null
         else v_cfg->'organism'
       end
@@ -2495,6 +2550,7 @@ begin
       'kind', 'taxon_source',
       'tableId', tbl.id,
       'stableId', tbl.stable_id,
+      'targetTaxonRevision', tbl.taxon_product_revision + 1,
       'joinColumn', tbl.join_column,
       'overlayJoinColumn', tbl.overlay_join_column,
       'name', tbl.name
@@ -2614,6 +2670,271 @@ COMMENT ON FUNCTION public.complete_overlay_data_table_taxon_source(
   uuid, text, jsonb
 ) IS '@omit';
 
+CREATE OR REPLACE FUNCTION public.classify_overlay_data_table_taxa(
+  table_id integer,
+  organism_config jsonb,
+  keep_existing_taxon_source boolean DEFAULT true
+) RETURNS public.overlay_data_table_uploads
+  LANGUAGE plpgsql SECURITY DEFINER
+  SET search_path TO 'public', 'pg_temp'
+AS $$
+declare
+  upload overlay_data_table_uploads;
+  job project_background_jobs;
+  tbl overlay_data_tables;
+  pid int;
+  geostats jsonb;
+  join_col text;
+  enabled boolean;
+  target_rev integer;
+begin
+  select * into tbl
+  from overlay_data_tables
+  where id = table_id
+    and deleted_at is null;
+  if tbl is null then
+    raise exception 'Data table not found or not active';
+  end if;
+
+  select project_id, enable_data_tables, data_table_join_column
+    into pid, enabled, join_col
+  from table_of_contents_items
+  where id = tbl.table_of_contents_item_id
+    and is_draft = true
+    and is_folder = false;
+  if pid is null then
+    raise exception 'Can only classify taxa on draft data tables';
+  end if;
+  if not session_is_admin(pid) then
+    raise exception 'permission denied';
+  end if;
+  if not coalesce(enabled, false) then
+    raise exception 'Data tables are not enabled for this layer';
+  end if;
+  if organism_config is null or jsonb_typeof(organism_config) <> 'object' then
+    raise exception 'organism_config must be an object';
+  end if;
+  if nullif(btrim(coalesce(organism_config->>'column', '')), '') is null then
+    raise exception 'organism_config.column is required';
+  end if;
+
+  select ds.geostats into geostats
+  from table_of_contents_items toc
+  inner join data_layers dl on dl.id = toc.data_layer_id
+  inner join data_sources ds on ds.id = dl.data_source_id
+  where toc.id = tbl.table_of_contents_item_id;
+  if geostats is null then
+    raise exception 'Overlay layer has no geostats';
+  end if;
+
+  if exists (
+    select 1
+    from overlay_data_table_uploads odtu
+    inner join project_background_jobs pbj on pbj.id = odtu.project_background_job_id
+    where (
+      odtu.replace_overlay_data_table_id = tbl.id
+      or odtu.reprocess_of_overlay_data_table_id = tbl.id
+    )
+      and pbj.state in ('queued', 'running')
+  ) then
+    raise exception 'There is already an active upload or compile job for this data table';
+  end if;
+
+  target_rev := tbl.taxon_product_revision + 1;
+
+  insert into project_background_jobs (
+    project_id,
+    title,
+    user_id,
+    type,
+    timeout_at
+  ) values (
+    pid,
+    'Classify taxa ' || tbl.name,
+    nullif(current_setting('session.user_id', true), '')::integer,
+    'data_table_upload',
+    timezone('utc', now()) + interval '15 minutes'
+  ) returning * into job;
+
+  insert into overlay_data_table_uploads (
+    project_background_job_id,
+    table_of_contents_item_id,
+    filename,
+    content_type,
+    processing_options,
+    overlay_geostats,
+    overlay_join_column,
+    replace_overlay_data_table_id,
+    reprocess_of_overlay_data_table_id,
+    organism_config
+  ) values (
+    job.id,
+    tbl.table_of_contents_item_id,
+    'classify-taxa-' || tbl.stable_id::text || '-r' || target_rev::text || '.json',
+    'application/json',
+    jsonb_build_object(
+      'kind', 'classify_taxa',
+      'tableId', tbl.id,
+      'stableId', tbl.stable_id,
+      'targetTaxonRevision', target_rev,
+      'keepExistingTaxonSource', coalesce(keep_existing_taxon_source, true),
+      'joinColumn', tbl.join_column,
+      'overlayJoinColumn', tbl.overlay_join_column,
+      'name', tbl.name
+    ),
+    geostats,
+    coalesce(join_col, tbl.overlay_join_column),
+    tbl.id,
+    tbl.id,
+    organism_config
+  ) returning * into upload;
+
+  update project_background_jobs
+  set state = 'running',
+      progress_message = 'queued',
+      started_at = now(),
+      timeout_at = timezone('utc', now()) + interval '15 minutes'
+  where id = job.id;
+
+  perform graphile_worker.add_job(
+    'processDataTableUpload',
+    json_build_object('jobId', job.id),
+    max_attempts := 1
+  );
+
+  return upload;
+end;
+$$;
+
+COMMENT ON FUNCTION public.classify_overlay_data_table_taxa(
+  integer, jsonb, boolean
+) IS 'Admin-only. Enqueues a standalone taxonomy classification job for a draft data table without recompiling observation products.';
+
+GRANT ALL ON FUNCTION public.classify_overlay_data_table_taxa(
+  integer, jsonb, boolean
+) TO seasketch_user;
+
+CREATE OR REPLACE FUNCTION public.complete_overlay_data_table_taxon_classification(
+  job_id uuid,
+  p_taxon_product_revision integer,
+  p_taxon_product_remote text,
+  p_organism jsonb,
+  p_update_taxon_source boolean DEFAULT false,
+  p_taxon_source_remote text DEFAULT NULL,
+  p_taxon_source_csv_remote text DEFAULT NULL,
+  p_taxon_source_filename text DEFAULT NULL
+) RETURNS public.overlay_data_tables
+  LANGUAGE plpgsql SECURITY DEFINER
+  SET search_path TO 'public', 'pg_temp'
+AS $$
+declare
+  upload overlay_data_table_uploads;
+  job project_background_jobs;
+  v_old overlay_data_tables;
+  v_row overlay_data_tables;
+  editor_id int;
+begin
+  select * into upload
+  from overlay_data_table_uploads
+  where project_background_job_id = job_id;
+  if upload is null then
+    raise exception 'Upload not found for job';
+  end if;
+
+  select * into job from project_background_jobs where id = job_id;
+  if job.state not in ('queued', 'running') then
+    raise exception 'Job is no longer active (state: %)', job.state;
+  end if;
+
+  if upload.reprocess_of_overlay_data_table_id is null then
+    raise exception 'Taxon classification job is missing reprocess_of_overlay_data_table_id';
+  end if;
+  if p_taxon_product_revision is null or p_taxon_product_revision < 1 then
+    raise exception 'p_taxon_product_revision must be >= 1';
+  end if;
+  if nullif(btrim(p_taxon_product_remote), '') is null then
+    raise exception 'p_taxon_product_remote is required';
+  end if;
+
+  select * into v_old
+  from overlay_data_tables
+  where id = upload.reprocess_of_overlay_data_table_id
+    and deleted_at is null
+  for update;
+  if v_old is null then
+    raise exception 'Source data table is no longer active';
+  end if;
+
+  update overlay_data_tables
+  set taxon_product_revision = greatest(taxon_product_revision, p_taxon_product_revision),
+      taxon_product_remote = btrim(p_taxon_product_remote),
+      organism = p_organism,
+      taxon_source_remote = case
+        when p_update_taxon_source then nullif(btrim(coalesce(p_taxon_source_remote, '')), '')
+        else taxon_source_remote
+      end,
+      taxon_source_csv_remote = case
+        when p_update_taxon_source then nullif(btrim(coalesce(p_taxon_source_csv_remote, '')), '')
+        else taxon_source_csv_remote
+      end,
+      taxon_source_filename = case
+        when p_update_taxon_source then nullif(btrim(coalesce(p_taxon_source_filename, '')), '')
+        else taxon_source_filename
+      end,
+      updated_at = now()
+  where id = v_old.id
+    and deleted_at is null
+  returning * into v_row;
+
+  editor_id := coalesce(job.user_id, nullif(current_setting('session.user_id', true), '')::int);
+  if editor_id is not null then
+    perform record_changelog(
+      v_row.project_id,
+      editor_id,
+      'overlay_data_table',
+      v_row.id,
+      'data_table:organism'::change_log_field_group,
+      jsonb_build_object(
+        'name', v_old.name,
+        'version', v_old.version,
+        'id', v_old.id,
+        'taxon_source_remote', v_old.taxon_source_remote,
+        'taxon_source_filename', v_old.taxon_source_filename,
+        'taxon_product_remote', v_old.taxon_product_remote,
+        'organism', v_old.organism
+      ),
+      jsonb_build_object(
+        'name', v_row.name,
+        'version', v_row.version,
+        'id', v_row.id,
+        'taxon_source_remote', v_row.taxon_source_remote,
+        'taxon_source_filename', v_row.taxon_source_filename,
+        'taxon_product_remote', v_row.taxon_product_remote,
+        'organism', v_row.organism
+      ),
+      null, null,
+      jsonb_build_object(
+        'table_of_contents_item_id', v_row.table_of_contents_item_id,
+        'taxon_classified', true
+      )
+    );
+  end if;
+
+  update project_background_jobs
+  set state = 'complete',
+      progress = 1,
+      progress_message = 'complete',
+      error_message = null
+  where id = job_id;
+
+  return v_row;
+end;
+$$;
+
+COMMENT ON FUNCTION public.complete_overlay_data_table_taxon_classification(
+  uuid, integer, text, jsonb, boolean, text, text, text
+) IS '@omit';
+
 CREATE OR REPLACE FUNCTION public.clear_overlay_data_table_taxon_source(
   table_id integer
 ) RETURNS public.overlay_data_tables
@@ -2645,6 +2966,9 @@ begin
 
   update overlay_data_tables
   set taxon_source_remote = null,
+      taxon_source_csv_remote = null,
+      taxon_source_filename = null,
+      taxon_product_remote = null,
       organism = null,
       updated_at = now()
   where id = v_old.id
@@ -2652,7 +2976,9 @@ begin
 
   editor_id := nullif(current_setting('session.user_id', true), '')::int;
   if editor_id is not null and (
-    v_old.taxon_source_remote is not null or v_old.organism is not null
+    v_old.taxon_source_remote is not null
+    or v_old.taxon_product_remote is not null
+    or v_old.organism is not null
   ) then
     perform record_changelog(
       v_row.project_id,
@@ -2665,6 +2991,8 @@ begin
         'version', v_old.version,
         'id', v_old.id,
         'taxon_source_remote', v_old.taxon_source_remote,
+        'taxon_source_filename', v_old.taxon_source_filename,
+        'taxon_product_remote', v_old.taxon_product_remote,
         'organism', v_old.organism
       ),
       jsonb_build_object(
@@ -2672,6 +3000,8 @@ begin
         'version', v_row.version,
         'id', v_row.id,
         'taxon_source_remote', null,
+        'taxon_source_filename', null,
+        'taxon_product_remote', null,
         'organism', null
       ),
       null, null,

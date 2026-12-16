@@ -1150,6 +1150,44 @@ enum ChangeLogsOrderBy {
   PROJECT_ID_DESC
 }
 
+"""All input for the `classifyOverlayDataTableTaxa` mutation."""
+input ClassifyOverlayDataTableTaxaInput {
+  """
+  An arbitrary string value with no semantic meaning. Will be included in the
+  payload verbatim. May be used to track mutations by the client.
+  """
+  clientMutationId: String
+  keepExistingTaxonSource: Boolean
+  organismConfig: JSON
+  tableId: Int
+}
+
+"""The output of our `classifyOverlayDataTableTaxa` mutation."""
+type ClassifyOverlayDataTableTaxaPayload {
+  """
+  The exact same `clientMutationId` that was provided in the mutation input,
+  unchanged and unused. May be used by a client to track mutations.
+  """
+  clientMutationId: String
+  overlayDataTableUpload: OverlayDataTableUpload
+
+  """An edge for our `OverlayDataTableUpload`. May be used by Relay 1."""
+  overlayDataTableUploadEdge(
+    """The method to use when ordering `OverlayDataTableUpload`."""
+    orderBy: [OverlayDataTableUploadsOrderBy!] = [PRIMARY_KEY_ASC]
+  ): OverlayDataTableUploadsEdge
+
+  """
+  Reads a single `ProjectBackgroundJob` that is related to this `OverlayDataTableUpload`.
+  """
+  projectBackgroundJob: ProjectBackgroundJob
+
+  """
+  Our root query field type. Allows us to run any query from our mutation payload.
+  """
+  query: Query
+}
+
 """All input for the `clearFormElementStyle` mutation."""
 input ClearFormElementStyleInput {
   """
@@ -9060,6 +9098,16 @@ type Mutation {
     """
     input: CancelBackgroundJobInput!
   ): CancelBackgroundJobPayload
+
+  """
+  Admin-only. Enqueues a standalone taxonomy classification job for a draft data table without recompiling observation products.
+  """
+  classifyOverlayDataTableTaxa(
+    """
+    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
+    """
+    input: ClassifyOverlayDataTableTaxaInput!
+  ): ClassifyOverlayDataTableTaxaPayload
   clearFormElementStyle(
     """
     The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
@@ -11837,7 +11885,28 @@ type OverlayDataTable implements Node {
   tableOfContentsItemId: Int!
 
   """
-  R2 object URI for the persisted normalized taxonomy lookup table (taxon/taxon-source.parquet) joined against subject_column during v2 compiles. Managed independently of observation table reprocessing.
+  R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/taxon/<rev>) holding independent taxonomy sidecars (organism-catalog.parquet, organism-search.json, organism-preview.json).
+  """
+  taxonProductRemote: String
+
+  """
+  Monotonic revision for independent taxonomy products (0 until first standalone classification). Incremented on each classification run so published copies keep referencing their immutable taxon/<rev>/ prefix.
+  """
+  taxonProductRevision: Int!
+
+  """
+  R2 object URI for the preserved original Taxonomic Table CSV (taxon/original/<filename>) so admins can download or edit column assignments without re-uploading.
+  """
+  taxonSourceCsvRemote: String
+  taxonSourceCsvUrl: String
+
+  """
+  Original uploaded filename of the Taxonomic Table CSV (e.g. MLPA_kelpforest_taxon_table.10.csv) preserved for admin display and download.
+  """
+  taxonSourceFilename: String
+
+  """
+  R2 object URI for the persisted normalized taxonomy lookup table (taxon/taxon-source.parquet). Managed independently of observation table reprocessing.
   """
   taxonSourceRemote: String
 

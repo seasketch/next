@@ -26,7 +26,10 @@ import {
   tryGetR2Object,
 } from "./remotes";
 import { handleCompileV2 } from "./v2/compileV2";
-import { handleTaxonSourceUpload } from "./v2/taxonSource";
+import {
+  handleClassifyTaxa,
+  handleTaxonSourceUpload,
+} from "./v2/taxonSource";
 import {
   copyCoverageSidecar,
   copyOrganismSidecars,
@@ -268,15 +271,22 @@ export default async function handleDataTableUpload(
       };
     }
 
-    if (processingOptions.kind === "taxon_source") {
+    if (
+      processingOptions.kind === "taxon_source" ||
+      processingOptions.kind === "classify_taxa"
+    ) {
       const targetTableId =
         Number(processingOptions.tableId) ||
         Number(upload.reprocess_of_overlay_data_table_id);
       if (!targetTableId) {
-        throw new Error("taxon_source job is missing target tableId");
+        throw new Error(
+          `${processingOptions.kind} job is missing target tableId`,
+        );
       }
       if (!organismConfig) {
-        throw new Error("taxon_source job is missing valid organism_config");
+        throw new Error(
+          `${processingOptions.kind} job is missing valid organism_config`,
+        );
       }
       let stableId = processingOptions.stableId;
       if (!stableId) {
@@ -287,17 +297,52 @@ export default async function handleDataTableUpload(
         stableId = sQ.rows[0]?.stable_id;
       }
       if (!stableId) {
-        throw new Error("taxon_source job could not resolve table stable_id");
+        throw new Error(
+          `${processingOptions.kind} job could not resolve table stable_id`,
+        );
       }
-      const result = await handleTaxonSourceUpload({
+      if (
+        processingOptions.kind === "taxon_source" &&
+        processingOptions.targetTaxonRevision === undefined
+      ) {
+        const result = await handleTaxonSourceUpload({
+          pgClient,
+          taskId,
+          uploadId,
+          objectKey,
+          uploadedFilename: upload.filename || undefined,
+          slug,
+          sourceUuid,
+          tableId: targetTableId,
+          stableId,
+          organismConfig,
+          tmpDir: tmpobj.name,
+          updateProgress,
+        });
+        return {
+          success: {
+            uploadId,
+            taxonSourceRemote: result.taxonSourceRemote,
+            organism: result.organism,
+          },
+        };
+      }
+      const result = await handleClassifyTaxa({
         pgClient,
         taskId,
         uploadId,
-        objectKey,
+        objectKey:
+          processingOptions.kind === "taxon_source" ? objectKey : undefined,
+        uploadedFilename:
+          processingOptions.kind === "taxon_source"
+            ? upload.filename || undefined
+            : undefined,
         slug,
         sourceUuid,
         tableId: targetTableId,
         stableId,
+        targetTaxonRevision: processingOptions.targetTaxonRevision,
+        keepExistingTaxonSource: processingOptions.keepExistingTaxonSource,
         organismConfig,
         tmpDir: tmpobj.name,
         updateProgress,
@@ -305,7 +350,7 @@ export default async function handleDataTableUpload(
       return {
         success: {
           uploadId,
-          taxonSourceRemote: result.taxonSourceRemote,
+          taxonSourceRemote: result.taxonSourceRemote || undefined,
           organism: result.organism,
         },
       };

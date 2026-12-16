@@ -378,6 +378,25 @@ export interface AuthoringDiagnosticWarning {
   details?: Record<string, unknown>;
 }
 
+/** One non-empty calendar bucket at the table's recorded date granularity. */
+export interface AuthoringNativeHistogramBucket {
+  /** UTC calendar key matching `nativeHistogram.resolution` (e.g. "2024-07-15", "2024-07", "2024"). */
+  key: string;
+  /** Inclusive UTC Unix epoch seconds for the start of this bucket. */
+  startSec: number;
+  replicateCount: number;
+  observationCount: number;
+}
+
+/**
+ * Sparse non-empty effort series at the finest calendar resolution of the
+ * recorded dates (`"day"`, `"month"`, or `"year"`).
+ */
+export interface AuthoringNativeHistogram {
+  resolution: TimelineResolution;
+  buckets: AuthoringNativeHistogramBucket[];
+}
+
 /**
  * Full authoring preview payload returned by `previewOverlayDataTableCoverage`
  * (without writing to Postgres or R2).
@@ -392,6 +411,7 @@ export interface AuthoringCoverageSummary {
   timeline: {
     resolution: TimelineResolution;
     periods: AuthoringTimelinePeriod[];
+    nativeHistogram?: AuthoringNativeHistogram;
   };
   siteMatrix: AuthoringSiteMatrix;
   replicates: AuthoringReplicateDiagnostics;
@@ -453,6 +473,15 @@ export function isAuthoringCoverageSummary(
     !Array.isArray(value.timeline.periods)
   ) {
     return false;
+  }
+  if (value.timeline.nativeHistogram !== undefined) {
+    if (
+      !isPlainRecord(value.timeline.nativeHistogram) ||
+      !isTimelineResolution(value.timeline.nativeHistogram.resolution) ||
+      !Array.isArray(value.timeline.nativeHistogram.buckets)
+    ) {
+      return false;
+    }
   }
 
   if (!isPlainRecord(value.siteMatrix)) return false;

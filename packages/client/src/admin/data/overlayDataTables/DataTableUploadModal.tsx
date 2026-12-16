@@ -1,30 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Trans, useTranslation } from "react-i18next";
-import Papa from "papaparse";
 import {
-  ChevronDownIcon,
   DocumentTextIcon,
   RefreshIcon,
   TableIcon,
   UploadIcon,
 } from "@heroicons/react/outline";
-import { CheckIcon } from "@radix-ui/react-icons";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { GeostatsLayer } from "@seasketch/geostats-types";
 import Modal from "../../../components/Modal";
 import Spinner from "../../../components/Spinner";
 import Warning from "../../../components/Warning";
 import {
-  finishJoinColumnScan,
   JoinColumnCandidate,
-  JoinColumnScan,
   MAX_UNMATCHED_JOIN_RECORD_FRACTION,
-  pickJoinColumn,
-  pushJoinColumnScanRow,
-  startJoinColumnScan,
   unmatchedJoinFractionBlocksUpload,
 } from "./detectJoinColumn";
+import {
+  analyzeDataTableCsvFile,
+  DataTableCsvJoinColumnPicker,
+  DataTableCsvPreview,
+  DataTableCsvPreviewTable,
+  formatCsvFileSize,
+  JoinMismatchNotice,
+} from "./DataTableCsvAnalysis";
 import { DataTableUploadProcessingOptions } from "./types";
 import ProjectBackgroundJobManager from "../../uploads/ProjectBackgroundJobManager";
 import { useRegisterDropTarget } from "../../uploads/DataAdminDropTargetContext";
@@ -35,150 +34,9 @@ import {
   pickDataTableDrop,
 } from "../../uploads/uploadFileTypes";
 
-function DataTableCsvJoinColumnPicker({
-  joinColumn,
-  candidates,
-  overlayJoinColumn,
-  onSelect,
-  disabled,
-}: {
-  joinColumn: string;
-  candidates: JoinColumnCandidate[];
-  overlayJoinColumn: string;
-  onSelect: (csvColumn: string) => void;
-  disabled?: boolean;
-}) {
-  const { t } = useTranslation("admin:data");
-  const hasAlternatives = candidates.length > 1;
-
-  return (
-    <DropdownMenu.Root modal={false}>
-      <DropdownMenu.Trigger asChild>
-        <button
-          type="button"
-          disabled={disabled || !joinColumn}
-          className="flex w-full items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm shadow-sm hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <span className="shrink-0 font-normal text-gray-500">
-            {t("Join column")}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-left font-medium text-gray-900">
-            {joinColumn}
-          </span>
-          <ChevronDownIcon className="h-4 w-4 shrink-0 text-gray-400" />
-        </button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          align="start"
-          sideOffset={4}
-          onCloseAutoFocus={(e) => e.preventDefault()}
-          className="z-[60] min-w-[14rem] max-w-xs rounded-md border border-black/5 bg-white p-1 text-sm shadow-lg"
-        >
-          {candidates.map((candidate) => (
-            <DropdownMenu.Item
-              key={candidate.csvColumn}
-              className={`flex cursor-pointer select-none items-center justify-between gap-3 rounded px-2 py-1.5 outline-none data-[highlighted]:bg-gray-100 ${
-                candidate.csvColumn === joinColumn
-                  ? "font-medium text-primary-700"
-                  : "text-gray-700"
-              }`}
-              onSelect={() => onSelect(candidate.csvColumn)}
-            >
-              <span className="min-w-0 truncate">{candidate.csvColumn}</span>
-              {candidate.csvColumn === joinColumn ? (
-                <CheckIcon className="h-4 w-4 shrink-0 text-primary-600" />
-              ) : null}
-            </DropdownMenu.Item>
-          ))}
-          {!hasAlternatives ? (
-            <>
-              <DropdownMenu.Separator className="my-1 h-px bg-gray-200" />
-              <p className="px-2 py-1.5 text-xs leading-snug text-gray-500">
-                {t(
-                  "No other columns in this file match the join column chosen for this spatial layer.",
-                  { overlayJoinColumn },
-                )}
-              </p>
-            </>
-          ) : null}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
-  );
-}
-
-function JoinMismatchNotice({
-  candidate,
-}: {
-  candidate: JoinColumnCandidate;
-}) {
-  const { t } = useTranslation("admin:data");
-  const blocks = unmatchedJoinFractionBlocksUpload(candidate);
-  const percent = (
-    (candidate.unmatchedRowCount / candidate.totalRowCount) *
-    100
-  ).toFixed(1);
-  const threshold = Math.round(MAX_UNMATCHED_JOIN_RECORD_FRACTION * 100);
-  const message = blocks
-    ? t(
-        "{{unmatchedRowCount}} of {{totalRowCount}} rows ({{percent}}%) use join values that are not on this layer. Unmatched rows must stay under {{threshold}}%.",
-        {
-          unmatchedRowCount: candidate.unmatchedRowCount.toLocaleString(),
-          totalRowCount: candidate.totalRowCount.toLocaleString(),
-          percent,
-          threshold,
-        },
-      )
-    : t(
-        "{{unmatchedRowCount}} of {{totalRowCount}} rows ({{percent}}%) use join values that are not on this layer. Those rows will be omitted. This is allowed when unmatched rows stay under {{threshold}}%.",
-        {
-          unmatchedRowCount: candidate.unmatchedRowCount.toLocaleString(),
-          totalRowCount: candidate.totalRowCount.toLocaleString(),
-          percent,
-          threshold,
-        },
-      );
-
-  return (
-    <div
-      className={`border-l-4 p-4 text-sm leading-5 ${
-        blocks
-          ? "border-red-400 bg-red-50 text-red-700"
-          : "border-yellow-400 bg-yellow-50 text-yellow-800"
-      }`}
-    >
-      <p>{message}</p>
-      {candidate.blankRowCount > 0 ? (
-        <p className="mt-2">
-          {t("{{blankRowCount}} of those rows have a blank join value.", {
-            blankRowCount: candidate.blankRowCount.toLocaleString(),
-          })}
-        </p>
-      ) : null}
-      <p className="mt-3 font-medium">
-        {t("Join values in this file that are not on the layer")}
-      </p>
-      <ul className="mt-1 max-h-32 list-disc overflow-y-auto pl-5">
-        {candidate.unmatchedValues.map((value) => (
-          <li key={value}>{value}</li>
-        ))}
-        {candidate.unmatchedValuesTruncated ? (
-          <li>{t("and others")}</li>
-        ) : null}
-      </ul>
-    </div>
-  );
-}
-
 function defaultName(filename: string) {
   return filename.replace(/\.[^.]+$/, "");
 }
-
-type PreviewData = {
-  headers: string[];
-  rows: string[][];
-};
 
 export default function DataTableUploadModal({
   open,
@@ -206,7 +64,7 @@ export default function DataTableUploadModal({
   const { t } = useTranslation("admin:data");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<PreviewData | null>(null);
+  const [preview, setPreview] = useState<DataTableCsvPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [joinColumn, setJoinColumn] = useState("");
   const [overlayJoinColumn, setOverlayJoinColumn] = useState("");
@@ -220,21 +78,6 @@ export default function DataTableUploadModal({
   // Incremented per analyzeFile call so a slow parse of a previously chosen
   // file can't clobber results from a newer selection.
   const analysisGeneration = useRef(0);
-
-  const formatFileSize = useCallback(
-    (bytes: number) => {
-      if (bytes < 1024) {
-        return t("{{size}} B", { size: bytes });
-      }
-      if (bytes < 1024 * 1024) {
-        return t("{{size}} KB", { size: (bytes / 1024).toFixed(1) });
-      }
-      return t("{{size}} MB", {
-        size: (bytes / (1024 * 1024)).toFixed(1),
-      });
-    },
-    [t],
-  );
 
   const resetForm = useCallback(() => {
     analysisGeneration.current++;
@@ -279,102 +122,43 @@ export default function DataTableUploadModal({
       setOverlayJoinColumn("");
       setCandidates([]);
       try {
-        const overlayAttr = geostatsLayer?.attributes?.find(
-          (attr) => attr.attribute === canonicalOverlayJoinColumn,
-        );
-        const parsed = await new Promise<{
-          headers: string[];
-          previewRows: string[][];
-          delimiter: string;
-          scan: JoinColumnScan | null;
-        }>((resolve, reject) => {
-          let headers: string[] | null = null;
-          const previewRows: string[][] = [];
-          let scan: JoinColumnScan | null = null;
-          let delimiter = ",";
-          let failed = false;
-          Papa.parse<string[]>(selected, {
-            header: false,
-            skipEmptyLines: true,
-            worker: false,
-            step: (results) => {
-              if (failed) {
-                return;
-              }
-              delimiter = results.meta?.delimiter || delimiter;
-              const row = results.data;
-              if (!Array.isArray(row) || row.length === 0) {
-                return;
-              }
-              const cells = row.map((cell) => String(cell ?? ""));
-              if (!headers) {
-                headers = cells.map((cell) => cell.trim());
-                if (overlayAttr) {
-                  scan = startJoinColumnScan(headers.length, overlayAttr);
-                }
-                return;
-              }
-              if (previewRows.length < 5) {
-                previewRows.push(cells);
-              }
-              if (scan) {
-                pushJoinColumnScanRow(scan, cells);
-              }
-            },
-            complete: () => {
-              if (failed) {
-                return;
-              }
-              resolve({
-                headers: headers ?? [],
-                previewRows,
-                delimiter,
-                scan,
-              });
-            },
-            error: (error: { message?: string }) => {
-              failed = true;
-              reject(new Error(error?.message || "Could not parse CSV file"));
-            },
-          });
+        const result = await analyzeDataTableCsvFile({
+          file: selected,
+          geostatsLayer,
+          canonicalOverlayJoinColumn,
         });
         if (!isCurrent()) {
           return;
         }
-        if (parsed.headers.length === 0 || parsed.previewRows.length === 0) {
-          setError(t("Could not parse CSV file"));
-          return;
-        }
-        setDetectedDelimiter(parsed.delimiter);
-        setPreview({ headers: parsed.headers, rows: parsed.previewRows });
-        const detected = parsed.scan
-          ? finishJoinColumnScan(
-              parsed.scan,
-              parsed.headers,
-              canonicalOverlayJoinColumn,
-            )
-          : [];
-        setCandidates(detected);
-        const picked = pickJoinColumn(detected);
-        if (!picked) {
+        if (!result.ok) {
+          if (result.preview) {
+            setPreview(result.preview);
+          }
+          if (result.delimiter) {
+            setDetectedDelimiter(result.delimiter);
+          }
+          if (result.candidates) {
+            setCandidates(result.candidates);
+          }
           setError(
-            t("Could not detect a join column matching the overlay layer"),
+            result.reason === "no_join_column"
+              ? t("Could not detect a join column matching the overlay layer")
+              : t("Could not parse CSV file")
           );
           return;
         }
-        setJoinColumn(picked.joinColumn);
-        setOverlayJoinColumn(canonicalOverlayJoinColumn);
-      } catch {
-        if (isCurrent()) {
-          setError(t("Could not parse CSV file"));
-        }
+        setDetectedDelimiter(result.delimiter);
+        setPreview(result.preview);
+        setCandidates(result.candidates);
+        setJoinColumn(result.joinColumn);
+        setOverlayJoinColumn(result.overlayJoinColumn);
       } finally {
         if (isCurrent()) {
           setAnalyzing(false);
         }
       }
     },
-    [geostatsLayer, canonicalOverlayJoinColumn, t],
+    [geostatsLayer, canonicalOverlayJoinColumn, t]
   );
 
   const onFileSelected = useCallback(
@@ -609,7 +393,7 @@ export default function DataTableUploadModal({
                   {file.name}
                 </p>
                 <p className="text-xs text-gray-500">
-                  {formatFileSize(file.size)}
+                  {formatCsvFileSize(file.size, t)}
                 </p>
               </div>
               {analyzing ? (
@@ -647,35 +431,8 @@ export default function DataTableUploadModal({
                 <span className="text-sm font-medium text-gray-700">
                   {t("Preview")}
                 </span>
-                <div className="mt-2 overflow-x-auto border rounded-md max-h-40">
-                  <table className="min-w-full text-xs">
-                    <thead className="bg-gray-50 sticky top-0">
-                      <tr>
-                        {preview.headers.map((header) => (
-                          <th
-                            key={header}
-                            className="px-2 py-1.5 text-left font-medium text-gray-500 whitespace-nowrap"
-                          >
-                            {header}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {preview.rows.map((row, i) => (
-                        <tr key={i}>
-                          {row.map((cell, j) => (
-                            <td
-                              key={j}
-                              className="px-2 py-1.5 text-gray-700 whitespace-nowrap"
-                            >
-                              {cell}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="mt-2">
+                  <DataTableCsvPreviewTable preview={preview} />
                 </div>
               </div>
             ) : null}

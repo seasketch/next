@@ -55,6 +55,10 @@ fragment OverlayDataTableDetails on OverlayDataTable {
   derivedProductRevision
   derivedProductRemote
   taxonSourceRemote
+  taxonSourceFilename
+  taxonSourceCsvUrl
+  taxonProductRevision
+  taxonProductRemote
   withinReplicateOp
   zeroPopulationMode
   sentinelRules
@@ -413,6 +417,19 @@ mutation ClearOverlayDataTableTaxonSource($tableId: Int!) {
   clearOverlayDataTableTaxonSource(input: { tableId: $tableId }) {
     overlayDataTable {
       ...OverlayDataTableDetails
+    }
+  }
+}
+
+mutation ClassifyOverlayDataTableTaxa(
+  $input: ClassifyOverlayDataTableTaxaInput!
+) {
+  classifyOverlayDataTableTaxa(input: $input) {
+    overlayDataTableUpload {
+      ...OverlayDataTableUploadDetails
+    }
+    projectBackgroundJob {
+      ...JobDetails
     }
   }
 }

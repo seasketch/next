@@ -2,7 +2,9 @@ import { writeFileSync } from "fs";
 import * as path from "path";
 import type { Client } from "pg";
 import {
+  ORGANISM_SIDECAR_FILES,
   isDataTableOrganismConfig,
+  organismClassificationCounts,
   organismInfoFromConfig,
   type DataTableOrganismConfig,
   type OrganismColumnRole,
@@ -10,15 +12,40 @@ import {
   type OrganismRoles,
 } from "@seasketch/geostats-types";
 import { all, run, withDuckDb } from "../duckDb";
-import { readClassTableRows } from "../handleOrganismReprocess";
-import type { ClassTableRow } from "../enrichOrganisms";
 import {
+  readClassTableRows,
+  readDistinctOrganismValues,
+  readOrganismSourceRows,
+  writeOrganismCatalogParquet,
+} from "../handleOrganismReprocess";
+import {
+  enrichOrganismValues,
+  previewPayloadFromCatalog,
+  serializeOrganismSearchIndex,
+  type ClassTableRow,
+} from "../enrichOrganisms";
+import { getOverlayEngineAccessToken } from "../overlayEngineAccessToken";
+import {
+  CSV_CONTENT_TYPE,
+  buildCsvContentDisposition,
+  buildTaxonProductRemote,
+  buildTaxonSourceCsvRemote,
   buildTaxonSourceRemote,
+  deleteR2Prefix,
   getStagingObject,
   putObject,
 } from "../remotes";
+import {
+  WORMS_MIN_INTERVAL_MS,
+  createRateLimiter,
+  createTaxonomyFetch,
+  type TaxonomyClients,
+} from "../taxonomyApis";
+import { ensureWormsParquet } from "../wormsParquet";
+import { getCachedRemoteFile } from "./cache";
 
 const PARQUET_CONTENT_TYPE = "application/vnd.apache.parquet";
+const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 
 export interface NormalizedTaxonSourceRow {
   code: string;
@@ -240,20 +267,27 @@ export function organismConfigForTaxonSource(
 }
 
 /**
- * Handles `processing_options.kind === "taxon_source"` uploads staged by
- * `uploadOverlayDataTableTaxonSource`: normalizes the uploaded CSV to
- * `taxon/taxon-source.parquet` on R2 and commits via
- * `complete_overlay_data_table_taxon_source`.
+ * Handles both:
+ * - `processing_options.kind === "taxon_source"` (new Taxonomic Table CSV uploaded + immediate standalone classification), and
+ * - `processing_options.kind === "classify_taxa"` (standalone classification using existing Taxonomic Table CSV or no CSV).
+ *
+ * Produces an independent, immutable taxonomy revision at
+ * `dataTables/{stableId}/taxon/{nextRev}/` without recompiling observation parquets.
  */
-export async function handleTaxonSourceUpload(options: {
+export async function handleClassifyTaxa(options: {
   pgClient: Client;
   taskId: string;
   uploadId: string;
-  objectKey: string;
+  /** Staged CSV key when `kind === "taxon_source"`; omitted for `kind === "classify_taxa"`. */
+  objectKey?: string;
+  /** Uploaded CSV filename when `kind === "taxon_source"`. */
+  uploadedFilename?: string;
   slug: string;
   sourceUuid: string;
   tableId: number;
   stableId: string;
+  targetTaxonRevision?: number;
+  keepExistingTaxonSource?: boolean;
   organismConfig: DataTableOrganismConfig;
   tmpDir: string;
   updateProgress: (
@@ -261,7 +295,369 @@ export async function handleTaxonSourceUpload(options: {
     message: string,
     progress?: number,
   ) => Promise<void>;
-}): Promise<{ taxonSourceRemote: string; organism: OrganismInfo }> {
+  fetchImpl?: typeof fetch;
+}): Promise<{
+  taxonProductRevision: number;
+  taxonProductRemote: string;
+  taxonSourceRemote: string | null;
+  taxonSourceCsvRemote: string | null;
+  taxonSourceFilename: string | null;
+  organism: OrganismInfo;
+}> {
+  const {
+    pgClient,
+    taskId,
+    objectKey,
+    uploadedFilename,
+    slug,
+    sourceUuid,
+    tableId,
+    stableId,
+    organismConfig,
+    tmpDir,
+    updateProgress,
+    fetchImpl,
+  } = options;
+
+  if (!isDataTableOrganismConfig(organismConfig)) {
+    throw new Error("Invalid organism_config for taxonomy classification");
+  }
+
+  const tblQ = await pgClient.query(
+    `select
+       odt.id,
+       odt.stable_id,
+       odt.source_parquet_remote,
+       odt.parquet_remote,
+       odt.taxon_source_remote,
+       odt.taxon_source_csv_remote,
+       odt.taxon_source_filename,
+       odt.taxon_product_revision,
+       odt.taxon_product_remote
+     from overlay_data_tables odt
+     where odt.id = $1 and odt.deleted_at is null`,
+    [tableId],
+  );
+  const row = tblQ.rows[0];
+  if (!row) {
+    throw new Error(`Active overlay_data_table ${tableId} not found`);
+  }
+
+  const sourceRemote: string | null =
+    row.source_parquet_remote || row.parquet_remote || null;
+  if (!sourceRemote) {
+    throw new Error(`Table ${tableId} has no source parquet remote`);
+  }
+
+  const currentRev = Number(row.taxon_product_revision) || 0;
+  const nextRev = Math.max(
+    currentRev + 1,
+    Number(options.targetTaxonRevision) || currentRev + 1,
+  );
+  const prevTaxonRemote: string | null = row.taxon_product_remote || null;
+
+  let classRows: ClassTableRow[] | undefined;
+  let effectiveConfig: DataTableOrganismConfig = { ...organismConfig };
+  let persistedConfig: DataTableOrganismConfig = { ...organismConfig };
+  let updateTaxonSource = false;
+  let nextTaxonSourceRemote: string | null = row.taxon_source_remote || null;
+  let nextTaxonSourceCsvRemote: string | null = row.taxon_source_csv_remote || null;
+  let nextTaxonSourceFilename: string | null = row.taxon_source_filename || null;
+
+  const isNewCsvUpload = Boolean(objectKey);
+  const keepExisting = options.keepExistingTaxonSource !== false;
+
+  if (isNewCsvUpload && objectKey) {
+    await updateProgress("running", "downloading taxonomic table csv", 0.08);
+    const csvPath = path.join(tmpDir, "taxon-source.csv");
+    await getStagingObject(csvPath, objectKey);
+
+    const originalName = (uploadedFilename || "taxon-table.csv").trim();
+    await updateProgress("running", "saving taxonomic table", 0.16);
+    const csvTarget = buildTaxonSourceCsvRemote(
+      slug,
+      sourceUuid,
+      stableId,
+      originalName,
+    );
+    await putObject(csvPath, csvTarget.remote, CSV_CONTENT_TYPE, {
+      contentDisposition: buildCsvContentDisposition(originalName),
+    });
+
+    const normalizedParquetPath = path.join(tmpDir, "taxon-source.parquet");
+    await buildTaxonSourceParquet(csvPath, organismConfig, normalizedParquetPath);
+    const sourceTarget = buildTaxonSourceRemote(slug, sourceUuid, stableId);
+    await putObject(
+      normalizedParquetPath,
+      sourceTarget.remote,
+      PARQUET_CONTENT_TYPE,
+    );
+
+    classRows = await readClassTableRows(csvPath);
+    updateTaxonSource = true;
+    nextTaxonSourceRemote = sourceTarget.remote;
+    nextTaxonSourceCsvRemote = csvTarget.remote;
+    nextTaxonSourceFilename = originalName;
+  } else if (keepExisting && row.taxon_source_csv_remote) {
+    await updateProgress("running", "loading taxonomic table csv", 0.1);
+    const cachedCsvPath = await getCachedRemoteFile(row.taxon_source_csv_remote, {
+      prefix: "taxon-csv",
+      ext: ".csv",
+      optional: true,
+    });
+    if (cachedCsvPath) {
+      // Re-normalize taxon-source.parquet with the latest column assignments so
+      // authoring coverage missing-code checks stay in sync.
+      const normalizedParquetPath = path.join(tmpDir, "taxon-source.parquet");
+      await buildTaxonSourceParquet(
+        cachedCsvPath,
+        organismConfig,
+        normalizedParquetPath,
+      );
+      const sourceTarget = buildTaxonSourceRemote(slug, sourceUuid, stableId);
+      await putObject(
+        normalizedParquetPath,
+        sourceTarget.remote,
+        PARQUET_CONTENT_TYPE,
+      );
+      classRows = await readClassTableRows(cachedCsvPath);
+      updateTaxonSource = true;
+      nextTaxonSourceRemote = sourceTarget.remote;
+    }
+  } else if (keepExisting && row.taxon_source_remote) {
+    await updateProgress("running", "loading taxonomic table", 0.1);
+    const cachedTaxonParquet = await getCachedRemoteFile(
+      row.taxon_source_remote,
+      {
+        prefix: "taxon",
+        ext: ".parquet",
+        optional: true,
+      },
+    );
+    if (cachedTaxonParquet) {
+      classRows = await readTaxonSourceAsClassRows(cachedTaxonParquet);
+      effectiveConfig = organismConfigForTaxonSource(organismConfig);
+      persistedConfig = effectiveConfig;
+    }
+  } else if (!keepExisting) {
+    updateTaxonSource = true;
+    nextTaxonSourceRemote = null;
+    nextTaxonSourceCsvRemote = null;
+    nextTaxonSourceFilename = null;
+    persistedConfig = {
+      column: organismConfig.column,
+      valueKind: organismConfig.valueKind,
+      roles: organismConfig.roles,
+    };
+    effectiveConfig = persistedConfig;
+  }
+
+  await updateProgress("running", "reading distinct subjects", 0.22);
+  const sourceParquetPath = await getCachedRemoteFile(sourceRemote, {
+    prefix: "source",
+    ext: ".parquet",
+  });
+  if (!sourceParquetPath) {
+    throw new Error(`Source parquet missing at ${sourceRemote}`);
+  }
+
+  const distinctValues = await readDistinctOrganismValues(
+    sourceParquetPath,
+    effectiveConfig.column,
+  );
+  const sourceRows = await readOrganismSourceRows(
+    sourceParquetPath,
+    effectiveConfig.column,
+    Object.keys(effectiveConfig.roles),
+  );
+
+  await updateProgress("running", "preparing taxonomy databases", 0.3);
+  const wormsSnapshot = await ensureWormsParquet();
+  const proxyBase = process.env.TAXONOMY_PROXY_URL;
+  const accessToken = proxyBase
+    ? await getOverlayEngineAccessToken()
+    : undefined;
+  const clients: TaxonomyClients = {
+    fetch: createTaxonomyFetch(fetchImpl || fetch, proxyBase, accessToken),
+    waitWorms: createRateLimiter(WORMS_MIN_INTERVAL_MS),
+    wormsParquetDir: wormsSnapshot?.dir || null,
+  };
+
+  const enrichedRows = await enrichOrganismValues({
+    values: distinctValues,
+    classRows,
+    sourceRows,
+    config: effectiveConfig,
+    clients,
+    includeExtraClassRows: true,
+    onProgress: async (update) => {
+      const fraction =
+        0.32 + (update.done / Math.max(update.total, 1)) * 0.52;
+      await updateProgress(
+        "running",
+        `resolving ${update.phase.replace("-", " ")} ${update.done}/${update.total}`,
+        fraction,
+      );
+    },
+  });
+
+  await updateProgress("running", "uploading taxonomy catalog", 0.88);
+  const catalogPath = path.join(tmpDir, ORGANISM_SIDECAR_FILES.catalog);
+  const indexPath = path.join(tmpDir, ORGANISM_SIDECAR_FILES.searchIndex);
+  const previewPath = path.join(tmpDir, ORGANISM_SIDECAR_FILES.preview);
+  await writeOrganismCatalogParquet(enrichedRows, catalogPath);
+  writeFileSync(
+    indexPath,
+    serializeOrganismSearchIndex(enrichedRows, effectiveConfig.column),
+  );
+  writeFileSync(
+    previewPath,
+    JSON.stringify(previewPayloadFromCatalog(enrichedRows, persistedConfig)),
+  );
+
+  const prefixTarget = buildTaxonProductRemote(
+    slug,
+    sourceUuid,
+    stableId,
+    nextRev,
+  );
+  await putObject(
+    catalogPath,
+    buildTaxonProductRemote(
+      slug,
+      sourceUuid,
+      stableId,
+      nextRev,
+      ORGANISM_SIDECAR_FILES.catalog,
+    ).remote,
+    PARQUET_CONTENT_TYPE,
+  );
+  await putObject(
+    indexPath,
+    buildTaxonProductRemote(
+      slug,
+      sourceUuid,
+      stableId,
+      nextRev,
+      ORGANISM_SIDECAR_FILES.searchIndex,
+    ).remote,
+    JSON_CONTENT_TYPE,
+  );
+  await putObject(
+    previewPath,
+    buildTaxonProductRemote(
+      slug,
+      sourceUuid,
+      stableId,
+      nextRev,
+      ORGANISM_SIDECAR_FILES.preview,
+    ).remote,
+    JSON_CONTENT_TYPE,
+  );
+
+  const counts = organismClassificationCounts(enrichedRows);
+  const finalOrganism = organismInfoFromConfig(persistedConfig, "admin", counts);
+
+  await updateProgress("running", "committing taxonomy catalog", 0.96);
+  await pgClient.query(
+    `select complete_overlay_data_table_taxon_classification(
+       $1::uuid,
+       $2::integer,
+       $3::text,
+       $4::jsonb,
+       $5::boolean,
+       $6::text,
+       $7::text,
+       $8::text
+     )`,
+    [
+      taskId,
+      nextRev,
+      prefixTarget.remote,
+      JSON.stringify(finalOrganism),
+      updateTaxonSource,
+      nextTaxonSourceRemote,
+      nextTaxonSourceCsvRemote,
+      nextTaxonSourceFilename,
+    ],
+  );
+
+  // Best-effort pruning of previous `taxon/{prevRev}/` directory if no other
+  // active row (e.g. a published copy) still references it.
+  if (prevTaxonRemote && prevTaxonRemote !== prefixTarget.remote) {
+    try {
+      const refQ = await pgClient.query(
+        `select exists(
+           select 1
+           from overlay_data_tables
+           where deleted_at is null
+             and taxon_product_remote = $1
+         ) as still_referenced`,
+        [prevTaxonRemote],
+      );
+      if (!refQ.rows[0]?.still_referenced) {
+        const deletedCount = await deleteR2Prefix(prevTaxonRemote);
+        console.log(
+          `[data-tables-handler] pruned ${deletedCount} objects from unreferenced previous taxon revision ${prevTaxonRemote}`,
+        );
+      }
+    } catch (pruneErr) {
+      console.warn(
+        `[data-tables-handler] failed to prune previous taxon revision ${prevTaxonRemote}: ${(pruneErr as Error).message}`,
+      );
+    }
+  }
+
+  return {
+    taxonProductRevision: nextRev,
+    taxonProductRemote: prefixTarget.remote,
+    taxonSourceRemote: nextTaxonSourceRemote,
+    taxonSourceCsvRemote: nextTaxonSourceCsvRemote,
+    taxonSourceFilename: nextTaxonSourceFilename,
+    organism: finalOrganism,
+  };
+}
+
+/**
+ * Legacy entrypoint kept for compatibility; delegates to `handleClassifyTaxa`
+ * when `targetTaxonRevision` is provided or uploads + normalizes `taxon-source.parquet`.
+ */
+export async function handleTaxonSourceUpload(options: {
+  pgClient: Client;
+  taskId: string;
+  uploadId: string;
+  objectKey: string;
+  uploadedFilename?: string;
+  slug: string;
+  sourceUuid: string;
+  tableId: number;
+  stableId: string;
+  targetTaxonRevision?: number;
+  organismConfig: DataTableOrganismConfig;
+  tmpDir: string;
+  updateProgress: (
+    state: "running" | "complete" | "failed",
+    message: string,
+    progress?: number,
+  ) => Promise<void>;
+}): Promise<{
+  taxonSourceRemote: string;
+  taxonProductRemote?: string;
+  taxonProductRevision?: number;
+  organism: OrganismInfo;
+}> {
+  if (options.targetTaxonRevision !== undefined) {
+    const res = await handleClassifyTaxa({
+      ...options,
+      keepExistingTaxonSource: true,
+    });
+    return {
+      taxonSourceRemote: res.taxonSourceRemote || "",
+      taxonProductRemote: res.taxonProductRemote,
+      taxonProductRevision: res.taxonProductRevision,
+      organism: res.organism,
+    };
+  }
   const {
     pgClient,
     taskId,

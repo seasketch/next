@@ -146,7 +146,7 @@ export default function DataCleaningSection({
         title={t("Null value codes")}
         description={
           <Trans ns="admin:data">
-            Empty cells are already stored as null, along with{" "}
+            Empty cells,{" "}
             <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-xs text-gray-700">
               N/A
             </code>
@@ -162,7 +162,7 @@ export default function DataCleaningSection({
             <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-xs text-gray-700">
               null
             </code>
-            .{" "}
+            are all converted to null automatically.{" "}
             <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-xs text-gray-700">
               NA
             </code>{" "}
@@ -319,7 +319,7 @@ export default function DataCleaningSection({
       )}
 
       <ConfigSection
-        title={t("Rows to leave out")}
+        title={t("Rows to filter out")}
         description={t(
           "Rows that match any rule here are removed before anything is calculated. Use this for quality-control blanks, trial observations, or a method you do not want on the map."
         )}

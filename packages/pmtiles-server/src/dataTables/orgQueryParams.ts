@@ -8,9 +8,9 @@ export const ORG_QUERY_MAX_LIMIT = 5000;
 export const ORG_QUERY_MAX_TABLES = 50;
 
 const PUBLISHED_TABLE =
-  /^projects\/[^/]+\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/dataTables\/[^/]+(?:\/v2\/[1-9]\d*)?$/i;
+  /^projects\/[^/]+\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/dataTables\/[^/]+(?:\/(?:v2|taxon)\/[1-9]\d*)?$/i;
 const LEGACY_TABLE =
-  /^[^/]+\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/dataTables\/[^/]+(?:\/v2\/[1-9]\d*)?$/i;
+  /^[^/]+\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/dataTables\/[^/]+(?:\/(?:v2|taxon)\/[1-9]\d*)?$/i;
 
 export type OrgQueryParams = {
   q: string;

@@ -364,6 +364,7 @@ export async function handleCompileV2(options: {
        odt.overlay_join_column,
        odt.source_parquet_remote,
        odt.taxon_source_remote,
+       odt.taxon_product_remote,
        odt.derived_product_version,
        odt.derived_product_revision,
        odt.derived_product_remote,
@@ -523,7 +524,16 @@ export async function handleCompileV2(options: {
     JSON_CONTENT_TYPE,
   );
 
-  // Automatic organism re-enrichment when organism config is present.
+  // Taxonomy is an independent product (`taxon_product_remote`). Skip slow
+  // external WoRMS/Wikidata/iNaturalist enrichment during observation compiles
+  // when an independent taxonomy product already covers this subject column.
+  const hasIndependentTaxonProduct = Boolean(
+    row.taxon_product_remote &&
+      row.organism &&
+      typeof row.organism === "object" &&
+      (row.organism as { column?: unknown }).column === config.subjectColumn,
+  );
+
   let compiledOrganism: OrganismInfo | undefined;
   const rawOrganism =
     pendingConfig && "organism" in pendingConfig
@@ -531,6 +541,7 @@ export async function handleCompileV2(options: {
       : uploadOrganismConfig ?? row.organism;
 
   if (
+    !hasIndependentTaxonProduct &&
     config.subjectColumn &&
     rawOrganism &&
     isDataTableOrganismConfig(rawOrganism) &&

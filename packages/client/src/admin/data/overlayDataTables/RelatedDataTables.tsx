@@ -19,6 +19,7 @@ import {
 import { DataTablesColumnStats, GeostatsLayer } from "@seasketch/geostats-types";
 import { droppedJoinInfoFromColumnStats } from "./droppedJoinInfo";
 import { ProjectBackgroundJobContext } from "../../uploads/ProjectBackgroundJobContext";
+import ProjectBackgroundJobManager from "../../uploads/ProjectBackgroundJobManager";
 import { useRegisterDropTarget } from "../../uploads/DataAdminDropTargetContext";
 import { DROP_TARGET_PRIORITY } from "../../uploads/dropTargets";
 import LocalFileDropzone from "../../uploads/LocalFileDropzone";
@@ -1179,18 +1180,17 @@ function DataTableRow({
   table,
   tableOfContentsItemId,
   job,
-  tableJobs,
   onDismissJob,
   onUpdateDetails,
   onDelete,
   onReplace,
   onRefresh,
   onSetVisualizationSettings,
+  onOpenV2Config,
 }: {
   table: OverlayDataTableDetailsFragment;
   tableOfContentsItemId: number;
   job?: DataTableJob;
-  tableJobs?: DataTableJob[];
   onDismissJob: (jobId: string) => void;
   onUpdateDetails: (
     id: number,
@@ -1219,13 +1219,13 @@ function DataTableRow({
     effortMarkerValues: string[],
     excludedValues: { [column: string]: string[] }
   ) => void | Promise<void>;
+  onOpenV2Config: () => void;
 }) {
   const { t } = useTranslation("admin:data");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [temporalOpen, setTemporalOpen] = useState(false);
   const [nodataOpen, setNodataOpen] = useState(false);
   const [organismOpen, setOrganismOpen] = useState(false);
-  const [v2ConfigOpen, setV2ConfigOpen] = useState(false);
   const sameJoinColumn = table.joinColumn === table.overlayJoinColumn;
   const { data: projectMeta, loading: projectLoading } =
     useCurrentProjectMetadata();
@@ -1258,13 +1258,6 @@ function DataTableRow({
   );
   const organism = organismInfoOrNull(table.organism);
   const activeJob = job && isActiveDataTableJob(job) ? job : undefined;
-  const failedCompileJob =
-    job &&
-    job.state === ProjectBackgroundJobState.Failed &&
-    (job.overlayDataTableUpload?.processingOptions as { kind?: string } | null)
-      ?.kind === "compile_v2"
-      ? job
-      : undefined;
   const { confirm } = useDialog();
   const trackOverlayJob = useTrackOverlayDataTableJob();
   const [createReprocess] = useCreateOverlayDataTableReprocessMutation();
@@ -1318,7 +1311,7 @@ function DataTableRow({
             {dataTablesV2Admin && (isUnconfiguredV0 || isV2Table) && (
               <button
                 type="button"
-                onClick={() => setV2ConfigOpen(true)}
+                onClick={onOpenV2Config}
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ${
                   isUnconfiguredV0
                     ? "bg-primary-600 text-white hover:bg-primary-700"
@@ -1350,7 +1343,7 @@ function DataTableRow({
                   <>
                     <DropdownMenu.Item
                       className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 font-medium text-primary-700 outline-none data-[highlighted]:bg-primary-50"
-                      onSelect={() => setV2ConfigOpen(true)}
+                      onSelect={onOpenV2Config}
                     >
                       {derivedVersion === 1
                         ? t("Configure / Upgrade (v2)")
@@ -1426,12 +1419,14 @@ function DataTableRow({
                     </a>
                   </DropdownMenu.Item>
                 ) : null}
-                <DropdownMenu.Item
-                  className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
-                  onSelect={() => onReplace(table.id)}
-                >
-                  {t("Upload new version")}
-                </DropdownMenu.Item>
+                {!dataTablesV2Admin && (
+                  <DropdownMenu.Item
+                    className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
+                    onSelect={() => onReplace(table.id)}
+                  >
+                    {t("Upload new version")}
+                  </DropdownMenu.Item>
+                )}
                 {!isV2Table && !isUnconfiguredV0 && (
                   <DropdownMenu.Item
                     className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-gray-700 outline-none data-[highlighted]:bg-gray-100"
@@ -1541,21 +1536,64 @@ function DataTableRow({
           onJobStarted={onRefresh}
         />
       ) : null}
-      {v2ConfigOpen ? (
-        <DataTableConfigModal
-          table={table}
-          tableOfContentsItemId={tableOfContentsItemId}
-          columnStats={columnStats}
-          accessToken={accessToken}
-          activeJob={activeJob}
-          latestJob={job}
-          tableJobs={tableJobs}
-          lastFailedCompileJob={failedCompileJob}
-          onClose={() => setV2ConfigOpen(false)}
-          onSaved={onRefresh}
-        />
-      ) : null}
     </li>
+  );
+}
+
+function tableStableKey(table: OverlayDataTableDetailsFragment) {
+  return table.stableId || String(table.id);
+}
+
+function OpenDataTableConfigModal({
+  table,
+  tableOfContentsItemId,
+  geostatsLayer,
+  accessToken,
+  job,
+  tableJobs,
+  uploadOverlayDataTable,
+  onClose,
+  onSaved,
+}: {
+  table: OverlayDataTableDetailsFragment;
+  tableOfContentsItemId: number;
+  geostatsLayer?: GeostatsLayer;
+  accessToken?: string | null;
+  job?: DataTableJob;
+  tableJobs?: DataTableJob[];
+  uploadOverlayDataTable?: ProjectBackgroundJobManager["uploadOverlayDataTable"];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { columnStats } = useDataTableColumnStats(
+    columnStatsUrlForTable(table),
+    accessToken
+  );
+  const activeJob = job && isActiveDataTableJob(job) ? job : undefined;
+  const failedCompileJob =
+    job &&
+    job.state === ProjectBackgroundJobState.Failed &&
+    (job.overlayDataTableUpload?.processingOptions as { kind?: string } | null)
+      ?.kind === "compile_v2"
+      ? job
+      : undefined;
+
+  return (
+    <DataTableConfigModal
+      key={tableStableKey(table)}
+      table={table}
+      tableOfContentsItemId={tableOfContentsItemId}
+      geostatsLayer={geostatsLayer}
+      columnStats={columnStats}
+      accessToken={accessToken}
+      activeJob={activeJob}
+      latestJob={job}
+      tableJobs={tableJobs}
+      lastFailedCompileJob={failedCompileJob}
+      uploadOverlayDataTable={uploadOverlayDataTable}
+      onClose={onClose}
+      onSaved={onSaved}
+    />
   );
 }
 
@@ -1625,6 +1663,9 @@ export default function RelatedDataTables({ item }: RelatedDataTablesProps) {
   );
   const [uploadOpen, setUploadOpen] = useState(false);
   const [replaceId, setReplaceId] = useState<number | undefined>();
+  const [configModalTableKey, setConfigModalTableKey] = useState<string | null>(
+    null
+  );
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [dropError, setDropError] = useState<string | null>(null);
   const [isTableDropActive, setIsTableDropActive] = useState(false);
@@ -1637,7 +1678,7 @@ export default function RelatedDataTables({ item }: RelatedDataTablesProps) {
     id: "tables-tab",
     priority: DROP_TARGET_PRIORITY.editorTab,
     intent: { kind: "createDataTable", tableOfContentsItemId: item.id },
-    enabled: !uploadOpen,
+    enabled: !uploadOpen && !configModalTableKey,
   });
   const client = useApolloClient();
   const { confirmDelete } = useDialog();
@@ -1649,6 +1690,13 @@ export default function RelatedDataTables({ item }: RelatedDataTablesProps) {
 
   const layerItem = data?.tableOfContentsItem ?? item;
   const tables = layerItem.overlayDataTables || [];
+  const openConfigTable = useMemo(
+    () =>
+      configModalTableKey
+        ? tables.find((t) => tableStableKey(t) === configModalTableKey) ?? null
+        : null,
+    [configModalTableKey, tables]
+  );
   const layer = layerItem.dataLayer;
   const source = layer?.dataSource;
   const geostatsLayer: GeostatsLayer | undefined = useMemo(() => {
@@ -1852,7 +1900,7 @@ export default function RelatedDataTables({ item }: RelatedDataTablesProps) {
     <>
     <LocalFileDropzone
       accept={DATA_TABLE_FILE_ACCEPT}
-      disabled={uploadOpen}
+      disabled={uploadOpen || Boolean(openConfigTable)}
       onFiles={onDroppedTableFiles}
       onDragStateChange={onTableDropStateChange}
       label={t("Drop a CSV to add a data table")}
@@ -1917,7 +1965,6 @@ export default function RelatedDataTables({ item }: RelatedDataTablesProps) {
               table={table}
               tableOfContentsItemId={layerItem.id}
               job={getJobForTable(table.id, dataTableJobs)}
-              tableJobs={getJobsForTable(table.id, dataTableJobs)}
               onDismissJob={onDismissJob}
               onUpdateDetails={(id, name, description) =>
                 updateTableDetails({
@@ -1947,6 +1994,9 @@ export default function RelatedDataTables({ item }: RelatedDataTablesProps) {
                 setDropError(null);
                 setUploadOpen(true);
               }}
+              onOpenV2Config={() =>
+                setConfigModalTableKey(tableStableKey(table))
+              }
             />
           ))}
         </ul>
@@ -1972,6 +2022,21 @@ export default function RelatedDataTables({ item }: RelatedDataTablesProps) {
         onUploadStarted={onUploadStarted}
         uploadOverlayDataTable={manager?.uploadOverlayDataTable.bind(manager)}
       />
+      {openConfigTable ? (
+        <OpenDataTableConfigModal
+          table={openConfigTable}
+          tableOfContentsItemId={layerItem.id}
+          geostatsLayer={geostatsLayer}
+          accessToken={projectMeta?.project?.mapAccessToken}
+          job={getJobForTable(openConfigTable.id, dataTableJobs)}
+          tableJobs={getJobsForTable(openConfigTable.id, dataTableJobs)}
+          uploadOverlayDataTable={manager?.uploadOverlayDataTable.bind(manager)}
+          onClose={() => setConfigModalTableKey(null)}
+          onSaved={() => {
+            void refetchTablesAndHistory();
+          }}
+        />
+      ) : null}
     </>
   );
 }

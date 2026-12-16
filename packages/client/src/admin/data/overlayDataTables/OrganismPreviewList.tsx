@@ -1,6 +1,6 @@
 import { OrganismCatalogRow, OrganismResolveConfidence } from "@seasketch/geostats-types";
 import { ChevronDownIcon, ChevronUpIcon } from "@heroicons/react/outline";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import INaturalistPhotoCredit from "../../../components/INaturalistThumbnail/INaturalistPhotoCredit";
 import INaturalistThumbnail from "../../../components/INaturalistThumbnail/INaturalistThumbnail";
@@ -10,7 +10,7 @@ import {
   useInaturalistTaxonPhoto,
 } from "../../../dataLayers/inaturalistTaxonPhotos";
 import {
-  OrganismPreviewConfidenceFilter,
+  OrganismPreviewFilter,
   filterOrganismPreviewRows,
 } from "./dataTableOrganismForm";
 
@@ -84,10 +84,12 @@ function OrganismPreviewRow({
   row,
   listEl,
   light,
+  hasTaxonTable,
 }: {
   row: OrganismCatalogRow;
   listEl: HTMLDivElement | null;
   light: boolean;
+  hasTaxonTable?: boolean;
 }) {
   const { t } = useTranslation("admin:data");
   const photoStatus = useInaturalistTaxonPhoto(row.inat_taxon_id, false);
@@ -99,6 +101,33 @@ function OrganismPreviewRow({
   );
   const readyPhoto = photoStatus.status === "ready" ? photoStatus.photo : null;
   const attribution = compactInaturalistAttribution(readyPhoto?.attribution);
+  const notInDataTable = row.in_data_table === false;
+  const missingFromTaxonTable =
+    Boolean(hasTaxonTable) && !notInDataTable && row.in_taxon_table === false;
+  const hasProjectSuppliedInfo =
+    row.confidence !== "high" &&
+    Boolean(
+      row.supplied_common_name ||
+        row.supplied_scientific_name ||
+        row.common_name ||
+        row.scientific_name ||
+        row.description
+    );
+  const suppliedDiffers =
+    row.confidence === "high" &&
+    ((row.supplied_scientific_name &&
+      row.scientific_name &&
+      row.supplied_scientific_name.toLowerCase() !==
+        row.scientific_name.toLowerCase()) ||
+      (row.supplied_common_name &&
+        row.common_name &&
+        row.supplied_common_name.toLowerCase() !==
+          row.common_name.toLowerCase()));
+  const suppliedLabel = suppliedDiffers
+    ? [row.supplied_common_name, row.supplied_scientific_name]
+        .filter((part): part is string => Boolean(part))
+        .join(" · ")
+    : null;
 
   return (
     <article
@@ -142,7 +171,39 @@ function OrganismPreviewRow({
           >
             {confidenceLabel}
           </span>
-          {row.occurrence_count != null ? (
+          {hasProjectSuppliedInfo ? (
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                light
+                  ? "bg-blue-50 text-blue-700 ring-1 ring-blue-600/20"
+                  : "bg-sky-500/15 text-sky-200 ring-1 ring-sky-400/30"
+              }`}
+            >
+              {t("Project-supplied")}
+            </span>
+          ) : null}
+          {missingFromTaxonTable ? (
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                light
+                  ? "bg-amber-50 text-amber-800 ring-1 ring-amber-600/20"
+                  : "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/30"
+              }`}
+            >
+              {t("Missing from Taxonomic Table")}
+            </span>
+          ) : null}
+          {notInDataTable ? (
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                light
+                  ? "bg-gray-100 text-gray-600 ring-1 ring-gray-500/15"
+                  : "bg-white/10 text-gray-300 ring-1 ring-white/10"
+              }`}
+            >
+              {t("Not in Data Table")}
+            </span>
+          ) : row.occurrence_count != null ? (
             <span
               className={`text-[11px] tabular-nums ${
                 light ? "text-gray-500" : "text-gray-400"
@@ -161,6 +222,15 @@ function OrganismPreviewRow({
             }`}
           >
             {row.scientific_name}
+          </p>
+        ) : null}
+        {suppliedLabel ? (
+          <p
+            className={`text-xs ${
+              light ? "text-gray-500" : "text-gray-400"
+            }`}
+          >
+            {t("From Taxonomic Table: {{name}}", { name: suppliedLabel })}
           </p>
         ) : null}
         {extraNames.length > 0 ? (
@@ -239,6 +309,8 @@ export default function OrganismPreviewList({
   emptyLabel,
   tone = "dark",
   listClassName,
+  hasTaxonTable,
+  preferUsedDefault,
 }: {
   rows: OrganismCatalogRow[];
   loading?: boolean;
@@ -246,36 +318,117 @@ export default function OrganismPreviewList({
   emptyLabel?: string;
   tone?: "light" | "dark";
   listClassName?: string;
+  hasTaxonTable?: boolean;
+  preferUsedDefault?: boolean;
 }) {
   const light = tone === "light";
   const { t } = useTranslation("admin:data");
   const [query, setQuery] = useState("");
-  const [confidence, setConfidence] =
-    useState<OrganismPreviewConfidenceFilter>("all");
-
-  const filtered = useMemo(
-    () => filterOrganismPreviewRows(rows, query, confidence),
-    [rows, query, confidence]
+  const usedCount = useMemo(
+    () => rows.filter((row) => row.in_data_table !== false).length,
+    [rows]
   );
-  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  const extraCount = rows.length - usedCount;
+  const hasExtraRows = extraCount > 0;
+  const missingCount = useMemo(
+    () =>
+      hasTaxonTable
+        ? rows.filter(
+            (row) => row.in_data_table !== false && row.in_taxon_table === false
+          ).length
+        : 0,
+    [rows, hasTaxonTable]
+  );
+  const resolvedCount = useMemo(
+    () => rows.filter((row) => row.confidence === "high").length,
+    [rows]
+  );
+  const unresolvedCount = rows.length - resolvedCount;
 
-  const filters: Array<{
-    id: OrganismPreviewConfidenceFilter;
-    label: string;
-    count: number;
-  }> = [
-    { id: "all", label: t("All"), count: rows.length },
-    {
+  const defaultFilter: OrganismPreviewFilter =
+    preferUsedDefault && hasExtraRows ? "used" : "all";
+  const [activeFilter, setActiveFilter] = useState<OrganismPreviewFilter>(
+    defaultFilter
+  );
+  const [userPickedFilter, setUserPickedFilter] = useState(false);
+
+  const filters = useMemo(() => {
+    const list: Array<{
+      id: OrganismPreviewFilter;
+      label: string;
+      count: number;
+    }> = [];
+    if (hasExtraRows) {
+      list.push({
+        id: "used",
+        label: t("Used in this Data Table"),
+        count: usedCount,
+      });
+      list.push({
+        id: "all",
+        label: t("All catalog"),
+        count: rows.length,
+      });
+    } else {
+      list.push({
+        id: "all",
+        label: t("All"),
+        count: rows.length,
+      });
+    }
+    list.push({
       id: "high",
       label: t("Resolved"),
-      count: rows.filter((row) => row.confidence === "high").length,
-    },
-    {
+      count: resolvedCount,
+    });
+    list.push({
       id: "unresolved",
       label: t("Unclassified"),
-      count: rows.filter((row) => row.confidence !== "high").length,
-    },
-  ];
+      count: unresolvedCount,
+    });
+    if (hasTaxonTable && missingCount > 0) {
+      list.push({
+        id: "missingFromTaxonTable",
+        label: t("Missing from Taxonomic Table"),
+        count: missingCount,
+      });
+    }
+    if (hasExtraRows) {
+      list.push({
+        id: "notInDataTable",
+        label: t("Not used in this Data Table"),
+        count: extraCount,
+      });
+    }
+    return list;
+  }, [
+    hasExtraRows,
+    hasTaxonTable,
+    usedCount,
+    rows.length,
+    resolvedCount,
+    unresolvedCount,
+    missingCount,
+    extraCount,
+    t,
+  ]);
+
+  useEffect(() => {
+    if (!userPickedFilter) {
+      setActiveFilter(defaultFilter);
+      return;
+    }
+    if (!filters.some((f) => f.id === activeFilter)) {
+      setActiveFilter(defaultFilter);
+      setUserPickedFilter(false);
+    }
+  }, [defaultFilter, filters, activeFilter, userPickedFilter]);
+
+  const filtered = useMemo(
+    () => filterOrganismPreviewRows(rows, query, activeFilter),
+    [rows, query, activeFilter]
+  );
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
 
   if (loading) {
     return (
@@ -318,8 +471,8 @@ export default function OrganismPreviewList({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <label className="min-w-0 flex-1">
+      <div className="flex flex-col gap-2">
+        <label className="min-w-0 w-full">
           <span className="sr-only">{t("Filter catalog")}</span>
           <input
             type="search"
@@ -338,9 +491,12 @@ export default function OrganismPreviewList({
             <button
               key={item.id}
               type="button"
-              onClick={() => setConfidence(item.id)}
+              onClick={() => {
+                setActiveFilter(item.id);
+                setUserPickedFilter(true);
+              }}
               className={`rounded-full px-2.5 py-1 text-xs font-medium ${
-                confidence === item.id
+                activeFilter === item.id
                   ? light
                     ? "bg-primary-50 text-primary-700 ring-1 ring-primary-600/20"
                     : "bg-white/15 text-white"
@@ -384,6 +540,7 @@ export default function OrganismPreviewList({
               row={item}
               listEl={listEl}
               light={light}
+              hasTaxonTable={hasTaxonTable}
             />
           ))
         )}

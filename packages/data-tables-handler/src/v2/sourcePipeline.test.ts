@@ -1090,6 +1090,11 @@ describe("Data Tables v2 DuckDB sourcePipeline, authoringCoverage & compileV2", 
             return copy;
           };
 
+          assert.equal(compiledSummary.timeline.nativeHistogram?.resolution, "year");
+          assert.ok(
+            (compiledSummary.timeline.nativeHistogram?.buckets.length ?? 0) > 0,
+            "nativeHistogram should contain non-empty buckets",
+          );
           assert.deepEqual(
             norm(previewSummary),
             norm(compiledSummary),

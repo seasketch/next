@@ -23,8 +23,6 @@ import SettingsEffect from "../components/SettingsEffect";
 import {
   emptyStateClassName,
   helpTextClassName,
-  inputClassName,
-  labelClassName,
   secondaryButtonClassName,
 } from "../components/fieldStyles";
 import useColumnHints from "../components/useColumnHints";
@@ -63,16 +61,6 @@ export default function SamplingUnitsSection({
     draft.replicateLabelCustom
   );
   const unitsCap = capitalizeUnit(units);
-
-  const unitNamePresets: Array<{ id: string; label: string }> = [
-    { id: "replicate", label: t("Survey") },
-    { id: "transect", label: t("Transect") },
-    { id: "quadrat", label: t("Quadrat") },
-    { id: "station", label: t("Station") },
-    { id: "camera", label: t("Camera") },
-    { id: "sample", label: t("Sample") },
-    { id: "custom", label: t("Something else") },
-  ];
 
   // Site and observation date are always part of what identifies a unit, and a
   // column cannot be both an identifier and a measurement, species, or
@@ -150,46 +138,6 @@ export default function SamplingUnitsSection({
 
   return (
     <div className="divide-y divide-gray-200">
-      <ConfigSection
-        title={t("What one sampling unit is called")}
-        description={t(
-          "The smallest unit of survey effort in this file, such as one transect, quadrat, or camera drop. Map users see this name in legends, for example “mean count per transect”."
-        )}
-      >
-        <div className="flex flex-wrap gap-2">
-          {unitNamePresets.map((preset) => (
-            <ColumnToggle
-              key={preset.id}
-              monospace={false}
-              label={preset.label}
-              selected={draft.replicateLabel === preset.id}
-              onClick={() => onChange({ replicateLabel: preset.id })}
-            />
-          ))}
-        </div>
-        {draft.replicateLabel === "custom" && (
-          <div className="max-w-sm space-y-1">
-            <label htmlFor="sampling-unit-name" className={labelClassName}>
-              {t("Name for one sampling unit")}
-            </label>
-            <input
-              id="sampling-unit-name"
-              type="text"
-              maxLength={40}
-              value={draft.replicateLabelCustom}
-              onChange={(e) =>
-                onChange({ replicateLabelCustom: e.target.value })
-              }
-              placeholder={t("haul")}
-              className={inputClassName}
-            />
-            <p className={helpTextClassName}>
-              {t("Singular and lowercase, such as haul, tow, dive, or plot.")}
-            </p>
-          </div>
-        )}
-      </ConfigSection>
-
       <ConfigSection
         title={t("Columns that identify one {{unit}}", { unit })}
         description={

@@ -152,6 +152,31 @@ function originalCsvUrl(table: {
   return url.toString();
 }
 
+function taxonProductPrefix(table: {
+  taxonProductRemote?: string | null;
+  parquetUrl?: string | null;
+}): { origin: string; key: string; baseUrl: string } | null {
+  const key = extractRemoteKey(table.taxonProductRemote);
+  if (!key) return null;
+  const origin = uploadsOrigin(table.parquetUrl);
+  return { origin, key, baseUrl: `${origin}/${key}` };
+}
+
+function taxonSourceCsvUrl(table: {
+  taxonSourceCsvRemote?: string | null;
+  taxonSourceFilename?: string | null;
+  parquetUrl?: string | null;
+}): string | null {
+  const key = extractRemoteKey(table.taxonSourceCsvRemote);
+  if (!key) return null;
+  const origin = uploadsOrigin(table.parquetUrl);
+  const url = new URL(`${origin}/${key}`);
+  if (isSafeFilename(table.taxonSourceFilename)) {
+    url.searchParams.set("download", table.taxonSourceFilename.trim());
+  }
+  return url.toString();
+}
+
 function tableHasOrganism(table: { organism?: unknown }): boolean {
   const value = table.organism;
   if (typeof value === "string") {
@@ -264,10 +289,17 @@ export const overlayDataTableUrlResolvers = {
   orgQueryUrl: (table: {
     derivedProductVersion?: number | null;
     derivedProductRemote?: string | null;
+    taxonProductRemote?: string | null;
     parquetUrl?: string | null;
     organism?: unknown;
   }) => {
     if (!tableHasOrganism(table)) return null;
+    const taxon = taxonProductPrefix(table);
+    if (taxon) {
+      const url = new URL(`${taxon.origin}/orgQuery`);
+      url.searchParams.set("tables", taxon.key);
+      return url.toString();
+    }
     const v2 = v2DerivedPrefix(table);
     if (v2) {
       const url = new URL(`${v2.origin}/orgQuery`);
@@ -281,10 +313,13 @@ export const overlayDataTableUrlResolvers = {
   organismCatalogUrl: (table: {
     derivedProductVersion?: number | null;
     derivedProductRemote?: string | null;
+    taxonProductRemote?: string | null;
     parquetUrl?: string | null;
     organism?: unknown;
   }) => {
     if (!tableHasOrganism(table)) return null;
+    const taxon = taxonProductPrefix(table);
+    if (taxon) return `${taxon.baseUrl}/organism-catalog.parquet`;
     const v2 = v2DerivedPrefix(table);
     if (v2) return `${v2.baseUrl}/organism-catalog.parquet`;
     return siblingUrl(table.parquetUrl, "organism-catalog.parquet");
@@ -292,14 +327,22 @@ export const overlayDataTableUrlResolvers = {
   organismPreviewUrl: (table: {
     derivedProductVersion?: number | null;
     derivedProductRemote?: string | null;
+    taxonProductRemote?: string | null;
     parquetUrl?: string | null;
     organism?: unknown;
   }) => {
     if (!tableHasOrganism(table)) return null;
+    const taxon = taxonProductPrefix(table);
+    if (taxon) return `${taxon.baseUrl}/organism-preview.json`;
     const v2 = v2DerivedPrefix(table);
     if (v2) return `${v2.baseUrl}/organism-preview.json`;
     return siblingUrl(table.parquetUrl, "organism-preview.json");
   },
+  taxonSourceCsvUrl: (table: {
+    taxonSourceCsvRemote?: string | null;
+    taxonSourceFilename?: string | null;
+    parquetUrl?: string | null;
+  }) => taxonSourceCsvUrl(table),
   originalCsvUrl: (table: {
     sourceParquetRemote?: string | null;
     sourceCsvFilename?: string | null;
@@ -341,6 +384,7 @@ const OverlayDataTablePlugin = makeExtendSchemaPlugin(() => ({
           columns: [
             "derived_product_version"
             "derived_product_remote"
+            "taxon_product_remote"
             "parquet_url"
             "organism"
           ]
@@ -351,6 +395,7 @@ const OverlayDataTablePlugin = makeExtendSchemaPlugin(() => ({
           columns: [
             "derived_product_version"
             "derived_product_remote"
+            "taxon_product_remote"
             "parquet_url"
             "organism"
           ]
@@ -360,8 +405,17 @@ const OverlayDataTablePlugin = makeExtendSchemaPlugin(() => ({
           columns: [
             "derived_product_version"
             "derived_product_remote"
+            "taxon_product_remote"
             "parquet_url"
             "organism"
+          ]
+        )
+      taxonSourceCsvUrl: String
+        @requires(
+          columns: [
+            "taxon_source_csv_remote"
+            "taxon_source_filename"
+            "parquet_url"
           ]
         )
       originalCsvUrl: String

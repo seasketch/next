@@ -5,6 +5,7 @@ import {
   type AuthoringCoverageSummary,
   type AuthoringDiagnosticWarning,
   type AuthoringFractionQuantiles,
+  type AuthoringNativeHistogram,
   type AuthoringReplicateDiagnostics,
   type AuthoringSentinelDiagnostics,
   type AuthoringSiteEntry,
@@ -2200,6 +2201,7 @@ export async function computeAuthoringCoverageSummary(
 
   let resolution: TimelineResolution = preferredResolution || "year";
   let periods: AuthoringTimelinePeriod[] = [];
+  let nativeHistogram: AuthoringNativeHistogram | undefined;
 
   // Map every event to its period_idx in `_v2_event_periods`.
   if (minStart !== null && maxStart !== null) {
@@ -2291,6 +2293,53 @@ export async function computeAuthoringCoverageSummary(
         siteCount: a?.siteCount ?? 0,
       };
     });
+
+    const parsedTemporal = configFromStoredTemporal(ctx.config.temporal);
+    const nativePrecision = parsedTemporal
+      ? nativePrecisionFromSourceColumns(parsedTemporal.sourceColumns)
+      : "day";
+    const nativeResolution: TimelineResolution =
+      nativePrecision === "year"
+        ? "year"
+        : nativePrecision === "month"
+          ? "month"
+          : "day";
+
+    const nativeRows = await all<{
+      bin_sec: number;
+      rep_cnt: number;
+      obs_cnt: number;
+    }>(
+      conn,
+      `SELECT
+         epoch(date_trunc('${nativeResolution}', timezone('UTC', to_timestamp(e.${quoteIdent(WHEN_START_COLUMN)}))))::BIGINT AS bin_sec,
+         COUNT(DISTINCT e.replicate_id)::BIGINT AS rep_cnt,
+         COALESCE(SUM(o.obs_cnt), 0)::BIGINT AS obs_cnt
+       FROM _v2_events e
+       LEFT JOIN _v2_obs_per_ev o ON e.event_id = o.event_id
+       WHERE e.${quoteIdent(WHEN_START_COLUMN)} IS NOT NULL
+       GROUP BY 1
+       ORDER BY 1 ASC`,
+    );
+    nativeHistogram = {
+      resolution: nativeResolution,
+      buckets: nativeRows.map((r) => {
+        const startSec = toInt(r.bin_sec);
+        const iso = new Date(startSec * 1000).toISOString();
+        const key =
+          nativeResolution === "year"
+            ? iso.slice(0, 4)
+            : nativeResolution === "month"
+              ? iso.slice(0, 7)
+              : iso.slice(0, 10);
+        return {
+          key,
+          startSec,
+          replicateCount: toInt(r.rep_cnt),
+          observationCount: toInt(r.obs_cnt),
+        };
+      }),
+    };
   } else {
     // Non-temporal table: single synthetic period covering all events.
     await run(
@@ -3417,6 +3466,7 @@ export async function computeAuthoringCoverageSummary(
     timeline: {
       resolution,
       periods,
+      ...(nativeHistogram ? { nativeHistogram } : {}),
     },
     siteMatrix,
     replicates,

@@ -9,6 +9,7 @@ import {
   draftToPreviewConfig,
   draftToSaveInput,
   extractPendingDraftFromJob,
+  hasDraftChanges,
   initDraftFromTable,
   pluralUnitLabel,
   shortPluralUnitLabel,
@@ -39,6 +40,10 @@ function baseTable(
     derivedProductRevision: 0,
     derivedProductRemote: null,
     taxonSourceRemote: null,
+    taxonSourceFilename: null,
+    taxonSourceCsvUrl: null,
+    taxonProductRevision: 0,
+    taxonProductRemote: null,
     withinReplicateOp: OverlayDataTableWithinReplicateOp.Sum,
     zeroPopulationMode: OverlayDataTableZeroPopulationMode.AnyMissingSubjects,
     sentinelRules: [],
@@ -297,5 +302,96 @@ describe("DataTableConfigModal draftState", () => {
     expect(
       shortPluralUnitLabel("custom", "transect (60m² bottom area)")
     ).toBe("transects");
+  });
+
+  it("detects unsaved draft changes while ignoring equivalent formatting and computed temporal metadata", () => {
+    const baseline = initDraftFromTable(baseTable());
+    expect(hasDraftChanges(baseline, baseline)).toBe(false);
+
+    // Formatting differences that save identically are not dirty.
+    expect(
+      hasDraftChanges(
+        {
+          ...baseline,
+          name: `  ${baseline.name}  `,
+          description: "   ",
+          filterColumnLabels: {
+            zone: "Zone",
+            depth: "depth",
+            ...baseline.filterColumnLabels,
+          },
+        },
+        {
+          ...baseline,
+          filterColumnLabels: {
+            ...baseline.filterColumnLabels,
+            zone: "Zone",
+          },
+        }
+      )
+    ).toBe(false);
+
+    // Meaningful edits mark the draft dirty.
+    expect(
+      hasDraftChanges({ ...baseline, name: "Renamed Fish" }, baseline)
+    ).toBe(true);
+    expect(
+      hasDraftChanges({ ...baseline, withinReplicateOp: "mean" }, baseline)
+    ).toBe(true);
+    expect(
+      hasDraftChanges(
+        { ...baseline, nodataValues: [...baseline.nodataValues, -999] },
+        baseline
+      )
+    ).toBe(true);
+
+    // Reverting dates back to the same source columns ignores recomputed
+    // coverage and authoredBy metadata.
+    const originalTemporal = temporalFromForm(
+      {
+        ...emptyDataTableTemporalForm(),
+        mode: "components",
+        yearColumn: "year",
+        monthColumn: "month",
+        defaultViewResolution: "year",
+        supportedViewResolutions: ["year", "month"],
+      },
+      null
+    );
+    const baselineWithDates = {
+      ...baseline,
+      temporal: originalTemporal
+        ? {
+            ...originalTemporal,
+            coverage: {
+              kind: "interval" as const,
+              start: "1999-01",
+              end: "2024-12",
+              precision: "month" as const,
+            },
+            authoredBy: "heuristic" as const,
+          }
+        : null,
+    };
+    expect(
+      hasDraftChanges(
+        { ...baseline, temporal: originalTemporal },
+        baselineWithDates
+      )
+    ).toBe(false);
+
+    // Half-finished date mode switch (temporal still null) is detected.
+    expect(
+      hasDraftChanges(
+        { ...baseline, temporal: null },
+        { ...baseline, temporal: null },
+        { currentTemporalMode: "components", baselineTemporalMode: "none" }
+      )
+    ).toBe(true);
+
+    // Unsaved taxonomy form edits mark the modal dirty.
+    expect(
+      hasDraftChanges(baseline, baseline, { taxonomyDirty: true })
+    ).toBe(true);
   });
 });

@@ -12,12 +12,15 @@ import {
 import {
   DataTableOrganismConfig,
   DataTablesColumnStats,
+  GeostatsLayer,
+  isOrganismInfo,
 } from "@seasketch/geostats-types";
 import {
   JobDetailsFragment,
   OverlayDataTableDetailsFragment,
   ProjectBackgroundJobState,
   useCancelUploadMutation,
+  useClassifyOverlayDataTableTaxaMutation,
   useClearOverlayDataTableTaxonSourceMutation,
   usePreviewOverlayDataTableCoverageQuery,
   useSaveOverlayDataTableV2ConfigMutation,
@@ -32,12 +35,18 @@ import { withHostedDownloadAuth } from "../../../../dataLayers/tilesAuth";
 import { isInternalWhenColumn } from "../../../../dataLayers/dataTableQueryApi";
 import {
   formatOrganismLookupProgress,
+  formStateFromOrganism,
+  observationAttributes,
   organismJobProgressMessage,
+  rolesForSourceAndJoinTables,
+  suggestValueKindForColumn,
 } from "../dataTableOrganismForm";
 import {
   DataTableTemporalFormState,
   formStateFromTemporal,
 } from "../dataTableTemporalForm";
+import ProjectBackgroundJobManager from "../../../uploads/ProjectBackgroundJobManager";
+import { DataTableUploadProcessingOptions } from "../types";
 import { useTrackOverlayDataTableJob } from "../useDataTableReprocessJob";
 import Callout from "./components/Callout";
 import ConfigTabStrip, {
@@ -49,6 +58,7 @@ import {
   draftToPreviewConfig,
   draftToSaveInput,
   extractPendingDraftFromJob,
+  hasDraftChanges,
   initDraftFromTable,
   shortPluralUnitLabel,
   shortSingularUnitLabel,
@@ -63,14 +73,35 @@ import {
   worstIssueByTab,
 } from "./previewInsights";
 import DataTablePreviewTab from "./preview/DataTablePreviewTab";
+import { ReplaceTableFileRequest } from "../DataTableCsvAnalysis";
 import BasicsSection from "./sections/BasicsSection";
 import DataCleaningSection from "./sections/DataCleaningSection";
 import MapFiltersSection from "./sections/MapFiltersSection";
 import SamplingUnitsSection from "./sections/SamplingUnitsSection";
 import SpeciesSection from "./sections/SpeciesSection";
 import SurveyDatesSection from "./sections/SurveyDatesSection";
+import {
+  buildInitialTaxonDraftState,
+  TaxonTableDraftState,
+} from "./sections/TaxonomyLookup";
 
 export type DataTableConfigModalJob = JobDetailsFragment;
+
+function jobProcessingKind(
+  job: DataTableConfigModalJob | null | undefined
+): string | null {
+  const opts = job?.overlayDataTableUpload?.processingOptions;
+  if (!opts || typeof opts !== "object") return null;
+  const kind = (opts as Record<string, unknown>).kind;
+  return typeof kind === "string" ? kind : null;
+}
+
+function isTaxonomyJob(
+  job: DataTableConfigModalJob | null | undefined
+): boolean {
+  const kind = jobProcessingKind(job);
+  return kind === "classify_taxa" || kind === "taxon_source";
+}
 
 /** Configure first, preview last. */
 const TAB_ORDER: ConfigTab[] = [
@@ -98,7 +129,9 @@ function formatRebuildProgressLabel(
     return phaseOverride || t("Rebuilding table…");
   }
   if (job.progressMessage === "uploading") {
-    return t("Uploading lookup CSV…");
+    return job.overlayDataTableUpload?.replaceOverlayDataTableId
+      ? t("Uploading new version…")
+      : t("Uploading Taxonomic Table CSV…");
   }
   const mapped = organismJobProgressMessage(job.progressMessage);
   if (mapped?.kind === "lookup") {
@@ -114,11 +147,11 @@ function formatRebuildProgressLabel(
       case "reading-table":
         return t("Reading table…");
       case "reading-class":
-        return t("Reading lookup CSV…");
+        return t("Reading Taxonomic Table CSV…");
       case "normalizing-class":
-        return t("Normalizing lookup CSV…");
+        return t("Normalizing Taxonomic Table CSV…");
       case "uploading-class":
-        return t("Saving lookup table…");
+        return t("Saving Taxonomic Table…");
       case "compiling-table":
         return t("Preparing table…");
       case "worms-snapshot":
@@ -126,7 +159,7 @@ function formatRebuildProgressLabel(
       case "resolving":
         return t("Looking up taxa…");
       case "writing":
-        return t("Writing catalog…");
+        return t("Writing taxonomy catalog…");
       default:
         break;
     }
@@ -137,23 +170,27 @@ function formatRebuildProgressLabel(
 export default function DataTableConfigModal({
   table,
   tableOfContentsItemId,
+  geostatsLayer,
   columnStats,
   accessToken,
   activeJob,
   latestJob,
   tableJobs,
   lastFailedCompileJob,
+  uploadOverlayDataTable,
   onClose,
   onSaved,
 }: {
   table: OverlayDataTableDetailsFragment;
   tableOfContentsItemId: number;
+  geostatsLayer?: GeostatsLayer;
   columnStats?: DataTablesColumnStats;
   accessToken?: string | null;
   activeJob?: DataTableConfigModalJob | null;
   latestJob?: DataTableConfigModalJob | null;
   tableJobs?: DataTableConfigModalJob[] | null;
   lastFailedCompileJob?: DataTableConfigModalJob | null;
+  uploadOverlayDataTable?: ProjectBackgroundJobManager["uploadOverlayDataTable"];
   onClose: () => void;
   onSaved?: () => void;
 }) {
@@ -169,6 +206,26 @@ export default function DataTableConfigModal({
   const [temporalForm, setTemporalForm] = useState<DataTableTemporalFormState>(
     () => formStateFromTemporal(initialDraft.temporal)
   );
+  const [savedBaseline, setSavedBaseline] = useState<DataTableV2Draft>(
+    () => initialDraft
+  );
+  const [savedTemporalMode, setSavedTemporalMode] = useState<
+    DataTableTemporalFormState["mode"]
+  >(() => formStateFromTemporal(initialDraft.temporal).mode);
+  const [taxonomyDirty, setTaxonomyDirty] = useState(false);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const lastSubmittedBaselineRef = useRef<{
+    draft: DataTableV2Draft;
+    temporalMode: DataTableTemporalFormState["mode"];
+  } | null>(null);
+
+  const commitSubmittedBaseline = useCallback(() => {
+    const submitted = lastSubmittedBaselineRef.current;
+    if (!submitted) return;
+    lastSubmittedBaselineRef.current = null;
+    setSavedBaseline(submitted.draft);
+    setSavedTemporalMode(submitted.temporalMode);
+  }, []);
   const [activeTab, setActiveTab] = useState<ConfigTab>("basics");
   const [preferredResolution, setPreferredResolution] = useState<
     TimelineResolution | undefined
@@ -184,36 +241,145 @@ export default function DataTableConfigModal({
     }
   }, [activeTab]);
 
+  const observationColumns = useMemo(
+    () => observationAttributes(columnStats).map((attr) => attr.attribute),
+    [columnStats]
+  );
+  // Lifted here so switching tabs preserves staged Taxonomic Table CSV and
+  // column assignments.
+  const [taxonState, setTaxonState] = useState<TaxonTableDraftState>(() =>
+    buildInitialTaxonDraftState(
+      initialDraft.organism ?? table.organism,
+      initialDraft.subjectColumn || "",
+      observationColumns
+    )
+  );
+  const prevSubjectForTaxonRef = useRef(draft.subjectColumn || "");
+  useEffect(() => {
+    const subjectColumn = draft.subjectColumn || "";
+    if (prevSubjectForTaxonRef.current === subjectColumn) return;
+    prevSubjectForTaxonRef.current = subjectColumn;
+    if (!subjectColumn) return;
+    const valueKind = suggestValueKindForColumn(subjectColumn);
+    setTaxonState((prev) => ({
+      ...prev,
+      form: {
+        ...prev.form,
+        column: subjectColumn,
+        valueKind,
+        roles: rolesForSourceAndJoinTables(
+          observationColumns,
+          prev.classHeaders,
+          subjectColumn,
+          valueKind,
+          prev.form.roles
+        ),
+      },
+    }));
+  }, [draft.subjectColumn, observationColumns]);
+
+  const seededTaxonRolesRef = useRef(
+    Object.keys(taxonState.form.roles).length > 0
+  );
+  useEffect(() => {
+    const subjectColumn = draft.subjectColumn || "";
+    if (
+      seededTaxonRolesRef.current ||
+      observationColumns.length === 0 ||
+      !subjectColumn
+    ) {
+      return;
+    }
+    seededTaxonRolesRef.current = true;
+    setTaxonState((prev) => ({
+      ...prev,
+      form: {
+        ...prev.form,
+        roles: rolesForSourceAndJoinTables(
+          observationColumns,
+          prev.classHeaders,
+          subjectColumn,
+          prev.form.valueKind,
+          prev.form.roles
+        ),
+      },
+    }));
+  }, [observationColumns, draft.subjectColumn]);
+
   const [submittedJobId, setSubmittedJobId] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
   const [classifyStage, setClassifyStage] = useState<
-    "idle" | "uploading_csv" | "normalizing_csv" | "starting_compile" | "compiling"
+    "idle" | "uploading_csv" | "running"
   >("idle");
-  const [classifyTaxonJobId, setClassifyTaxonJobId] = useState<string | null>(
-    null
-  );
-  const [classifyCompileJobId, setClassifyCompileJobId] = useState<
-    string | null
-  >(null);
+  const [classifyJobId, setClassifyJobId] = useState<string | null>(null);
   const [classifyError, setClassifyError] = useState<string | null>(null);
+  const [classifyRefreshing, setClassifyRefreshing] = useState(false);
   const [classifyCompletedEpoch, setClassifyCompletedEpoch] = useState(0);
-  const pendingCompileRef = useRef<{
-    draftSnapshot: DataTableV2Draft;
+  const classifyBaselineRef = useRef<{
+    taxonRev: number;
+    previewUrl: string | null;
+    organism: unknown;
   } | null>(null);
   const syncOrganismFromTableRef = useRef(false);
 
-  // After classification completes and the parent refetches the table row,
-  // align draft.organism with the server's normalized organism metadata so
-  // subsequent saves don't overwrite it with pre-normalization CSV column names.
+  const [replaceStage, setReplaceStage] = useState<
+    "idle" | "uploading" | "starting_compile"
+  >("idle");
+  const [replaceUploadJobId, setReplaceUploadJobId] = useState<string | null>(
+    null
+  );
+  const pendingReplaceRef = useRef<{
+    previousTableId: number;
+    autoCompile: boolean;
+    draftSnapshot: DataTableV2Draft;
+  } | null>(null);
+
+  // After standalone classification completes and the parent refetches the
+  // table row, align draft.organism, savedBaseline.organism, and taxonState
+  // immediately in place without reopening the modal.
   useEffect(() => {
     if (!syncOrganismFromTableRef.current) return;
-    if (table.organism) {
-      setDraft((prev) => ({ ...prev, organism: table.organism }));
-      syncOrganismFromTableRef.current = false;
-    }
-  }, [table.organism, table.derivedProductRevision]);
+    const baseline = classifyBaselineRef.current;
+    const currentRev = table.taxonProductRevision ?? 0;
+    const currentPreviewUrl = table.organismPreviewUrl ?? null;
+    const tableUpdated =
+      !baseline ||
+      currentRev !== baseline.taxonRev ||
+      currentPreviewUrl !== baseline.previewUrl ||
+      table.organism !== baseline.organism;
+    if (!tableUpdated) return;
+
+    syncOrganismFromTableRef.current = false;
+    classifyBaselineRef.current = null;
+    setClassifyRefreshing(false);
+    setDraft((prev) => ({ ...prev, organism: table.organism ?? null }));
+    setSavedBaseline((prev) => ({ ...prev, organism: table.organism ?? null }));
+    const subjectColumn = draft.subjectColumn || "";
+    setTaxonState((prev) => ({
+      ...prev,
+      stagedFile: null,
+      removedExistingCsv: false,
+      columnsOpen: false,
+      loadedSavedCsvUrl: null,
+      classHeaders: table.taxonSourceCsvUrl ? prev.classHeaders : [],
+      classRows: table.taxonSourceCsvUrl ? prev.classRows : [],
+      form:
+        isOrganismInfo(table.organism) &&
+        table.organism.column === subjectColumn
+          ? formStateFromOrganism(table.organism)
+          : prev.form,
+    }));
+    setTaxonomyDirty(false);
+    setClassifyCompletedEpoch((n) => n + 1);
+  }, [
+    table.organism,
+    table.taxonProductRevision,
+    table.organismPreviewUrl,
+    table.taxonSourceCsvUrl,
+    draft.subjectColumn,
+  ]);
 
   const { data: projectMeta } = useCurrentProjectMetadata();
   const projectId = projectMeta?.project?.id;
@@ -221,6 +387,7 @@ export default function DataTableConfigModal({
   const [saveV2Config, { loading: submittingSave }] =
     useSaveOverlayDataTableV2ConfigMutation();
   const [uploadTaxonSource] = useUploadOverlayDataTableTaxonSourceMutation();
+  const [classifyTaxaMutation] = useClassifyOverlayDataTableTaxaMutation();
   const [submitUpload] = useSubmitOverlayDataTableUploadMutation();
   const [clearTaxonSource] = useClearOverlayDataTableTaxonSourceMutation();
   const [cancelUpload] = useCancelUploadMutation();
@@ -299,11 +466,20 @@ export default function DataTableConfigModal({
     setForceLivePreview(false);
   }, [table.diagnosticsUrl]);
 
+  const needsNativeHistogram = Boolean(
+    activeTab === "dates" &&
+      draft.temporal &&
+      compiledDiagnostics &&
+      compiledDiagnostics.url === table.diagnosticsUrl &&
+      !compiledDiagnostics.summary.timeline.nativeHistogram
+  );
+
   const canUseCompiledDiagnostics = Boolean(
     table.derivedProductVersion === 2 &&
       table.diagnosticsUrl &&
       !diagnosticsFailed &&
       !forceLivePreview &&
+      !needsNativeHistogram &&
       requested.key === initialPreviewKey &&
       !preferredResolution &&
       !dimensionColumn
@@ -413,62 +589,152 @@ export default function DataTableConfigModal({
   }, [dismissedRestoreBanner, lastFailedCompileJob, initialDraft]);
 
   // ---------------------------------------------------------------------
-  // Saving and taxonomic classification run background jobs.
+  // Saving (compile_v2) and standalone taxonomic classification run
+  // independent background jobs. Taxonomy classification updates the
+  // draft table's taxonomy product in place without locking the modal.
   // ---------------------------------------------------------------------
   const watchedJob = activeJob ?? null;
+  const watchedRebuildJob =
+    watchedJob && !isTaxonomyJob(watchedJob) ? watchedJob : null;
+  const watchedTaxonJob =
+    watchedJob && isTaxonomyJob(watchedJob) ? watchedJob : null;
+
   const trackedTaxonJob = useMemo(() => {
-    if (!classifyTaxonJobId) return null;
-    const match = tableJobs?.find((j) => j.id === classifyTaxonJobId);
+    if (!classifyJobId) return null;
+    const match = tableJobs?.find((j) => j.id === classifyJobId);
     if (match) return match;
-    return latestJob?.id === classifyTaxonJobId ? latestJob : null;
-  }, [classifyTaxonJobId, tableJobs, latestJob]);
-  const trackedCompileJob = useMemo(() => {
-    if (!classifyCompileJobId) return null;
-    const match = tableJobs?.find((j) => j.id === classifyCompileJobId);
+    return latestJob?.id === classifyJobId ? latestJob : null;
+  }, [classifyJobId, tableJobs, latestJob]);
+
+  const trackedReplaceJob = useMemo(() => {
+    if (!replaceUploadJobId) return null;
+    const match = tableJobs?.find((j) => j.id === replaceUploadJobId);
     if (match) return match;
-    return latestJob?.id === classifyCompileJobId ? latestJob : null;
-  }, [classifyCompileJobId, tableJobs, latestJob]);
-  const classifyJob =
-    trackedTaxonJob ?? trackedCompileJob ?? activeJob ?? null;
+    return latestJob?.id === replaceUploadJobId ? latestJob : null;
+  }, [replaceUploadJobId, tableJobs, latestJob]);
+
+  const classifyJob = trackedTaxonJob ?? watchedTaxonJob ?? null;
 
   const classifyBusy =
     classifyStage !== "idle" ||
-    Boolean(classifyTaxonJobId) ||
-    Boolean(classifyCompileJobId) ||
-    activeJob?.state === ProjectBackgroundJobState.Queued ||
-    activeJob?.state === ProjectBackgroundJobState.Running;
+    Boolean(classifyJobId) ||
+    watchedTaxonJob?.state === ProjectBackgroundJobState.Queued ||
+    watchedTaxonJob?.state === ProjectBackgroundJobState.Running;
 
   const isRebuilding =
     submittingSave ||
-    classifyStage !== "idle" ||
-    watchedJob?.state === ProjectBackgroundJobState.Queued ||
-    watchedJob?.state === ProjectBackgroundJobState.Running;
+    replaceStage !== "idle" ||
+    Boolean(replaceUploadJobId) ||
+    watchedRebuildJob?.state === ProjectBackgroundJobState.Queued ||
+    watchedRebuildJob?.state === ProjectBackgroundJobState.Running;
+
+  const rebuildPhaseLabel = useMemo(() => {
+    if (replaceStage === "uploading") {
+      return t("Uploading new version…");
+    }
+    if (replaceStage === "starting_compile") {
+      return t("Rebuilding table with new file…");
+    }
+    return null;
+  }, [replaceStage, t]);
 
   const classifyPhaseLabel = useMemo(() => {
-    switch (classifyStage) {
-      case "uploading_csv":
-        return t("Uploading lookup CSV…");
-      case "normalizing_csv":
-        return t("Normalizing lookup CSV…");
-      case "starting_compile":
-        return t("Starting taxonomic classification…");
-      default:
-        return null;
+    if (classifyStage === "uploading_csv") {
+      return t("Uploading Taxonomic Table CSV…");
     }
+    if (classifyStage === "running") {
+      return t("Starting taxonomic classification…");
+    }
+    return null;
   }, [classifyStage, t]);
 
-  // Step 1 -> Step 2 transition when a lookup CSV upload job finishes.
+  // Standalone taxonomic classification completion / failure.
   useEffect(() => {
-    if (!classifyTaxonJobId || !trackedTaxonJob) return;
+    if (!classifyJobId || !trackedTaxonJob) return;
     if (trackedTaxonJob.state === ProjectBackgroundJobState.Complete) {
-      const pending = pendingCompileRef.current;
-      pendingCompileRef.current = null;
-      setClassifyTaxonJobId(null);
-      if (!pending) {
-        setClassifyStage("idle");
-        return;
-      }
-      setClassifyStage("starting_compile");
+      syncOrganismFromTableRef.current = true;
+      setClassifyJobId(null);
+      setClassifyStage("idle");
+      setClassifyError(null);
+      setClassifyRefreshing(true);
+      onSaved?.();
+    } else if (trackedTaxonJob.state === ProjectBackgroundJobState.Failed) {
+      classifyBaselineRef.current = null;
+      syncOrganismFromTableRef.current = false;
+      setClassifyJobId(null);
+      setClassifyStage("idle");
+      setClassifyRefreshing(false);
+      setClassifyError(
+        trackedTaxonJob.errorMessage || t("Taxonomic classification failed.")
+      );
+    }
+  }, [classifyJobId, trackedTaxonJob, onSaved, t]);
+
+  // Safety timeout: if onSaved() refetch finished without changing
+  // taxonProductRevision (e.g. identical metadata), clear classifyRefreshing
+  // and still reload organism-preview.json.
+  useEffect(() => {
+    if (!classifyRefreshing) return;
+    const timer = window.setTimeout(() => {
+      if (!syncOrganismFromTableRef.current) return;
+      syncOrganismFromTableRef.current = false;
+      classifyBaselineRef.current = null;
+      setClassifyRefreshing(false);
+      setClassifyCompletedEpoch((n) => n + 1);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [classifyRefreshing]);
+
+  // Track an externally started taxonomy job (e.g. modal closed & reopened
+  // while classification was running).
+  const sawExternalTaxonRef = useRef(false);
+  useEffect(() => {
+    if (classifyJobId || classifyStage !== "idle") return;
+    if (
+      watchedTaxonJob?.state === ProjectBackgroundJobState.Queued ||
+      watchedTaxonJob?.state === ProjectBackgroundJobState.Running
+    ) {
+      sawExternalTaxonRef.current = true;
+      return;
+    }
+    if (!sawExternalTaxonRef.current) return;
+    sawExternalTaxonRef.current = false;
+    syncOrganismFromTableRef.current = true;
+    setClassifyRefreshing(true);
+    onSaved?.();
+  }, [classifyJobId, classifyStage, watchedTaxonJob, onSaved]);
+
+  // Track replacement CSV upload job completion/failure.
+  useEffect(() => {
+    if (!replaceUploadJobId || !trackedReplaceJob) return;
+    if (trackedReplaceJob.state === ProjectBackgroundJobState.Complete) {
+      onSaved?.();
+    } else if (trackedReplaceJob.state === ProjectBackgroundJobState.Failed) {
+      pendingReplaceRef.current = null;
+      setReplaceUploadJobId(null);
+      setReplaceStage("idle");
+      setSaveError(
+        trackedReplaceJob.errorMessage ||
+          t("The replacement file could not be processed.")
+      );
+    }
+  }, [replaceUploadJobId, trackedReplaceJob, onSaved, t]);
+
+  // Once the parent refetches and hands us the newly created replacement row,
+  // either auto-compile v2 (for previously live tables) or refresh the draft
+  // on the new v0 row.
+  useEffect(() => {
+    const pending = pendingReplaceRef.current;
+    if (!pending || table.id === pending.previousTableId) return;
+    pendingReplaceRef.current = null;
+    setReplaceUploadJobId(null);
+
+    if (pending.autoCompile) {
+      setReplaceStage("starting_compile");
+      lastSubmittedBaselineRef.current = {
+        draft: pending.draftSnapshot,
+        temporalMode: formStateFromTemporal(pending.draftSnapshot.temporal).mode,
+      };
       void (async () => {
         try {
           const res = await saveV2Config({
@@ -479,107 +745,86 @@ export default function DataTableConfigModal({
           const compileJob =
             res.data?.saveOverlayDataTableV2Config?.projectBackgroundJob;
           if (compileJob) {
-            setClassifyCompileJobId(compileJob.id);
-            setClassifyStage("compiling");
+            setSubmittedJobId(compileJob.id);
             trackJob(tableOfContentsItemId, compileJob);
+            setReplaceStage("idle");
           } else {
-            syncOrganismFromTableRef.current = true;
-            setClassifyStage("idle");
-            setClassifyCompletedEpoch((n) => n + 1);
+            commitSubmittedBaseline();
+            setReplaceStage("idle");
+            setSavedSuccess(true);
             onSaved?.();
             refreshLivePreview();
           }
         } catch (err) {
-          setClassifyStage("idle");
-          setClassifyError((err as Error).message || String(err));
+          lastSubmittedBaselineRef.current = null;
+          setReplaceStage("idle");
+          setSaveError((err as Error).message || String(err));
         }
       })();
-    } else if (trackedTaxonJob.state === ProjectBackgroundJobState.Failed) {
-      pendingCompileRef.current = null;
-      setClassifyTaxonJobId(null);
-      setClassifyStage("idle");
-      setClassifyError(
-        trackedTaxonJob.errorMessage || t("Lookup CSV could not be processed.")
-      );
+    } else {
+      setReplaceStage("idle");
+      const nextDraft = initDraftFromTable(table, columnStats);
+      const nextTemporalForm = formStateFromTemporal(nextDraft.temporal);
+      setDraft(nextDraft);
+      setTemporalForm(nextTemporalForm);
+      setSavedBaseline(nextDraft);
+      setSavedTemporalMode(nextTemporalForm.mode);
+      refreshLivePreview();
     }
   }, [
-    classifyTaxonJobId,
-    trackedTaxonJob,
+    table,
+    columnStats,
     saveV2Config,
-    table.id,
     tableOfContentsItemId,
     trackJob,
+    commitSubmittedBaseline,
     onSaved,
     refreshLivePreview,
-    t,
   ]);
-
-  // Step 2 completion when the classification compile job finishes.
-  useEffect(() => {
-    if (!classifyCompileJobId || !trackedCompileJob) return;
-    if (trackedCompileJob.state === ProjectBackgroundJobState.Complete) {
-      syncOrganismFromTableRef.current = true;
-      setClassifyCompileJobId(null);
-      setClassifyStage("idle");
-      setClassifyError(null);
-      setClassifyCompletedEpoch((n) => n + 1);
-      onSaved?.();
-      refreshLivePreview();
-    } else if (trackedCompileJob.state === ProjectBackgroundJobState.Failed) {
-      setClassifyCompileJobId(null);
-      setClassifyStage("idle");
-      setClassifyError(
-        trackedCompileJob.errorMessage || t("Taxonomic classification failed.")
-      );
-    }
-  }, [classifyCompileJobId, trackedCompileJob, onSaved, refreshLivePreview, t]);
 
   const sawRebuildRef = useRef(false);
   useEffect(() => {
-    if (
-      classifyStage !== "idle" ||
-      classifyTaxonJobId ||
-      classifyCompileJobId
-    ) {
+    if (replaceStage !== "idle" || replaceUploadJobId) {
       return;
     }
     if (
-      watchedJob?.state === ProjectBackgroundJobState.Queued ||
-      watchedJob?.state === ProjectBackgroundJobState.Running
+      watchedRebuildJob?.state === ProjectBackgroundJobState.Queued ||
+      watchedRebuildJob?.state === ProjectBackgroundJobState.Running
     ) {
       sawRebuildRef.current = true;
       return;
     }
     if (!submittedJobId && !sawRebuildRef.current) return;
 
-    if (watchedJob?.state === ProjectBackgroundJobState.Complete) {
+    if (watchedRebuildJob?.state === ProjectBackgroundJobState.Complete) {
       sawRebuildRef.current = false;
+      commitSubmittedBaseline();
       setSubmittedJobId(null);
       setSaveError(null);
       setSavedSuccess(true);
-      setClassifyCompletedEpoch((n) => n + 1);
       onSaved?.();
-    } else if (watchedJob?.state === ProjectBackgroundJobState.Failed) {
+    } else if (watchedRebuildJob?.state === ProjectBackgroundJobState.Failed) {
       sawRebuildRef.current = false;
+      lastSubmittedBaselineRef.current = null;
       setSubmittedJobId(null);
       setSaveError(
-        watchedJob.errorMessage ||
+        watchedRebuildJob.errorMessage ||
           t("The table could not be rebuilt. Your settings are still here.")
       );
-    } else if (sawRebuildRef.current && !watchedJob) {
+    } else if (sawRebuildRef.current && !watchedRebuildJob) {
       // The job finished and dropped off the list of active jobs.
       sawRebuildRef.current = false;
+      commitSubmittedBaseline();
       setSubmittedJobId(null);
       setSavedSuccess(true);
-      setClassifyCompletedEpoch((n) => n + 1);
       onSaved?.();
     }
   }, [
-    watchedJob,
+    watchedRebuildJob,
     submittedJobId,
-    classifyStage,
-    classifyTaxonJobId,
-    classifyCompileJobId,
+    replaceStage,
+    replaceUploadJobId,
+    commitSubmittedBaseline,
     onSaved,
     t,
   ]);
@@ -630,6 +875,10 @@ export default function DataTableConfigModal({
       return;
     }
     try {
+      lastSubmittedBaselineRef.current = {
+        draft,
+        temporalMode: temporalForm.mode,
+      };
       const res = await saveV2Config({
         variables: {
           input: draftToSaveInput(draft, table.id),
@@ -639,8 +888,13 @@ export default function DataTableConfigModal({
       if (job) {
         setSubmittedJobId(job.id);
         trackJob(tableOfContentsItemId, job);
+      } else {
+        commitSubmittedBaseline();
+        setSavedSuccess(true);
+        onSaved?.();
       }
     } catch (err) {
+      lastSubmittedBaselineRef.current = null;
       setSaveError((err as Error).message || String(err));
     }
   };
@@ -649,23 +903,19 @@ export default function DataTableConfigModal({
     async ({
       organismConfig,
       classFile,
+      keepExistingTaxonSource,
     }: {
       organismConfig: DataTableOrganismConfig;
       classFile: File | null;
+      keepExistingTaxonSource: boolean;
     }) => {
       setClassifyError(null);
-      setSaveError(null);
-      setSavedSuccess(false);
-      const nextDraft: DataTableV2Draft = {
-        ...draft,
-        organism: organismConfig,
+      setClassifyRefreshing(false);
+      classifyBaselineRef.current = {
+        taxonRev: table.taxonProductRevision ?? 0,
+        previewUrl: table.organismPreviewUrl ?? null,
+        organism: table.organism,
       };
-      const invalid = validateDraftForSave(nextDraft);
-      if (invalid) {
-        setClassifyError(invalid.message);
-        return;
-      }
-      setDraft(nextDraft);
 
       if (classFile) {
         setClassifyStage("uploading_csv");
@@ -691,7 +941,7 @@ export default function DataTableConfigModal({
           createdJobId = job?.id ?? null;
           if (!upload?.presignedUploadUrl || !job?.id) {
             throw new Error(
-              t("Could not get an upload URL for the lookup CSV.")
+              t("Could not get an upload URL for the Taxonomic Table CSV.")
             );
           }
           const putResponse = await fetch(upload.presignedUploadUrl, {
@@ -704,9 +954,8 @@ export default function DataTableConfigModal({
               t("Upload failed ({{status}}).", { status: putResponse.status })
             );
           }
-          pendingCompileRef.current = { draftSnapshot: nextDraft };
-          setClassifyTaxonJobId(job.id);
-          setClassifyStage("normalizing_csv");
+          setClassifyJobId(job.id);
+          setClassifyStage("running");
           trackJob(tableOfContentsItemId, job);
           await submitUpload({ variables: { jobId: job.id } });
         } catch (err) {
@@ -715,68 +964,125 @@ export default function DataTableConfigModal({
               variables: { projectId, jobId: createdJobId },
             }).catch(() => {});
           }
-          pendingCompileRef.current = null;
-          setClassifyTaxonJobId(null);
+          classifyBaselineRef.current = null;
+          setClassifyJobId(null);
           setClassifyStage("idle");
           setClassifyError((err as Error).message || String(err));
         }
         return;
       }
 
-      setClassifyStage("starting_compile");
+      setClassifyStage("running");
       try {
-        const res = await saveV2Config({
+        const res = await classifyTaxaMutation({
           variables: {
-            input: draftToSaveInput(nextDraft, table.id),
+            input: {
+              tableId: table.id,
+              organismConfig,
+              keepExistingTaxonSource,
+            },
           },
         });
-        const compileJob =
-          res.data?.saveOverlayDataTableV2Config?.projectBackgroundJob;
-        if (compileJob) {
-          setClassifyCompileJobId(compileJob.id);
-          setClassifyStage("compiling");
-          trackJob(tableOfContentsItemId, compileJob);
+        const job =
+          res.data?.classifyOverlayDataTableTaxa?.projectBackgroundJob;
+        if (job) {
+          setClassifyJobId(job.id);
+          trackJob(tableOfContentsItemId, job);
         } else {
           syncOrganismFromTableRef.current = true;
           setClassifyStage("idle");
-          setClassifyCompletedEpoch((n) => n + 1);
+          setClassifyRefreshing(true);
           onSaved?.();
-          refreshLivePreview();
         }
       } catch (err) {
+        classifyBaselineRef.current = null;
         setClassifyStage("idle");
         setClassifyError((err as Error).message || String(err));
       }
     },
     [
-      draft,
-      validateDraftForSave,
+      table.id,
+      table.taxonProductRevision,
+      table.organismPreviewUrl,
+      table.organism,
       uploadTaxonSource,
+      classifyTaxaMutation,
       submitUpload,
       cancelUpload,
       projectId,
-      saveV2Config,
-      table.id,
       tableOfContentsItemId,
       trackJob,
       onSaved,
-      refreshLivePreview,
       t,
     ]
   );
 
-  const [cancellingJob, setCancellingJob] = useState(false);
+  const handleReplaceFile = useCallback(
+    async ({
+      file,
+      delimiter,
+      joinColumn,
+      overlayJoinColumn,
+    }: ReplaceTableFileRequest) => {
+      if (!uploadOverlayDataTable) return;
+      setSaveError(null);
+      setClassifyError(null);
+      setSavedSuccess(false);
+      const tableName = draft.name.trim() || table.name;
+      const autoCompile = (table.derivedProductVersion ?? 0) >= 1;
+      const processingOptions: DataTableUploadProcessingOptions = {
+        delimiter,
+        hasHeaderRow: true,
+        joinColumn,
+        overlayJoinColumn,
+        name: tableName,
+        initialDerivedProductVersion: "0",
+      };
+      const { jobId } = await uploadOverlayDataTable({
+        tableOfContentsItemId,
+        file,
+        processingOptions,
+        replaceOverlayDataTableId: table.id,
+      });
+      pendingReplaceRef.current = {
+        previousTableId: table.id,
+        autoCompile,
+        draftSnapshot: { ...draft, name: tableName },
+      };
+      setReplaceUploadJobId(jobId);
+      setReplaceStage("uploading");
+      onSaved?.();
+    },
+    [
+      uploadOverlayDataTable,
+      draft,
+      table.name,
+      table.id,
+      table.derivedProductVersion,
+      tableOfContentsItemId,
+      onSaved,
+    ]
+  );
 
-  const activeProgressJob = classifyJob ?? watchedJob;
+  const [cancellingJob, setCancellingJob] = useState(false);
+  const [cancellingClassify, setCancellingClassify] = useState(false);
+
+  const activeProgressJob = trackedReplaceJob ?? watchedRebuildJob;
   const activeCancelJobId =
     (activeProgressJob &&
     (activeProgressJob.state === ProjectBackgroundJobState.Queued ||
       activeProgressJob.state === ProjectBackgroundJobState.Running)
       ? activeProgressJob.id
       : null) ||
-    submittedJobId ||
-    classifyTaxonJobId ||
-    classifyCompileJobId;
+    replaceUploadJobId ||
+    submittedJobId;
+
+  const classifyCancelJobId =
+    (classifyJob &&
+    (classifyJob.state === ProjectBackgroundJobState.Queued ||
+      classifyJob.state === ProjectBackgroundJobState.Running)
+      ? classifyJob.id
+      : null) || classifyJobId;
 
   const handleCancelActiveJob = useCallback(async () => {
     if (!projectId || !activeCancelJobId || cancellingJob) return;
@@ -785,25 +1091,44 @@ export default function DataTableConfigModal({
       await cancelUpload({
         variables: { projectId, jobId: activeCancelJobId },
       });
-      pendingCompileRef.current = null;
+      pendingReplaceRef.current = null;
+      lastSubmittedBaselineRef.current = null;
       sawRebuildRef.current = false;
       setSubmittedJobId(null);
-      setClassifyTaxonJobId(null);
-      setClassifyCompileJobId(null);
-      setClassifyStage("idle");
+      setReplaceUploadJobId(null);
+      setReplaceStage("idle");
       onSaved?.();
     } finally {
       setCancellingJob(false);
     }
   }, [projectId, activeCancelJobId, cancellingJob, cancelUpload, onSaved]);
 
+  const handleCancelClassify = useCallback(async () => {
+    if (!projectId || !classifyCancelJobId || cancellingClassify) return;
+    setCancellingClassify(true);
+    try {
+      await cancelUpload({
+        variables: { projectId, jobId: classifyCancelJobId },
+      });
+      classifyBaselineRef.current = null;
+      syncOrganismFromTableRef.current = false;
+      setClassifyJobId(null);
+      setClassifyStage("idle");
+      setClassifyRefreshing(false);
+      onSaved?.();
+    } finally {
+      setCancellingClassify(false);
+    }
+  }, [projectId, classifyCancelJobId, cancellingClassify, cancelUpload, onSaved]);
+
   const handleClearTaxonomy = useCallback(async () => {
     setClassifyError(null);
     await clearTaxonSource({ variables: { tableId: table.id } });
-    patchDraft({ organism: null });
+    setDraft((prev) => ({ ...prev, organism: null }));
+    setSavedBaseline((prev) => ({ ...prev, organism: null }));
+    setTaxonomyDirty(false);
     onSaved?.();
-    refreshLivePreview();
-  }, [clearTaxonSource, table.id, patchDraft, onSaved, refreshLivePreview]);
+  }, [clearTaxonSource, table.id, onSaved]);
 
   // ---------------------------------------------------------------------
   // One-click fixes offered next to preview findings.
@@ -987,7 +1312,27 @@ export default function DataTableConfigModal({
 
   const version = table.derivedProductVersion ?? 0;
   const hasDates = Boolean(draft.temporal);
-  const footerError = saveError || classifyError;
+  const footerError = saveError;
+  const draftDirty = useMemo(
+    () =>
+      hasDraftChanges(draft, savedBaseline, {
+        currentTemporalMode: temporalForm.mode,
+        baselineTemporalMode: savedTemporalMode,
+      }),
+    [draft, savedBaseline, temporalForm.mode, savedTemporalMode]
+  );
+  const hasUnsavedChanges =
+    !isRebuilding && (draftDirty || (taxonomyDirty && !classifyBusy));
+
+  const handleRequestClose = useCallback(() => {
+    if (confirmingDiscard) return;
+    if (hasUnsavedChanges) {
+      setConfirmingDiscard(true);
+      return;
+    }
+    onClose();
+  }, [confirmingDiscard, hasUnsavedChanges, onClose]);
+
   const showTopBannerGroup = Boolean(
     !isRebuilding &&
       (recoverableDraft ||
@@ -996,7 +1341,7 @@ export default function DataTableConfigModal({
   );
   const rebuildProgressLabel = formatRebuildProgressLabel(
     activeProgressJob,
-    classifyPhaseLabel,
+    rebuildPhaseLabel,
     t
   );
   const progressValue =
@@ -1005,6 +1350,17 @@ export default function DataTableConfigModal({
       : NaN;
   const progressPercent = Number.isFinite(progressValue)
     ? Math.max(0, Math.min(100, Math.round(progressValue * 100)))
+    : null;
+
+  const classifyProgressLabel = formatRebuildProgressLabel(
+    classifyJob,
+    classifyPhaseLabel,
+    t
+  );
+  const classifyProgressRaw =
+    classifyJob?.progress != null ? Number(classifyJob.progress) : NaN;
+  const classifyProgressPercent = Number.isFinite(classifyProgressRaw)
+    ? Math.max(0, Math.min(100, Math.round(classifyProgressRaw * 100)))
     : null;
 
   const footerContent = isRebuilding ? (
@@ -1066,67 +1422,83 @@ export default function DataTableConfigModal({
         {t("Saved. Map users now see the table with these settings.")}
       </span>
     </div>
+  ) : hasUnsavedChanges ? (
+    <div
+      className="flex min-w-0 flex-1 items-center gap-2 text-sm text-amber-700 sm:pl-3"
+      role="status"
+    >
+      <span
+        className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
+        aria-hidden
+      />
+      <span className="truncate">
+        {taxonomyDirty && !draftDirty
+          ? t("Unsaved taxonomic enrichment changes")
+          : t("Unsaved changes — preview only until saved")}
+      </span>
+    </div>
   ) : null;
 
   return (
     <Modal
       tipyTop
       scrollable
+      disableBackdropClick={confirmingDiscard}
       panelClassName="!max-w-5xl w-[94vw] h-[88vh] flex flex-col"
       bodyClassName="flex-1 min-h-0 flex flex-col overflow-hidden"
-      onRequestClose={onClose}
-      title={
-        <div>
-          <div className="flex flex-wrap items-center gap-3">
-            <span>{draft.name || table.name}</span>
-            {version === 0 && (
-              <Badge variant="warning">
-                {t("Not visible to map users yet")}
-              </Badge>
-            )}
-            {version >= 2 && (
-              <Badge variant="secondary">
-                {t("Revision {{revision}}", {
-                  revision: table.derivedProductRevision ?? 1,
-                })}
-              </Badge>
-            )}
+      onRequestClose={handleRequestClose}
+        title={
+          <div>
+            <div className="flex flex-wrap items-center gap-3">
+              <span>{draft.name || table.name}</span>
+              {version === 0 && (
+                <Badge variant="warning">
+                  {t("Not visible to map users yet")}
+                </Badge>
+              )}
+              {version >= 2 && (
+                <Badge variant="secondary">
+                  {t("Revision {{revision}}", {
+                    revision: table.derivedProductRevision ?? 1,
+                  })}
+                </Badge>
+              )}
+            </div>
+            <div className="-mb-4 mt-2">
+              <ConfigTabStrip
+                tabs={tabs}
+                activeTab={activeTab}
+                onChange={setActiveTab}
+              />
+            </div>
           </div>
-          <div className="-mb-4 mt-2">
-            <ConfigTabStrip
-              tabs={tabs}
-              activeTab={activeTab}
-              onChange={setActiveTab}
-            />
-          </div>
-        </div>
-      }
-      footer={
-        isRebuilding
-          ? [
-              {
-                label: t("Close (keeps running)"),
-                onClick: onClose,
-              },
-            ]
-          : [
-              {
-                label: t("Close"),
-                onClick: onClose,
-              },
-              {
-                label: saveError
-                  ? t("Try saving again")
-                  : version === 1
-                    ? t("Save and upgrade")
-                    : t("Save"),
-                variant: "primary",
-                onClick: handleSave,
-              },
-            ]
-      }
-      footerContent={footerContent}
-    >
+        }
+        footer={
+          isRebuilding
+            ? [
+                {
+                  label: t("Close (keeps running)"),
+                  onClick: onClose,
+                },
+              ]
+            : [
+                {
+                  label: t("Close"),
+                  onClick: handleRequestClose,
+                },
+                {
+                  label: saveError
+                    ? t("Try saving again")
+                    : version === 1
+                      ? t("Save and upgrade")
+                      : t("Save"),
+                  variant: "primary",
+                  onClick: handleSave,
+                },
+              ]
+        }
+        footerContent={footerContent}
+      >
       {showTopBannerGroup && (
         <div className="shrink-0 space-y-3 px-6 pt-4">
           {version === 0 && !savedSuccess && (
@@ -1208,11 +1580,17 @@ export default function DataTableConfigModal({
           <BasicsSection
             draft={draft}
             onChange={patchDraft}
+            tableId={table.id}
+            tableVersion={table.version}
+            tableOfContentsItemId={tableOfContentsItemId}
             joinColumn={table.joinColumn}
             overlayJoinColumn={table.overlayJoinColumn}
+            geostatsLayer={geostatsLayer}
             columnStats={columnStats}
             originalCsvHref={originalCsvHref}
             sourceCsvFilename={table.sourceCsvFilename}
+            canReplaceFile={Boolean(uploadOverlayDataTable)}
+            onReplaceFile={handleReplaceFile}
           />
         )}
 
@@ -1260,10 +1638,20 @@ export default function DataTableConfigModal({
             preview={preview}
             table={table}
             accessToken={accessToken}
+            taxonState={taxonState}
+            setTaxonState={setTaxonState}
             classifyBusy={classifyBusy}
+            classifyRefreshing={classifyRefreshing}
+            classifyProgressLabel={classifyProgressLabel}
+            classifyProgressPercent={classifyProgressPercent}
+            classifyError={classifyError}
+            canCancelClassify={Boolean(projectId && classifyCancelJobId)}
+            cancellingClassify={cancellingClassify}
             classifyCompletedEpoch={classifyCompletedEpoch}
             onClassifyTaxa={handleClassifyTaxa}
+            onCancelClassify={handleCancelClassify}
             onClearTaxonomy={handleClearTaxonomy}
+            onTaxonomyDirtyChange={setTaxonomyDirty}
           />
         )}
 
@@ -1301,6 +1689,44 @@ export default function DataTableConfigModal({
         )}
         </fieldset>
       </div>
+      {confirmingDiscard && (
+        <Modal
+          tipyTop
+          icon="alert"
+          autoWidth
+          title={t("Discard unsaved changes?")}
+          onRequestClose={() => setConfirmingDiscard(false)}
+          footer={[
+            {
+              label: t("Keep editing"),
+              onClick: () => setConfirmingDiscard(false),
+              autoFocus: true,
+            },
+            {
+              label: t("Discard changes"),
+              variant: "danger",
+              onClick: () => {
+                setConfirmingDiscard(false);
+                onClose();
+              },
+            },
+          ]}
+        >
+          <p className="text-sm text-gray-600">
+            {taxonomyDirty && !draftDirty
+              ? t(
+                  "Your taxonomic enrichment changes have not been classified yet. If you close now, those changes will be lost."
+                )
+              : taxonomyDirty && draftDirty
+                ? t(
+                    "Your settings and taxonomic enrichment changes have not been saved yet. If you close now, all unsaved changes will be lost."
+                  )
+                : t(
+                    "Your changes have not been saved yet. If you close now, they will be lost."
+                  )}
+          </p>
+        </Modal>
+      )}
     </Modal>
   );
 }

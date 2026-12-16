@@ -6,7 +6,13 @@ import {
   SentinelEffect,
   SentinelRule,
 } from "@seasketch/data-tables";
-import { ChevronRightIcon, PlusIcon, TrashIcon } from "@radix-ui/react-icons";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  PlusIcon,
+  TrashIcon,
+} from "@radix-ui/react-icons";
 import Badge from "../../../../../components/Badge";
 import TokenInput from "../components/TokenInput";
 import {
@@ -260,26 +266,62 @@ export default function NonSpeciesCodes({
                         </div>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onAddRule(candidate.column, [candidate.value], "zero")
-                        }
-                        className="inline-flex items-center rounded border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1"
-                      >
-                        {t("Nothing was seen")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onAddRule(candidate.column, [candidate.value], "null")
-                        }
-                        className="inline-flex items-center rounded border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1"
-                      >
-                        {t("Survey not completed")}
-                      </button>
-                    </div>
+                    <DropdownMenu.Root>
+                      <DropdownMenu.Trigger asChild>
+                        <button
+                          type="button"
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1"
+                        >
+                          <span>{t("Add sentinel code")}</span>
+                          <ChevronDownIcon className="h-3.5 w-3.5 text-gray-500" />
+                        </button>
+                      </DropdownMenu.Trigger>
+                      <DropdownMenu.Portal>
+                        <DropdownMenu.Content
+                          align="end"
+                          sideOffset={4}
+                          onCloseAutoFocus={(e) => e.preventDefault()}
+                          className="z-[60] w-72 rounded-md border border-black/10 bg-white p-1 shadow-lg"
+                        >
+                          <DropdownMenu.Item
+                            onSelect={() =>
+                              onAddRule(
+                                candidate.column,
+                                [candidate.value],
+                                "zero"
+                              )
+                            }
+                            className="cursor-pointer select-none rounded px-2.5 py-2 outline-none data-[highlighted]:bg-gray-100"
+                          >
+                            <div className="text-sm font-medium text-gray-900">
+                              {t("Nothing was seen")}
+                            </div>
+                            <div className="mt-0.5 text-xs text-gray-500">
+                              {t(
+                                "Survey was completed but no subjects were observed"
+                              )}
+                            </div>
+                          </DropdownMenu.Item>
+                          <DropdownMenu.Item
+                            onSelect={() =>
+                              onAddRule(
+                                candidate.column,
+                                [candidate.value],
+                                "null"
+                              )
+                            }
+                            className="cursor-pointer select-none rounded px-2.5 py-2 outline-none data-[highlighted]:bg-gray-100"
+                          >
+                            <div className="text-sm font-medium text-gray-900">
+                              {t("Survey not completed")}
+                            </div>
+                            <div className="mt-0.5 text-xs text-gray-500">
+                              {t("Row counts as null, rather than a zero")}
+                            </div>
+                          </DropdownMenu.Item>
+                        </DropdownMenu.Content>
+                      </DropdownMenu.Portal>
+                    </DropdownMenu.Root>
                   </li>
                 ))}
               </ul>

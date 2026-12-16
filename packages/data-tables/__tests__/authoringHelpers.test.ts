@@ -1,10 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  availableHistogramResolutions,
   computeSiteOrientation,
   chooseTimelineResolution,
   generateCalendarPeriods,
   binEpochToPeriodIndex,
+  rebinNativeHistogram,
 } from "../lib/authoringHelpers.js";
 
 describe("computeSiteOrientation", () => {
@@ -105,5 +107,82 @@ describe("calendar-grid timeline helpers", () => {
     assert.equal(binEpochToPeriodIndex(periods[0].endSec - 1, periods), 0);
     assert.equal(binEpochToPeriodIndex(periods[0].endSec, periods), 1);
     assert.equal(binEpochToPeriodIndex(periods[2].endSec, periods), -1);
+  });
+
+  it("lists available histogram resolutions at or coarser than native granularity", () => {
+    assert.deepEqual(availableHistogramResolutions("day"), [
+      "day",
+      "week",
+      "month",
+      "quarter",
+      "year",
+    ]);
+    assert.deepEqual(availableHistogramResolutions("month"), [
+      "month",
+      "quarter",
+      "year",
+    ]);
+    assert.deepEqual(availableHistogramResolutions("year"), ["year"]);
+  });
+
+  it("re-bins sparse native histogram buckets into dense gap-preserving periods", () => {
+    const histogram = {
+      resolution: "day" as const,
+      buckets: [
+        {
+          key: "2024-01-01",
+          startSec: Date.UTC(2024, 0, 1) / 1000,
+          replicateCount: 3,
+          observationCount: 30,
+        },
+        {
+          key: "2024-01-03",
+          startSec: Date.UTC(2024, 0, 3) / 1000,
+          replicateCount: 5,
+          observationCount: 50,
+        },
+        {
+          key: "2024-03-02",
+          startSec: Date.UTC(2024, 2, 2) / 1000,
+          replicateCount: 2,
+          observationCount: 20,
+        },
+      ],
+    };
+
+    const daily = rebinNativeHistogram(histogram, "day");
+    assert.equal(daily.resolution, "day");
+    // Jan 1..Mar 2 in leap year 2024 = 31 + 29 + 2 = 62 days
+    assert.equal(daily.periods.length, 62);
+    assert.equal(daily.periods[0].replicateCount, 3);
+    assert.equal(daily.periods[1].replicateCount, 0);
+    assert.equal(daily.periods[2].replicateCount, 5);
+    assert.equal(daily.periods[61].replicateCount, 2);
+
+    const monthly = rebinNativeHistogram(histogram, "month");
+    assert.equal(monthly.resolution, "month");
+    assert.equal(monthly.periods.length, 3);
+    assert.deepEqual(
+      monthly.periods.map((p) => [p.key, p.replicateCount, p.observationCount]),
+      [
+        ["2024-01", 8, 80],
+        ["2024-02", 0, 0],
+        ["2024-03", 2, 20],
+      ]
+    );
+
+    // Never refines below native resolution
+    const monthlySource = {
+      resolution: "month" as const,
+      buckets: [
+        {
+          key: "2024-01",
+          startSec: Date.UTC(2024, 0, 1) / 1000,
+          replicateCount: 4,
+          observationCount: 40,
+        },
+      ],
+    };
+    assert.equal(rebinNativeHistogram(monthlySource, "day").resolution, "month");
   });
 });

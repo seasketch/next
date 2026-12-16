@@ -4,7 +4,12 @@
  *   - Automatic cosine-corrected N-S vs W-E site ordering
  *   - Dense, gap-preserving UTC calendar grid generation (`day | week | month | quarter | year`)
  */
-import { SiteOrientation, TimelineResolution } from "./diagnostics.js";
+import {
+  AuthoringNativeHistogram,
+  AuthoringTimelinePeriod,
+  SiteOrientation,
+  TimelineResolution,
+} from "./diagnostics.js";
 
 /** Minimal geographic site descriptor used to orient and sort sites along a coastline or transect. */
 export interface OverlaySitePoint {
@@ -343,4 +348,76 @@ export function binEpochToPeriodIndex(
     }
   }
   return -1;
+}
+
+/**
+ * Calendar resolutions available for binning a histogram whose recorded dates
+ * have precision `nativeResolution` (never finer than the recorded data).
+ */
+export function availableHistogramResolutions(
+  nativeResolution: TimelineResolution
+): TimelineResolution[] {
+  const idx = RESOLUTION_ORDER.indexOf(nativeResolution);
+  if (idx < 0) return ["year"];
+  return RESOLUTION_ORDER.slice(idx);
+}
+
+/**
+ * Re-bins a sparse native-granularity histogram into a dense, gap-preserving
+ * `AuthoringTimelinePeriod[]` array at `targetResolution` (clamped so it is
+ * never finer than `histogram.resolution` and never exceeds `maxBins`).
+ */
+export function rebinNativeHistogram(
+  histogram: AuthoringNativeHistogram,
+  targetResolution: TimelineResolution,
+  maxBins = 40000
+): { resolution: TimelineResolution; periods: AuthoringTimelinePeriod[] } {
+  if (!histogram.buckets || histogram.buckets.length === 0) {
+    return { resolution: targetResolution, periods: [] };
+  }
+
+  let minSec = histogram.buckets[0].startSec;
+  let maxSec = histogram.buckets[0].startSec;
+  for (let i = 1; i < histogram.buckets.length; i++) {
+    const s = histogram.buckets[i].startSec;
+    if (s < minSec) minSec = s;
+    if (s > maxSec) maxSec = s;
+  }
+
+  const minIso = new Date(minSec * 1000).toISOString();
+  const maxIso = new Date(maxSec * 1000).toISOString();
+  const nativeIdx = Math.max(0, RESOLUTION_ORDER.indexOf(histogram.resolution));
+  const requestedIdx = Math.max(
+    nativeIdx,
+    RESOLUTION_ORDER.indexOf(targetResolution)
+  );
+  const effectiveResolution = chooseTimelineResolution(
+    minIso,
+    maxIso,
+    RESOLUTION_ORDER[requestedIdx],
+    maxBins
+  );
+
+  const calendar = generateCalendarPeriods(minIso, maxIso, effectiveResolution);
+  const periods: AuthoringTimelinePeriod[] = calendar.map((p) => ({
+    key: p.key,
+    startIso: p.startIso,
+    endIso: p.endIso,
+    startSec: p.startSec,
+    endSec: p.endSec,
+    eventCount: 0,
+    replicateCount: 0,
+    observationCount: 0,
+    siteCount: 0,
+  }));
+
+  for (const bucket of histogram.buckets) {
+    const idx = binEpochToPeriodIndex(bucket.startSec, calendar);
+    if (idx >= 0) {
+      periods[idx].replicateCount += bucket.replicateCount;
+      periods[idx].observationCount += bucket.observationCount;
+    }
+  }
+
+  return { resolution: effectiveResolution, periods };
 }

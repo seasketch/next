@@ -67,6 +67,10 @@ export type OrganismInfo = {
   valueCount?: number;
   /** Values counted as classified at last enrichment. */
   classifiedCount?: number;
+  /** Total entries in the full catalog (Taxonomic Table + Data Table values). */
+  catalogCount?: number;
+  /** Entries counted as classified across the full catalog. */
+  catalogClassifiedCount?: number;
 };
 
 /**
@@ -101,6 +105,14 @@ export type OrganismCatalogRow = {
   search_text: string;
   occurrence_count: number | null;
   confidence: OrganismResolveConfidence;
+  /** Whether this subject code appears in the Data Table's subject column. */
+  in_data_table?: boolean;
+  /** Whether this subject code appeared in an attached Taxonomic Table CSV. */
+  in_taxon_table?: boolean;
+  /** Scientific name supplied directly by the project's Taxonomic Table or Data Table. */
+  supplied_scientific_name?: string | null;
+  /** Common name supplied directly by the project's Taxonomic Table or Data Table. */
+  supplied_common_name?: string | null;
 };
 
 /** MiniSearch document stored in organism-search.json. */
@@ -236,6 +248,8 @@ export function isOrganismInfo(value: unknown): value is OrganismInfo {
   if (!isOptionalNonEmptyString(value.classJoinColumn)) return false;
   if (!isOptionalNonNegativeInt(value.valueCount)) return false;
   if (!isOptionalNonNegativeInt(value.classifiedCount)) return false;
+  if (!isOptionalNonNegativeInt(value.catalogCount)) return false;
+  if (!isOptionalNonNegativeInt(value.catalogClassifiedCount)) return false;
   return true;
 }
 
@@ -321,6 +335,32 @@ export function isOrganismCatalogRow(
     (typeof value.occurrence_count !== "number" ||
       !Number.isFinite(value.occurrence_count) ||
       value.occurrence_count < 0)
+  ) {
+    return false;
+  }
+  if (
+    value.in_data_table !== undefined &&
+    typeof value.in_data_table !== "boolean"
+  ) {
+    return false;
+  }
+  if (
+    value.in_taxon_table !== undefined &&
+    typeof value.in_taxon_table !== "boolean"
+  ) {
+    return false;
+  }
+  if (
+    value.supplied_scientific_name !== undefined &&
+    value.supplied_scientific_name !== null &&
+    typeof value.supplied_scientific_name !== "string"
+  ) {
+    return false;
+  }
+  if (
+    value.supplied_common_name !== undefined &&
+    value.supplied_common_name !== null &&
+    typeof value.supplied_common_name !== "string"
   ) {
     return false;
   }
@@ -474,15 +514,37 @@ export function organismIsClassified(row: {
 }
 
 export function organismClassificationCounts(
-  rows: Array<{ confidence: OrganismResolveConfidence }>
-): { valueCount: number; classifiedCount: number } {
+  rows: Array<{
+    confidence: OrganismResolveConfidence;
+    in_data_table?: boolean;
+  }>
+): {
+  valueCount: number;
+  classifiedCount: number;
+  catalogCount: number;
+  catalogClassifiedCount: number;
+} {
+  let valueCount = 0;
   let classifiedCount = 0;
+  let catalogClassifiedCount = 0;
   for (const row of rows) {
-    if (organismIsClassified(row)) {
-      classifiedCount += 1;
+    const classified = organismIsClassified(row);
+    if (classified) {
+      catalogClassifiedCount += 1;
+    }
+    if (row.in_data_table !== false) {
+      valueCount += 1;
+      if (classified) {
+        classifiedCount += 1;
+      }
     }
   }
-  return { valueCount: rows.length, classifiedCount };
+  return {
+    valueCount,
+    classifiedCount,
+    catalogCount: rows.length,
+    catalogClassifiedCount,
+  };
 }
 
 export function catalogRowToSearchDocument(
@@ -508,7 +570,12 @@ export function catalogRowToSearchDocument(
 export function organismInfoFromConfig(
   config: DataTableOrganismConfig,
   authoredBy: OrganismAuthoredBy = "admin",
-  counts?: { valueCount: number; classifiedCount: number }
+  counts?: {
+    valueCount: number;
+    classifiedCount: number;
+    catalogCount?: number;
+    catalogClassifiedCount?: number;
+  }
 ): OrganismInfo {
   return {
     version: 1,
@@ -523,6 +590,12 @@ export function organismInfoFromConfig(
       ? {
           valueCount: counts.valueCount,
           classifiedCount: counts.classifiedCount,
+          ...(typeof counts.catalogCount === "number"
+            ? { catalogCount: counts.catalogCount }
+            : {}),
+          ...(typeof counts.catalogClassifiedCount === "number"
+            ? { catalogClassifiedCount: counts.catalogClassifiedCount }
+            : {}),
         }
       : {}),
   };

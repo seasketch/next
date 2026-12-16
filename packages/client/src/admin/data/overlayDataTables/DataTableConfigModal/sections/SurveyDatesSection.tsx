@@ -1,7 +1,9 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AuthoringCoverageSummary,
+  availableHistogramResolutions,
+  rebinNativeHistogram,
   TimelineResolution,
 } from "@seasketch/data-tables";
 import {
@@ -28,11 +30,7 @@ import ColumnToggle from "../components/ColumnToggle";
 import ConfigSection from "../components/ConfigSection";
 import OptionCard from "../components/OptionCard";
 import SettingsEffect from "../components/SettingsEffect";
-import {
-  helpTextClassName,
-  labelClassName,
-  selectClassName,
-} from "../components/fieldStyles";
+import { labelClassName, selectClassName } from "../components/fieldStyles";
 import {
   formatCount,
   formatPeriodLabel,
@@ -153,10 +151,51 @@ export default function SurveyDatesSection({
     </>
   );
 
-  const period = preview
-    ? summarizeSurveyPeriod(preview.timeline.periods)
-    : null;
-  const resolution = preview?.timeline.resolution;
+  const nativeHistogram = preview?.timeline.nativeHistogram;
+  const availableBins = useMemo(
+    () =>
+      nativeHistogram
+        ? availableHistogramResolutions(nativeHistogram.resolution)
+        : [],
+    [nativeHistogram]
+  );
+
+  // Default to `null` (= highest recorded granularity). Reset whenever the
+  // recorded precision of the configured date columns changes.
+  const [selectedBin, setSelectedBin] = useState<TimelineResolution | null>(
+    null
+  );
+  useEffect(() => {
+    setSelectedBin(null);
+  }, [nativeHistogram?.resolution]);
+
+  const histogram = useMemo(() => {
+    if (nativeHistogram && nativeHistogram.buckets.length > 0) {
+      const target =
+        selectedBin && availableBins.includes(selectedBin)
+          ? selectedBin
+          : nativeHistogram.resolution;
+      return rebinNativeHistogram(nativeHistogram, target);
+    }
+    if (preview) {
+      return {
+        resolution: preview.timeline.resolution,
+        periods: preview.timeline.periods,
+      };
+    }
+    return null;
+  }, [nativeHistogram, selectedBin, availableBins, preview]);
+
+  const binLabels: Record<TimelineResolution, string> = {
+    day: t("Day"),
+    week: t("Week"),
+    month: t("Month"),
+    quarter: t("Quarter"),
+    year: t("Year"),
+  };
+
+  const period = histogram ? summarizeSurveyPeriod(histogram.periods) : null;
+  const resolution = histogram?.resolution;
   const unreadable = preview?.funnel.unparseableDates;
 
   const binsWithSurveys = (
@@ -198,7 +237,7 @@ export default function SurveyDatesSection({
   };
 
   return (
-    <div className="divide-y divide-gray-200">
+    <div>
       <ConfigSection
         title={t("When each observation happened")}
         description={t(
@@ -407,8 +446,39 @@ export default function SurveyDatesSection({
         )}
 
         {form.mode !== "none" && isComplete && (
-          <SettingsEffect status={previewStatus} hasResult={Boolean(preview)}>
-            {period && resolution ? (
+          <SettingsEffect
+            status={previewStatus}
+            hasResult={Boolean(preview)}
+            headerAction={
+              period && resolution && availableBins.length > 1 ? (
+                <div
+                  className="inline-flex shrink-0 items-center rounded border border-gray-200 bg-white p-0.5 text-xs"
+                  role="group"
+                  aria-label={t("Histogram binning")}
+                >
+                  {availableBins.map((bin) => {
+                    const active = resolution === bin;
+                    return (
+                      <button
+                        key={bin}
+                        type="button"
+                        onClick={() => setSelectedBin(bin)}
+                        aria-pressed={active}
+                        className={`rounded-sm px-1.5 py-0.5 transition-colors ${
+                          active
+                            ? "bg-gray-100 font-medium text-gray-900"
+                            : "text-gray-500 hover:text-gray-800"
+                        }`}
+                      >
+                        {binLabels[bin]}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null
+            }
+          >
+            {period && resolution && histogram ? (
               <>
                 <p>
                   {period.first.key === period.last.key
@@ -439,7 +509,7 @@ export default function SurveyDatesSection({
                     )}
                 </p>
                 <DateEffortHistogram
-                  periods={preview?.timeline.periods ?? []}
+                  periods={histogram.periods}
                   resolution={resolution}
                   units={units}
                 />
@@ -490,7 +560,7 @@ export default function SurveyDatesSection({
         <ConfigSection
           title={t("Time slider")}
           description={t(
-            "Map users move through time one step at a time. Choose the steps they can pick from."
+            "When displaying this table, the time slider will enable users to navigate step-wise through time."
           )}
         >
           <div className="space-y-1">

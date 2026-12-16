@@ -437,6 +437,71 @@ export function draftToSaveInput(
   };
 }
 
+function normalizeTemporalForComparison(temporal: TemporalInfo | null) {
+  if (!temporal) return null;
+  const sourceColumns =
+    temporal.mapping && temporal.mapping.type === "row"
+      ? temporal.mapping.sourceColumns
+      : undefined;
+  return {
+    nativeResolution: temporal.nativeResolution,
+    defaultViewResolution: temporal.defaultViewResolution,
+    supportedViewResolutions: temporal.supportedViewResolutions,
+    sourceColumns,
+  };
+}
+
+/**
+ * Stable serialized representation of a draft for unsaved-change detection.
+ * Normalizes fields through `draftToSaveInput`, sorts `filterColumnLabels`
+ * keys, and ignores server-computed temporal metadata (`coverage`,
+ * `authoredBy`) so reverting an edit cleanly returns to the saved state.
+ */
+export function draftComparisonKey(draft: DataTableV2Draft): string {
+  const input = draftToSaveInput(draft, 0);
+  const rawLabels =
+    input.filterColumnLabels && typeof input.filterColumnLabels === "object"
+      ? (input.filterColumnLabels as Record<string, string>)
+      : {};
+  const sortedLabels: Record<string, string> = {};
+  for (const key of Object.keys(rawLabels).sort()) {
+    sortedLabels[key] = rawLabels[key];
+  }
+  return JSON.stringify({
+    ...input,
+    filterColumnLabels: sortedLabels,
+    temporal: normalizeTemporalForComparison(draft.temporal),
+  });
+}
+
+export function hasDraftChanges(
+  current: DataTableV2Draft,
+  baseline: DataTableV2Draft,
+  options?: {
+    currentTemporalMode?: DataTableTemporalFormState["mode"];
+    baselineTemporalMode?: DataTableTemporalFormState["mode"];
+    taxonomyDirty?: boolean;
+  }
+): boolean {
+  if (options?.taxonomyDirty) return true;
+  if (draftComparisonKey(current) !== draftComparisonKey(baseline)) {
+    return true;
+  }
+  // Catch a half-finished date selection (e.g. choosing "Separate year, month,
+  // and day columns" before selecting a column) where `draft.temporal` is
+  // still null on both sides.
+  if (
+    current.temporal === null &&
+    baseline.temporal === null &&
+    options?.currentTemporalMode &&
+    options?.baselineTemporalMode &&
+    options.currentTemporalMode !== options.baselineTemporalMode
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /** Scientist-friendly singular unit name (e.g. "transect", "quadrat", "haul", "survey"). */
 export function singularUnitLabel(
   replicateLabel: string,

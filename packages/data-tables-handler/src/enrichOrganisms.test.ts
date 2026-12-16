@@ -379,6 +379,23 @@ describe("enrichOrganismValues", () => {
           search_text: "SPUL Sheephead",
           occurrence_count: 1,
           confidence: "high",
+          in_data_table: true,
+        },
+        {
+          value: "EXTRA_CSV_ONLY",
+          scientific_name: "Sebastes mystinus",
+          common_name: "Blue Rockfish",
+          common_names: ["Blue Rockfish"],
+          genus: "Sebastes",
+          family: "Sebastidae",
+          ancestor_names: ["Rockfishes"],
+          description: null,
+          inat_taxon_id: null,
+          worms_aphia_id: 274775,
+          search_text: "EXTRA_CSV_ONLY Blue Rockfish",
+          occurrence_count: 0,
+          confidence: "high",
+          in_data_table: false,
         },
       ],
       "classcode"
@@ -386,5 +403,83 @@ describe("enrichOrganismValues", () => {
     const mini = MiniSearch.loadJSON(json, ORGANISM_SEARCH_INDEX_OPTIONS);
     const hits = mini.search("shee", ORGANISM_SEARCH_INDEX_OPTIONS.searchOptions);
     assert.equal(hits[0]?.id, "SPUL");
+    const extraHits = mini.search(
+      "Blue",
+      ORGANISM_SEARCH_INDEX_OPTIONS.searchOptions
+    );
+    assert.equal(extraHits.length, 0);
+  });
+
+  it("classifies extra Taxonomic Table rows and preserves supplied names when includeExtraClassRows is true", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "worms-enrich-extra-"));
+    await buildWormsParquet(WORMS_DWCA, outDir);
+    const rows = await enrichOrganismValues({
+      values: [
+        { value: "SPUL", occurrenceCount: 5 },
+        { value: "MYSTERY_CODE", occurrenceCount: 2 },
+      ],
+      classRows: [
+        {
+          classcode: "SPUL",
+          Genus: "Bodianus",
+          Species: "pulcher",
+          Common_Name: "California Sheephead",
+          Description: "Project description",
+        },
+        {
+          classcode: "EXTRA_TAXA",
+          Genus: "Bodianus",
+          Species: "pulcher",
+          Common_Name: "Unused CSV Sheephead",
+        },
+        {
+          classcode: "UNRES_EXTRA",
+          Common_Name: "Local Kelp Morph",
+          Description: "Project-supplied note",
+        },
+      ],
+      config: {
+        column: "classcode",
+        valueKind: "code",
+        classJoinColumn: "classcode",
+        roles: {
+          Genus: "genus",
+          Species: "species",
+          Common_Name: "commonName",
+          Description: "description",
+        },
+      },
+      includeExtraClassRows: true,
+      clients: {
+        wormsParquetDir: outDir,
+        fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+      },
+    });
+    const byVal = new Map(rows.map((r) => [r.value, r]));
+    assert.equal(rows.length, 4);
+    assert.equal(byVal.get("SPUL")?.in_data_table, true);
+    assert.equal(byVal.get("SPUL")?.in_taxon_table, true);
+    assert.equal(byVal.get("SPUL")?.supplied_common_name, "California Sheephead");
+    assert.equal(byVal.get("SPUL")?.worms_aphia_id, 1702292);
+    assert.equal(byVal.get("MYSTERY_CODE")?.in_data_table, true);
+    assert.equal(byVal.get("MYSTERY_CODE")?.in_taxon_table, false);
+    assert.equal(byVal.get("EXTRA_TAXA")?.in_data_table, false);
+    assert.equal(byVal.get("EXTRA_TAXA")?.in_taxon_table, true);
+    assert.equal(byVal.get("EXTRA_TAXA")?.occurrence_count, 0);
+    assert.equal(byVal.get("EXTRA_TAXA")?.worms_aphia_id, 1702292);
+    assert.equal(byVal.get("UNRES_EXTRA")?.in_data_table, false);
+    assert.equal(byVal.get("UNRES_EXTRA")?.in_taxon_table, true);
+    assert.equal(byVal.get("UNRES_EXTRA")?.common_name, "Local Kelp Morph");
+    assert.equal(byVal.get("UNRES_EXTRA")?.description, "Project-supplied note");
+    const preview = previewPayloadFromCatalog(rows, {
+      column: "classcode",
+      valueKind: "code",
+      classJoinColumn: "classcode",
+      roles: { Common_Name: "commonName" },
+    });
+    assert.equal(preview.valueCount, 2);
+    assert.equal(preview.classifiedCount, 1);
+    assert.equal(preview.catalogCount, 4);
+    assert.equal(preview.catalogClassifiedCount, 2);
   });
 });

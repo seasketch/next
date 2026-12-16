@@ -969,6 +969,41 @@ export enum ChangeLogsOrderBy {
   ProjectIdDesc = 'PROJECT_ID_DESC'
 }
 
+/** All input for the `classifyOverlayDataTableTaxa` mutation. */
+export type ClassifyOverlayDataTableTaxaInput = {
+  /**
+   * An arbitrary string value with no semantic meaning. Will be included in the
+   * payload verbatim. May be used to track mutations by the client.
+   */
+  clientMutationId?: Maybe<Scalars['String']>;
+  keepExistingTaxonSource?: Maybe<Scalars['Boolean']>;
+  organismConfig?: Maybe<Scalars['JSON']>;
+  tableId?: Maybe<Scalars['Int']>;
+};
+
+/** The output of our `classifyOverlayDataTableTaxa` mutation. */
+export type ClassifyOverlayDataTableTaxaPayload = {
+  __typename?: 'ClassifyOverlayDataTableTaxaPayload';
+  /**
+   * The exact same `clientMutationId` that was provided in the mutation input,
+   * unchanged and unused. May be used by a client to track mutations.
+   */
+  clientMutationId?: Maybe<Scalars['String']>;
+  overlayDataTableUpload?: Maybe<OverlayDataTableUpload>;
+  /** An edge for our `OverlayDataTableUpload`. May be used by Relay 1. */
+  overlayDataTableUploadEdge?: Maybe<OverlayDataTableUploadsEdge>;
+  /** Reads a single `ProjectBackgroundJob` that is related to this `OverlayDataTableUpload`. */
+  projectBackgroundJob?: Maybe<ProjectBackgroundJob>;
+  /** Our root query field type. Allows us to run any query from our mutation payload. */
+  query?: Maybe<Query>;
+};
+
+
+/** The output of our `classifyOverlayDataTableTaxa` mutation. */
+export type ClassifyOverlayDataTableTaxaPayloadOverlayDataTableUploadEdgeArgs = {
+  orderBy?: Maybe<Array<OverlayDataTableUploadsOrderBy>>;
+};
+
 /** All input for the `clearFormElementStyle` mutation. */
 export type ClearFormElementStyleInput = {
   /**
@@ -7585,6 +7620,8 @@ export type Mutation = {
   approveParticipant?: Maybe<ApproveParticipantPayload>;
   archiveResponses?: Maybe<ArchiveResponsesPayload>;
   cancelBackgroundJob?: Maybe<CancelBackgroundJobPayload>;
+  /** Admin-only. Enqueues a standalone taxonomy classification job for a draft data table without recompiling observation products. */
+  classifyOverlayDataTableTaxa?: Maybe<ClassifyOverlayDataTableTaxaPayload>;
   clearFormElementStyle?: Maybe<ClearFormElementStylePayload>;
   /** Admin-only. Clears the attached v2 taxon source CSV remote and organism mapping on a draft data table independently of observation reprocessing. */
   clearOverlayDataTableTaxonSource?: Maybe<ClearOverlayDataTableTaxonSourcePayload>;
@@ -8250,6 +8287,12 @@ export type MutationArchiveResponsesArgs = {
 /** The root mutation type which contains root level fields which mutate data. */
 export type MutationCancelBackgroundJobArgs = {
   input: CancelBackgroundJobInput;
+};
+
+
+/** The root mutation type which contains root level fields which mutate data. */
+export type MutationClassifyOverlayDataTableTaxaArgs = {
+  input: ClassifyOverlayDataTableTaxaInput;
 };
 
 
@@ -10391,7 +10434,16 @@ export type OverlayDataTable = Node & {
   /** Subject column. Code name: subject_column. Names what each row is an observation of. organism.column must equal this when organism enrichment is set. */
   subjectColumn?: Maybe<Scalars['String']>;
   tableOfContentsItemId: Scalars['Int'];
-  /** R2 object URI for the persisted normalized taxonomy lookup table (taxon/taxon-source.parquet) joined against subject_column during v2 compiles. Managed independently of observation table reprocessing. */
+  /** R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/taxon/<rev>) holding independent taxonomy sidecars (organism-catalog.parquet, organism-search.json, organism-preview.json). */
+  taxonProductRemote?: Maybe<Scalars['String']>;
+  /** Monotonic revision for independent taxonomy products (0 until first standalone classification). Incremented on each classification run so published copies keep referencing their immutable taxon/<rev>/ prefix. */
+  taxonProductRevision: Scalars['Int'];
+  /** R2 object URI for the preserved original Taxonomic Table CSV (taxon/original/<filename>) so admins can download or edit column assignments without re-uploading. */
+  taxonSourceCsvRemote?: Maybe<Scalars['String']>;
+  taxonSourceCsvUrl?: Maybe<Scalars['String']>;
+  /** Original uploaded filename of the Taxonomic Table CSV (e.g. MLPA_kelpforest_taxon_table.10.csv) preserved for admin display and download. */
+  taxonSourceFilename?: Maybe<Scalars['String']>;
+  /** R2 object URI for the persisted normalized taxonomy lookup table (taxon/taxon-source.parquet). Managed independently of observation table reprocessing. */
   taxonSourceRemote?: Maybe<Scalars['String']>;
   /**
    * Temporal metadata for this data table: coverage, resolution, row
@@ -23427,7 +23479,7 @@ export type ClientOverlayDataTableFragment = (
 
 export type OverlayDataTableDetailsFragment = (
   { __typename?: 'OverlayDataTable' }
-  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'originalCsvUrl' | 'derivedProductVersion' | 'derivedProductRevision' | 'derivedProductRemote' | 'taxonSourceRemote' | 'withinReplicateOp' | 'zeroPopulationMode' | 'sentinelRules' | 'exclusionRules' | 'columnStatsUrl' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'diagnosticsUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
+  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'originalCsvUrl' | 'derivedProductVersion' | 'derivedProductRevision' | 'derivedProductRemote' | 'taxonSourceRemote' | 'taxonSourceFilename' | 'taxonSourceCsvUrl' | 'taxonProductRevision' | 'taxonProductRemote' | 'withinReplicateOp' | 'zeroPopulationMode' | 'sentinelRules' | 'exclusionRules' | 'columnStatsUrl' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'diagnosticsUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
 );
 
 export type OverlayDataTableVisualizationMetadataQueryVariables = Exact<{
@@ -23756,6 +23808,25 @@ export type ClearOverlayDataTableTaxonSourceMutation = (
     & { overlayDataTable?: Maybe<(
       { __typename?: 'OverlayDataTable' }
       & OverlayDataTableDetailsFragment
+    )> }
+  )> }
+);
+
+export type ClassifyOverlayDataTableTaxaMutationVariables = Exact<{
+  input: ClassifyOverlayDataTableTaxaInput;
+}>;
+
+
+export type ClassifyOverlayDataTableTaxaMutation = (
+  { __typename?: 'Mutation' }
+  & { classifyOverlayDataTableTaxa?: Maybe<(
+    { __typename?: 'ClassifyOverlayDataTableTaxaPayload' }
+    & { overlayDataTableUpload?: Maybe<(
+      { __typename?: 'OverlayDataTableUpload' }
+      & OverlayDataTableUploadDetailsFragment
+    )>, projectBackgroundJob?: Maybe<(
+      { __typename?: 'ProjectBackgroundJob' }
+      & JobDetailsFragment
     )> }
   )> }
 );
@@ -28507,6 +28578,10 @@ export const OverlayDataTableDetailsFragmentDoc = /*#__PURE__*/ gql`
   derivedProductRevision
   derivedProductRemote
   taxonSourceRemote
+  taxonSourceFilename
+  taxonSourceCsvUrl
+  taxonProductRevision
+  taxonProductRemote
   withinReplicateOp
   zeroPopulationMode
   sentinelRules
@@ -32909,6 +32984,19 @@ export const ClearOverlayDataTableTaxonSourceDocument = /*#__PURE__*/ gql`
   }
 }
     ${OverlayDataTableDetailsFragmentDoc}`;
+export const ClassifyOverlayDataTableTaxaDocument = /*#__PURE__*/ gql`
+    mutation ClassifyOverlayDataTableTaxa($input: ClassifyOverlayDataTableTaxaInput!) {
+  classifyOverlayDataTableTaxa(input: $input) {
+    overlayDataTableUpload {
+      ...OverlayDataTableUploadDetails
+    }
+    projectBackgroundJob {
+      ...JobDetails
+    }
+  }
+}
+    ${OverlayDataTableUploadDetailsFragmentDoc}
+${JobDetailsFragmentDoc}`;
 export const ProjectAccessControlSettingsDocument = /*#__PURE__*/ gql`
     query ProjectAccessControlSettings($slug: String!) {
   projectBySlug(slug: $slug) {
@@ -35681,6 +35769,7 @@ export const namedOperations = {
     SaveOverlayDataTableV2Config: 'SaveOverlayDataTableV2Config',
     UploadOverlayDataTableTaxonSource: 'UploadOverlayDataTableTaxonSource',
     ClearOverlayDataTableTaxonSource: 'ClearOverlayDataTableTaxonSource',
+    ClassifyOverlayDataTableTaxa: 'ClassifyOverlayDataTableTaxa',
     updateProjectAccessControlSettings: 'updateProjectAccessControlSettings',
     toggleLanguageSupport: 'toggleLanguageSupport',
     setTranslatedProps: 'setTranslatedProps',
