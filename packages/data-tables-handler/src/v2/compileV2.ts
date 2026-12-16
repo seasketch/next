@@ -8,7 +8,6 @@ import {
 } from "@seasketch/data-tables";
 import {
   ORGANISM_SIDECAR_FILES,
-  includeLowConfidenceMatchesEnabled,
   isDataTableOrganismConfig,
   organismClassificationCounts,
   organismInfoFromConfig,
@@ -586,13 +585,11 @@ export async function handleCompileV2(options: {
     const indexPath = path.join(tmpDir, ORGANISM_SIDECAR_FILES.searchIndex);
     const previewPath = path.join(tmpDir, ORGANISM_SIDECAR_FILES.preview);
     await writeOrganismCatalogParquet(enrichedRows, catalogPath);
-    const includeLow = includeLowConfidenceMatchesEnabled(effectiveOrgConfig);
     writeFileSync(
       indexPath,
       serializeOrganismSearchIndex(
         enrichedRows,
         effectiveOrgConfig.column,
-        includeLow,
       ),
     );
     writeFileSync(
@@ -639,7 +636,7 @@ export async function handleCompileV2(options: {
     compiledOrganism = organismInfoFromConfig(
       effectiveOrgConfig,
       "admin",
-      organismClassificationCounts(enrichedRows, includeLow),
+      organismClassificationCounts(enrichedRows),
     );
   }
 

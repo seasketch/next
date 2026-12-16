@@ -36,7 +36,7 @@ export default function SamplingUnitExamples({
         <thead className={tableHeadClassName}>
           <tr>
             <th className={tableHeaderCellClassName}>{t("Site")}</th>
-            <th className={tableHeaderCellClassName}>{t("Survey period")}</th>
+            <th className={tableHeaderCellClassName}>{t("Observation period")}</th>
             {identifierColumns.length === 0 ? (
               <th className={tableHeaderCellClassName}>
                 {capitalizeUnit(unit)}

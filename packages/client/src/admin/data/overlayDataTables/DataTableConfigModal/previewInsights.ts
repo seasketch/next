@@ -44,11 +44,13 @@ export function tabForWarningCode(code: string): ConfigTab | null {
       return "dates";
     case "WITHIN_EVENT_VARYING_COLUMNS":
       return "sampling";
-    case "UNKNOWN_SUBJECTS":
     case "ZERO_POPULATION_MODE_MISMATCH":
     case "UNIFORM_SUBJECT_CHECKLIST":
-    case "SUBJECTS_NEVER_OBSERVED":
+      return "sampling";
     case "UNCONFIGURED_SENTINEL_CANDIDATES":
+      return "cleaning";
+    case "UNKNOWN_SUBJECTS":
+    case "SUBJECTS_NEVER_OBSERVED":
       return "species";
     case "NODATA_MATCHED_KEY_COLUMN":
     case "EXCLUSION_TYPE_MISMATCH":

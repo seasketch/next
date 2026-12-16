@@ -155,7 +155,7 @@ export interface SentinelRule {
   label?: string;
   /** Subject column or a detail/notes column whose matching values mark a sentinel row. */
   column: string;
-  /** Exact cell strings matched against `column` (optionally case-insensitively). */
+  /** Exact cell strings matched against `column`. */
   values: string[];
   /**
    * - `"zero"`: surveyed and nothing seen (registers event + `_any_subject = 1`;
@@ -164,6 +164,10 @@ export interface SentinelRule {
    *   in `diagnostics.json`).
    */
   effect: SentinelEffect;
+  /**
+   * Accepted on rules saved before matching was always exact. Ignored:
+   * a different capitalization that is always zero is flagged on its own.
+   */
   caseInsensitive?: boolean;
 }
 

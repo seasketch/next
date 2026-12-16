@@ -905,7 +905,7 @@ describe("resolveOrganismTaxa", () => {
     assert.equal(row.confidence, "unresolved");
   });
 
-  it("marks a unique common-name Wikidata hit as low confidence", async () => {
+  it("leaves a bare common-name Wikidata hit unresolved without a WoRMS or scientific match", async () => {
     const clients: TaxonomyClients = {
       fetch: async (url) => {
         if (url.includes("query.wikidata.org")) {
@@ -927,8 +927,8 @@ describe("resolveOrganismTaxa", () => {
     const [row] = await resolveOrganismTaxa(clients, [
       { value: "Sheephead", commonName: "Sheephead" },
     ]);
-    assert.equal(row.inatTaxonId, 99);
-    assert.equal(row.confidence, "low");
+    assert.equal(row.inatTaxonId, null);
+    assert.equal(row.confidence, "unresolved");
   });
 
 });

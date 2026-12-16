@@ -1532,6 +1532,7 @@ function DataTableRow({
           columnStats={columnStats}
           accessToken={accessToken}
           activeJob={activeJob}
+          latestJob={job}
           lastFailedCompileJob={failedCompileJob}
           onClose={() => setV2ConfigOpen(false)}
           onSaved={onRefresh}

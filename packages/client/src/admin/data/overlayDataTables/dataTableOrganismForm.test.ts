@@ -51,16 +51,13 @@ describe("formStateFromOrganism / configFromForm", () => {
       roles: { classcode: "code" },
       classJoinColumn: "orig_classcode",
       authoredBy: "admin",
-      includeLowConfidenceMatches: true,
     });
     expect(form.column).toBe("classcode");
-    expect(form.includeLowConfidenceMatches).toBe(true);
     expect(form.classJoinColumn).toBe("orig_classcode");
     expect(configFromForm(form)).toEqual({
       column: "classcode",
       valueKind: "code",
       roles: { classcode: "code" },
-      includeLowConfidenceMatches: true,
     });
     expect(
       configFromForm(form, { classHeaders: ["orig_classcode"] })
@@ -69,23 +66,6 @@ describe("formStateFromOrganism / configFromForm", () => {
       valueKind: "code",
       roles: { classcode: "code" },
       classJoinColumn: "orig_classcode",
-      includeLowConfidenceMatches: true,
-    });
-  });
-
-  it("omits the low-confidence flag when false", () => {
-    expect(
-      configFromForm({
-        column: "scientificname",
-        valueKind: "scientificName",
-        roles: {},
-        classJoinColumn: "",
-        includeLowConfidenceMatches: false,
-      })
-    ).toEqual({
-      column: "scientificname",
-      valueKind: "scientificName",
-      roles: {},
     });
   });
 
@@ -95,7 +75,6 @@ describe("formStateFromOrganism / configFromForm", () => {
       valueKind: "code" as const,
       roles: { classcode: "code" as const },
       classJoinColumn: "",
-      includeLowConfidenceMatches: false,
     };
     expect(
       configFromForm(form, { classHeaders: ["classcode", "orig_classcode"] })
@@ -335,7 +314,6 @@ describe("organismFormIsDirty / distinct values", () => {
           valueKind: "code",
           roles: { classcode: "code" },
           classJoinColumn: "",
-          includeLowConfidenceMatches: false,
         },
         existing,
         false
@@ -348,7 +326,6 @@ describe("organismFormIsDirty / distinct values", () => {
           valueKind: "code",
           roles: { classcode: "code" },
           classJoinColumn: "",
-          includeLowConfidenceMatches: false,
         },
         existing,
         true
@@ -361,7 +338,6 @@ describe("organismFormIsDirty / distinct values", () => {
           valueKind: "code",
           roles: { Common_Name: "commonName" },
           classJoinColumn: "",
-          includeLowConfidenceMatches: false,
         },
         existing,
         false
@@ -422,7 +398,6 @@ describe("organismFormIsDirty / distinct values", () => {
 describe("isOrganismPreviewPayload / filterOrganismPreviewRows", () => {
   const payload = {
     column: "classcode",
-    includeLowConfidenceMatches: false,
     valueCount: 2,
     classifiedCount: 1,
     rows: [

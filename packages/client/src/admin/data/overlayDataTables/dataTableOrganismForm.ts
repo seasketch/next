@@ -6,13 +6,11 @@ import {
   OrganismCatalogRow,
   OrganismColumnRole,
   OrganismInfo,
-  OrganismResolveConfidence,
   OrganismRoles,
   OrganismValueKind,
   buildOrganismSearchText,
   columnsWithRole,
   genusFromOrganismName,
-  includeLowConfidenceMatchesEnabled,
   isOrganismCatalogRow,
   isOrganismInfo,
   isOrganismRoles,
@@ -28,20 +26,18 @@ export type OrganismEditorFormState = {
   valueKind: OrganismValueKind;
   roles: OrganismRoles;
   classJoinColumn: string;
-  includeLowConfidenceMatches: boolean;
 };
 
 export type OrganismPreviewPayload = {
   column: string;
-  includeLowConfidenceMatches: boolean;
+  /** @deprecated Legacy field tolerated on older preview payloads. */
+  includeLowConfidenceMatches?: boolean;
   valueCount: number;
   classifiedCount: number;
   rows: OrganismCatalogRow[];
 };
 
-export type OrganismPreviewConfidenceFilter =
-  | "all"
-  | OrganismResolveConfidence;
+export type OrganismPreviewConfidenceFilter = "all" | "high" | "unresolved";
 
 export function emptyOrganismForm(): OrganismEditorFormState {
   return {
@@ -49,7 +45,6 @@ export function emptyOrganismForm(): OrganismEditorFormState {
     valueKind: "code",
     roles: {},
     classJoinColumn: "",
-    includeLowConfidenceMatches: false,
   };
 }
 
@@ -67,7 +62,6 @@ export function formStateFromOrganism(
       typeof organism.classJoinColumn === "string"
         ? organism.classJoinColumn
         : "",
-    includeLowConfidenceMatches: includeLowConfidenceMatchesEnabled(organism),
   };
 }
 
@@ -97,9 +91,6 @@ export function configFromForm(
   };
   if (classHeaders.length > 0) {
     config.classJoinColumn = classJoinColumn;
-  }
-  if (form.includeLowConfidenceMatches) {
-    config.includeLowConfidenceMatches = true;
   }
   return config;
 }
@@ -219,7 +210,12 @@ export function isOrganismPreviewPayload(
   if (typeof value.column !== "string" || value.column.length === 0) {
     return false;
   }
-  if (typeof value.includeLowConfidenceMatches !== "boolean") return false;
+  if (
+    value.includeLowConfidenceMatches !== undefined &&
+    typeof value.includeLowConfidenceMatches !== "boolean"
+  ) {
+    return false;
+  }
   if (
     typeof value.valueCount !== "number" ||
     !Number.isInteger(value.valueCount) ||
@@ -481,12 +477,6 @@ export function organismFormIsDirty(
   if (existing.column !== form.column) return true;
   if (existing.valueKind !== form.valueKind) return true;
   if ((existing.classJoinColumn || "") !== form.classJoinColumn) return true;
-  if (
-    includeLowConfidenceMatchesEnabled(existing) !==
-    form.includeLowConfidenceMatches
-  ) {
-    return true;
-  }
   return JSON.stringify(existing.roles) !== JSON.stringify(form.roles);
 }
 
@@ -567,7 +557,10 @@ export function filterOrganismPreviewRows(
   const needle =
     typeof query === "string" ? query.trim().toLowerCase() : "";
   return rows.filter((row) => {
-    if (confidence !== "all" && row.confidence !== confidence) {
+    if (confidence === "high" && row.confidence !== "high") {
+      return false;
+    }
+    if (confidence === "unresolved" && row.confidence === "high") {
       return false;
     }
     if (!needle) return true;
@@ -647,13 +640,35 @@ export function organismJobProgressMessage(
   | { kind: "key"; key: string }
   | null {
   if (!message) return null;
-  if (message === "downloading parquet" || message === "downloading") {
+  if (
+    message === "downloading parquet" ||
+    message === "downloading" ||
+    message === "downloading source parquet"
+  ) {
     return { kind: "key", key: "reading-table" };
   }
-  if (message === "reading class table") {
+  if (
+    message === "reading class table" ||
+    message === "downloading taxon csv"
+  ) {
     return { kind: "key", key: "reading-class" };
   }
-  if (message === "loading worms snapshot") {
+  if (message === "normalizing taxon source") {
+    return { kind: "key", key: "normalizing-class" };
+  }
+  if (message === "uploading taxon source") {
+    return { kind: "key", key: "uploading-class" };
+  }
+  if (
+    message === "compiling v2 artifacts" ||
+    message === "uploading v2 artifacts"
+  ) {
+    return { kind: "key", key: "compiling-table" };
+  }
+  if (
+    message === "loading worms snapshot" ||
+    message === "enriching taxonomy sidecars"
+  ) {
     return { kind: "key", key: "worms-snapshot" };
   }
   if (message === "resolving taxa") {
@@ -668,7 +683,7 @@ export function organismJobProgressMessage(
       total: match[3],
     };
   }
-  if (message === "writing catalog") {
+  if (message === "writing catalog" || message === "committing v2 revision") {
     return { kind: "key", key: "writing" };
   }
   return null;

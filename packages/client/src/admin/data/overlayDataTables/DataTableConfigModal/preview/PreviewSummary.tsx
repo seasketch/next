@@ -207,14 +207,14 @@ export default function PreviewSummary({
           />
         )}
         <PreviewStat
-          label={t("Survey period")}
+          label={t("Observation period")}
           value={periodValue}
           detail={
             !hasDates
-              ? t("No survey dates are set")
+              ? t("No observation dates are set")
               : period
                 ? timeline.resolution === "year" && period.periodsInRange > 1
-                  ? t("{{withSurveys}} of {{inRange}} years have surveys", {
+                  ? t("{{withSurveys}} of {{inRange}} years have observations", {
                       withSurveys: formatCount(period.periodsWithSurveys),
                       inRange: formatCount(period.periodsInRange),
                     })

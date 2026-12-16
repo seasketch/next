@@ -15,7 +15,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useGlobalErrorHandler } from "../../../components/GlobalErrorHandler";
 import Spinner from "../../../components/Spinner";
-import Switch from "../../../components/Switch";
 import {
   JobDetailsFragment,
   OverlayDataTableDetailsFragment,
@@ -872,20 +871,6 @@ export default function DataTableOrganismEditor({
                   {t("Previous class table was not kept.")}
                 </p>
               ) : null}
-              <div className="ml-auto flex items-center gap-2">
-                <span className="text-xs text-gray-300">
-                  {t("Include low-confidence matches")}
-                </span>
-                <Switch
-                  isToggled={form.includeLowConfidenceMatches}
-                  onClick={(value) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      includeLowConfidenceMatches: value,
-                    }))
-                  }
-                />
-              </div>
             </div>
             {classFileError ? (
               <p className="text-sm text-red-200">{classFileError}</p>

@@ -1,8 +1,10 @@
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import {
   AuthoringCoverageSummary,
   ExclusionRule,
   isExclusionRule,
+  SentinelEffect,
+  SentinelRule,
 } from "@seasketch/data-tables";
 import { DataTablesColumnStats } from "@seasketch/geostats-types";
 import { PlusIcon, TrashIcon } from "@radix-ui/react-icons";
@@ -38,6 +40,7 @@ import {
   PreviewStatus,
 } from "../previewInsights";
 import ExclusionConditionRow from "./ExclusionConditionRow";
+import NonSpeciesCodes from "./NonSpeciesCodes";
 
 /** Keep whole-number and decimal codes numeric so `-999` matches numeric cells. */
 function parseMissingValueCode(raw: string): string | number {
@@ -50,12 +53,14 @@ function parseMissingValueCode(raw: string): string | number {
 export default function DataCleaningSection({
   draft,
   onChange,
+  joinColumn,
   columnStats,
   preview,
   previewStatus,
 }: {
   draft: DataTableV2Draft;
   onChange: (patch: Partial<DataTableV2Draft>) => void;
+  joinColumn: string;
   columnStats?: DataTablesColumnStats;
   preview: AuthoringCoverageSummary | null;
   previewStatus: PreviewStatus;
@@ -74,6 +79,23 @@ export default function DataCleaningSection({
   const allColumns = (columnStats?.columns ?? [])
     .map((c) => c.attribute)
     .filter((c) => !isInternalWhenColumn(c));
+  const codeColumns = allColumns.filter((c) => c !== joinColumn);
+
+  const addCodeRule = (
+    column?: string,
+    values?: string[],
+    effect: SentinelEffect = "zero"
+  ) => {
+    const next: SentinelRule = {
+      // eslint-disable-next-line i18next/no-literal-string
+      id: `sentinel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label: "",
+      column: column || draft.subjectColumn || codeColumns[0] || "",
+      values: values ?? [],
+      effect,
+    };
+    onChange({ sentinelRules: [...draft.sentinelRules, next] });
+  };
 
   const rowsLeftOutByRule = new Map(
     (preview?.funnel.exclusions.perRule ?? []).map((r) => [
@@ -110,7 +132,7 @@ export default function DataCleaningSection({
       <ConfigSection
         title={t("Rows to leave out")}
         description={t(
-          "Rows that match any rule here are removed before anything is calculated. Use this for quality-control blanks, trial surveys, or a method you do not want on the map."
+          "Rows that match any rule here are removed before anything is calculated. Use this for quality-control blanks, trial observations, or a method you do not want on the map."
         )}
         action={
           <button
@@ -173,10 +195,10 @@ export default function DataCleaningSection({
                           {leftOut === 0
                             ? t("Matches no rows")
                             : leftOut === 1
-                              ? t("Leaves out 1 row")
-                              : t("Leaves out {{rows}} rows", {
-                                  rows: formatCount(leftOut),
-                                })}
+                            ? t("Leaves out 1 row")
+                            : t("Leaves out {{rows}} rows", {
+                                rows: formatCount(leftOut),
+                              })}
                         </Badge>
                       </div>
                     )}
@@ -288,14 +310,26 @@ export default function DataCleaningSection({
       </ConfigSection>
 
       <ConfigSection
-        title={t("Missing-value codes")}
-        description={t(
-          "Values such as -999, -88, or NA that stand for “not measured”. Wherever one appears, in any column, the cell is treated as blank so it cannot distort an average. A blank is not a zero. It means no measurement was taken."
-        )}
+        title={t("Null value codes")}
+        description={
+          <Trans ns="admin:data">
+            Empty cells are already stored as null, along with{" "}
+            <span className="font-mono text-gray-700">N/A</span>,{" "}
+            <span className="font-mono text-gray-700">#N/A</span>,{" "}
+            <span className="font-mono text-gray-700">NULL</span>, and{" "}
+            <span className="font-mono text-gray-700">null</span>.{" "}
+            <span className="font-mono text-gray-700">NA</span> and{" "}
+            <span className="font-mono text-gray-700">NM</span> are also
+            converted to null unless recognized as a real code in a text column.
+            <br />
+            Add additional codes below to convert these placeholder values to
+            null.
+          </Trans>
+        }
       >
         <div className="max-w-xl space-y-1">
           <label htmlFor="missing-value-codes" className={labelClassName}>
-            {t("Codes")}
+            {/* {t("Additional codes")} */}
           </label>
           <TokenInput
             id="missing-value-codes"
@@ -303,7 +337,7 @@ export default function DataCleaningSection({
             onChange={(values) =>
               onChange({ nodataValues: values.map(parseMissingValueCode) })
             }
-            placeholder={t("Type a code and press Enter")}
+            placeholder={t("Example: -88")}
           />
         </div>
 
@@ -329,9 +363,7 @@ export default function DataCleaningSection({
                       {t(
                         "A code also matches values in {{columns}}, which identifies sites or {{units}}. Rows with that value lose their site or {{unit}}. Check that the code is not also a real ID.",
                         {
-                          columns: idColumnsHit
-                            .map((c) => c.column)
-                            .join(", "),
+                          columns: idColumnsHit.map((c) => c.column).join(", "),
                           units,
                           unit,
                         }
@@ -399,6 +431,46 @@ export default function DataCleaningSection({
           </SettingsEffect>
         )}
       </ConfigSection>
+
+      {draft.subjectColumn && (
+        <ConfigSection
+          title={t("Sentinal codes for no observations")}
+          description={t(
+            "Some datasets use values like NO_ORG or NONE to record that a {{unit}} was surveyed and nothing was seen, or that a survey was not completed. List those codes so they are treated appropriately.",
+            { unit }
+          )}
+          action={
+            <button
+              type="button"
+              onClick={() => addCodeRule()}
+              className={secondaryButtonClassName}
+            >
+              <PlusIcon className="h-4 w-4" />
+              <span>{t("Add codes")}</span>
+            </button>
+          }
+        >
+          <NonSpeciesCodes
+            rules={draft.sentinelRules}
+            onChange={(sentinelRules) => onChange({ sentinelRules })}
+            columns={codeColumns}
+            unit={unit}
+            preview={preview}
+            onAddRule={addCodeRule}
+          />
+          {preview && preview.funnel.allNullExcludedEvents > 0 && (
+            <p className={helpTextClassName}>
+              {t(
+                "{{n}} {{units}} are also left out because every row in them is blank.",
+                {
+                  n: formatCount(preview.funnel.allNullExcludedEvents),
+                  units,
+                }
+              )}
+            </p>
+          )}
+        </ConfigSection>
+      )}
     </div>
   );
 }

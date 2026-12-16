@@ -254,14 +254,8 @@ export function sentinelRuleToSql(
     const list = numericVals.map(sqlNumber).join(", ");
     return `(TRY_CAST(${col} AS DOUBLE) IN (${list}))`;
   }
-  const ci = Boolean(rule.caseInsensitive);
-  const expr = ci
-    ? `LOWER(CAST(${col} AS VARCHAR))`
-    : `CAST(${col} AS VARCHAR)`;
-  const list = rule.values
-    .map((v) => sqlString(ci ? v.toLowerCase() : v))
-    .join(", ");
-  return `(${expr} IN (${list}))`;
+  const list = rule.values.map((v) => sqlString(v)).join(", ");
+  return `(CAST(${col} AS VARCHAR) IN (${list}))`;
 }
 
 export interface V2PipelineContext {
@@ -2621,14 +2615,10 @@ export async function computeAuthoringCoverageSummary(
     const qSubj = quoteIdent(ctx.subjectColumn);
     const notesCol = ctx.allColumns.find((c) => NOTES_COLUMN_REGEX.test(c));
     const configuredSubjectValues = new Set<string>();
-    const configuredSubjectValuesLower = new Set<string>();
     for (const rule of ctx.config.sentinelRules) {
       if (rule.column === ctx.subjectColumn) {
         for (const v of rule.values) {
           configuredSubjectValues.add(v);
-          if (rule.caseInsensitive) {
-            configuredSubjectValuesLower.add(v.toLowerCase());
-          }
         }
       }
     }
@@ -2660,10 +2650,7 @@ export async function computeAuthoringCoverageSummary(
     }> = [];
     for (const r of candRows) {
       const value = String(r.val);
-      if (
-        configuredSubjectValues.has(value) ||
-        configuredSubjectValuesLower.has(value.toLowerCase())
-      ) {
+      if (configuredSubjectValues.has(value)) {
         continue;
       }
       const rowCount = toInt(r.row_cnt);

@@ -97,13 +97,10 @@ export default function BasicsSection({
               className={inputClassName}
             />
             <p className={helpTextClassName}>
-              {t(
-                "Optional. Shown to map users under the table name. {{used}} of {{max}} characters.",
-                {
-                  used: draft.description.length,
-                  max: DESCRIPTION_MAX_LENGTH,
-                }
-              )}
+              {t("{{used}} of {{max}} characters.", {
+                used: draft.description.length,
+                max: DESCRIPTION_MAX_LENGTH,
+              })}
             </p>
           </div>
         </div>
@@ -112,7 +109,7 @@ export default function BasicsSection({
       <ConfigSection
         title={t("Measurements")}
         description={t(
-          "The numeric columns map users can display, such as count, biomass, or percent cover. Each one is summarized per sampling unit and then averaged at each site."
+          "Choose which column(s) to be represented in thematic maps and charts, such as count, percent cover, or size."
         )}
       >
         {measurementCandidates.length === 0 ? (
@@ -133,17 +130,7 @@ export default function BasicsSection({
           </div>
         )}
         {measurementCandidates.length > 0 &&
-          (defaultMeasurement ? (
-            <p className={helpTextClassName}>
-              <Trans ns="admin:data">
-                Map users see{" "}
-                <span className="font-mono text-gray-700">
-                  {{ defaultMeasurement }}
-                </span>{" "}
-                first, because it was selected first.
-              </Trans>
-            </p>
-          ) : (
+          (defaultMeasurement ? null : (
             <Callout level="warning">
               {t("Select at least one measurement before saving.")}
             </Callout>

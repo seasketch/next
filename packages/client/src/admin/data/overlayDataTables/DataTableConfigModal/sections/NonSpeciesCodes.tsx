@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AuthoringCoverageSummary,
@@ -5,10 +6,9 @@ import {
   SentinelEffect,
   SentinelRule,
 } from "@seasketch/data-tables";
-import { TrashIcon } from "@radix-ui/react-icons";
+import { ChevronRightIcon, TrashIcon } from "@radix-ui/react-icons";
 import TokenInput from "../components/TokenInput";
 import {
-  checkboxClassName,
   emptyStateClassName,
   iconButtonClassName,
   labelClassName,
@@ -46,6 +46,7 @@ export default function NonSpeciesCodes({
     (preview?.sentinels.applied ?? []).map((hit) => [hit.ruleId, hit])
   );
   const candidates = preview?.sentinels.candidates ?? [];
+  const [candidatesOpen, setCandidatesOpen] = useState(false);
 
   const updateRule = (idx: number, next: SentinelRule) => {
     const copy = [...rules];
@@ -53,82 +54,19 @@ export default function NonSpeciesCodes({
     onChange(copy);
   };
 
+  const candidateSummary =
+    candidates.length === 1
+      ? t("1 value in this file may be a sentinal codes rather than a subjects")
+      : t(
+          "{{n}} values in this file may be sentinal codes rather than subjects",
+          { n: candidates.length }
+        );
+
   return (
     <div className="space-y-4">
-      {candidates.length > 0 && (
-        <div className="space-y-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <div className="space-y-1">
-            <div className="font-medium">
-              {candidates.length === 1
-                ? t("1 value in this file may be a placeholder rather than a species")
-                : t(
-                    "{{n}} values in this file may be placeholders rather than species",
-                    { n: candidates.length }
-                  )}
-            </div>
-            <p>
-              {t(
-                "They never, or almost never, have a value above zero. If one is a placeholder, say what it means. If it is a species that was simply never recorded, leave it as it is and map users can still select it."
-              )}
-            </p>
-          </div>
-          <ul className="divide-y divide-amber-200 rounded-md border border-amber-200 bg-white text-gray-900">
-            {candidates.slice(0, 8).map((candidate) => (
-              <li
-                key={`${candidate.column}:${candidate.value}`}
-                className="flex flex-wrap items-center justify-between gap-3 px-3 py-2"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div>
-                    <span className="break-all font-mono font-medium">
-                      {candidate.value}
-                    </span>{" "}
-                    <span className="text-gray-500">
-                      {t(
-                        "{{rows}} rows, {{share}} of them with no value above zero",
-                        {
-                          rows: formatCount(candidate.rowCount),
-                          share: formatShare(candidate.zeroOrNullShare),
-                        }
-                      )}
-                    </span>
-                  </div>
-                  {candidate.sampleNotes.length > 0 && (
-                    <div className="text-gray-500">
-                      {t("Notes on these rows include")}{" "}
-                      {candidate.sampleNotes.slice(0, 2).join("; ")}
-                    </div>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onAddRule(candidate.column, [candidate.value], "zero")
-                    }
-                    className={secondaryButtonClassName}
-                  >
-                    {t("Nothing was seen")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onAddRule(candidate.column, [candidate.value], "null")
-                    }
-                    className={secondaryButtonClassName}
-                  >
-                    {t("Survey not completed")}
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
       {rules.length === 0 ? (
         <div className={emptyStateClassName}>
-          {t("No codes listed. Every value is treated as a species.")}
+          {t("No codes listed. Every value is treated as a subject.")}
         </div>
       ) : (
         <ul className="space-y-3">
@@ -215,7 +153,7 @@ export default function NonSpeciesCodes({
                 <p className="text-sm text-gray-500">
                   {rule.effect === "zero"
                     ? t(
-                        "The {{unit}} was surveyed, so it counts as 0 for every species.",
+                        "The {{unit}} was surveyed, so it counts as 0 for every subject.",
                         { unit }
                       )
                     : t(
@@ -224,20 +162,6 @@ export default function NonSpeciesCodes({
                       )}
                 </p>
                 <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-                  <label className="inline-flex items-center gap-2 text-gray-700">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(rule.caseInsensitive)}
-                      onChange={(e) =>
-                        updateRule(idx, {
-                          ...rule,
-                          caseInsensitive: e.target.checked,
-                        })
-                      }
-                      className={checkboxClassName}
-                    />
-                    <span>{t("Match upper and lower case alike")}</span>
-                  </label>
                   {!finished && (
                     <span className="font-medium text-amber-700">
                       {t("Add at least one code. Not applied yet.")}
@@ -262,6 +186,85 @@ export default function NonSpeciesCodes({
             );
           })}
         </ul>
+      )}
+
+      {candidates.length > 0 && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 text-sm text-amber-900">
+          <button
+            type="button"
+            aria-expanded={candidatesOpen}
+            onClick={() => setCandidatesOpen((open) => !open)}
+            className="flex w-full items-center gap-2 px-3 py-2 text-left font-medium"
+          >
+            <ChevronRightIcon
+              className={`h-4 w-4 shrink-0 transition-transform ${
+                candidatesOpen ? "rotate-90" : ""
+              }`}
+              aria-hidden
+            />
+            <span>{candidateSummary}</span>
+          </button>
+          {candidatesOpen && (
+            <div className="space-y-3 px-3 pb-3">
+              <p className="pl-6">
+                {t(
+                  "They never, or almost never, have a value above zero. If one is a placeholder, say what it means. If it is a species that was simply never recorded, leave it as it is and map users can still select it."
+                )}
+              </p>
+              <ul className="divide-y divide-amber-200 rounded-md border border-amber-200 bg-white text-gray-900">
+                {candidates.slice(0, 8).map((candidate) => (
+                  <li
+                    key={`${candidate.column}:${candidate.value}`}
+                    className="flex flex-wrap items-center justify-between gap-3 px-3 py-2"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div>
+                        <span className="break-all font-mono font-medium">
+                          {candidate.value}
+                        </span>{" "}
+                        <span className="text-gray-500">
+                          {t(
+                            "{{rows}} rows, {{share}} of them with no value above zero",
+                            {
+                              rows: formatCount(candidate.rowCount),
+                              share: formatShare(candidate.zeroOrNullShare),
+                            }
+                          )}
+                        </span>
+                      </div>
+                      {candidate.sampleNotes.length > 0 && (
+                        <div className="text-gray-500">
+                          {t("Notes on these rows include")}{" "}
+                          {candidate.sampleNotes.slice(0, 2).join("; ")}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAddRule(candidate.column, [candidate.value], "zero")
+                        }
+                        className={secondaryButtonClassName}
+                      >
+                        {t("Nothing was seen")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAddRule(candidate.column, [candidate.value], "null")
+                        }
+                        className={secondaryButtonClassName}
+                      >
+                        {t("Survey not completed")}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

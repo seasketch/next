@@ -18,7 +18,6 @@ export * from "./dataTableCoverage";
 export {
   isOrganismInfo,
   isDataTableOrganismConfig,
-  includeLowConfidenceMatchesEnabled,
   organismClassificationCounts,
   organismIsClassified,
   suggestOrganismColumnRoles,

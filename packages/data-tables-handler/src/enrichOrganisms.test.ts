@@ -311,7 +311,7 @@ describe("enrichOrganismValues", () => {
     );
   });
 
-  it("keeps low-confidence guesses on preview rows but counts them only when the switch is on", async () => {
+  it("does not classify bare common-name Wikidata guesses without a WoRMS or scientific match", async () => {
     const clients: TaxonomyClients = {
       fetch: async (url) => {
         if (url.includes("query.wikidata.org")) {
@@ -349,23 +349,17 @@ describe("enrichOrganismValues", () => {
       column: "Common_Name",
       valueKind: "commonName" as const,
       roles: {},
-      includeLowConfidenceMatches: false as const,
     };
     const rows = await enrichOrganismValues({
       values: [{ value: "Sheephead", occurrenceCount: 1 }],
       config: commonConfig,
       clients,
     });
-    assert.equal(rows[0].confidence, "low");
-    assert.equal(rows[0].inat_taxon_id, 99);
-    const previewOff = previewPayloadFromCatalog(rows, commonConfig);
-    assert.equal(previewOff.classifiedCount, 0);
-    assert.equal(previewOff.valueCount, 1);
-    const previewOn = previewPayloadFromCatalog(rows, {
-      ...commonConfig,
-      includeLowConfidenceMatches: true,
-    });
-    assert.equal(previewOn.classifiedCount, 1);
+    assert.equal(rows[0].confidence, "unresolved");
+    assert.equal(rows[0].inat_taxon_id, null);
+    const preview = previewPayloadFromCatalog(rows, commonConfig);
+    assert.equal(preview.classifiedCount, 0);
+    assert.equal(preview.valueCount, 1);
   });
 
   it("serializes a MiniSearch index that can prefix-search sheephead", () => {

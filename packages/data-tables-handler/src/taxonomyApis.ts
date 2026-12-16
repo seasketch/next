@@ -50,7 +50,7 @@ export type ResolvedTaxon = {
   ancestorNames: string[];
   inatTaxonId: number | null;
   wormsAphiaId: number | null;
-  confidence: "high" | "low" | "unresolved";
+  confidence: "high" | "unresolved";
 };
 
 function sleep(ms: number): Promise<void> {
@@ -931,6 +931,12 @@ export async function resolveOrganismTaxa(
     if (ambiguousVernacular.has(i)) continue;
     const row = results[i];
     const input = inputs[i];
+    // Only look up Wikidata names when anchored by a WoRMS match or a
+    // scientific name; bare common-name-only guesses against Wikidata match
+    // non-marine or wrong-ocean taxa (e.g. "Sheephead" -> Atlantic sheepshead).
+    if (!row.wormsAphiaId && !row.scientificName && !input.scientificName) {
+      continue;
+    }
     const synonyms = row.wormsAphiaId
       ? synonymsByAccepted.get(row.wormsAphiaId)
       : undefined;
@@ -979,7 +985,6 @@ export async function resolveOrganismTaxa(
   for (let i = 0; i < results.length; i++) {
     const row = results[i];
     let inatId: number | null = null;
-    let confidence: "high" | "low" = "low";
     const inputAphia = inputs[i].wormsAphiaId;
     const scientific = row.scientificName || inputs[i].scientificName;
     const synonyms = row.wormsAphiaId
@@ -987,7 +992,6 @@ export async function resolveOrganismTaxa(
       : undefined;
     if (row.wormsAphiaId && wikiByAphia.has(row.wormsAphiaId)) {
       inatId = wikiByAphia.get(row.wormsAphiaId)!;
-      confidence = "high";
     }
     if (inatId === null) {
       const fromSynonymAphia = singleMappedInatId(
@@ -996,12 +1000,10 @@ export async function resolveOrganismTaxa(
       );
       if (fromSynonymAphia) {
         inatId = fromSynonymAphia;
-        confidence = "high";
       }
     }
     if (inatId === null && inputAphia && wikiByAphia.has(inputAphia)) {
       inatId = wikiByAphia.get(inputAphia)!;
-      confidence = "high";
     }
     if (
       inatId === null &&
@@ -1009,7 +1011,6 @@ export async function resolveOrganismTaxa(
       wikiByName.has(scientific.toLowerCase())
     ) {
       inatId = wikiByName.get(scientific.toLowerCase())!;
-      confidence = "high";
     }
     if (inatId === null) {
       const fromSynonymName = singleMappedInatId(
@@ -1018,19 +1019,21 @@ export async function resolveOrganismTaxa(
       );
       if (fromSynonymName) {
         inatId = fromSynonymName;
-        confidence = "high";
       }
     }
-    if (inatId === null && !ambiguousVernacular.has(i)) {
+    if (
+      inatId === null &&
+      !ambiguousVernacular.has(i) &&
+      (row.wormsAphiaId || scientific)
+    ) {
       const common = inputs[i].commonName;
       if (common && wikiByName.has(common.toLowerCase())) {
         inatId = wikiByName.get(common.toLowerCase())!;
-        confidence = row.wormsAphiaId || scientific ? "high" : "low";
       }
     }
     if (inatId) {
       row.inatTaxonId = inatId;
-      row.confidence = row.wormsAphiaId ? "high" : confidence;
+      row.confidence = "high";
     } else if (row.wormsAphiaId) {
       row.confidence = "high";
     }

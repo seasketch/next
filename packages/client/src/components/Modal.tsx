@@ -46,6 +46,8 @@ interface ModalProps {
   open?: boolean;
   dark?: boolean;
   footerClassName?: string;
+  /** Optional content rendered alongside the footer buttons (e.g. inline progress). */
+  footerContent?: ReactNode;
   /** When set, replaces default body padding/overflow (use for full-bleed scroll areas). */
   bodyClassName?: string;
 }
@@ -199,14 +201,15 @@ export default function Modal(props: ModalProps) {
                       {props.children}
                     </div>
                     {((props.footer && props.footer.length > 0) ||
+                      props.footerContent ||
                       !props.zeroPadding) && (
                       <div
                         className={`${
                           ""
                           // props.icon && "sm:ml-10 sm:pl-4"
-                        } sm:flex space-y-2 sm:space-y-0 sm:space-x-2 px-6 py-4 ${
+                        } sm:flex sm:items-center space-y-2 sm:space-y-0 sm:space-x-2 px-6 py-4 ${
                           props.scrollable && "sm:bg-gray-100"
-                        } ${props.icon && "pl-0"} ${props.footerClassName}`}
+                        } ${props.icon && "pl-0"} ${props.footerClassName || ""}`}
                       >
                         {(props.footer || []).map((footerProps) => (
                           <FooterButton
@@ -214,6 +217,7 @@ export default function Modal(props: ModalProps) {
                             {...footerProps}
                           />
                         ))}
+                        {props.footerContent}
                       </div>
                     )}
                   </div>

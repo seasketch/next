@@ -61,15 +61,11 @@ export type OrganismInfo = {
    */
   classJoinColumn?: string;
   authoredBy?: OrganismAuthoredBy;
-  /**
-   * When true, low-confidence common-name iNaturalist matches are treated as
-   * classified and their taxon ids are stored on the search index. Preview
-   * rows always include the guess and its confidence. Default false.
-   */
+  /** @deprecated Legacy field tolerated on previously saved rows; ignored. */
   includeLowConfidenceMatches?: boolean;
   /** Distinct values in `column` at last enrichment. */
   valueCount?: number;
-  /** Values counted as classified at last enrichment (see includeLowConfidenceMatches). */
+  /** Values counted as classified at last enrichment. */
   classifiedCount?: number;
 };
 
@@ -83,9 +79,11 @@ export type DataTableOrganismConfig = {
   roles: OrganismRoles;
   /** Class-table column to join to `column`. Required when a CSV is supplied. */
   classJoinColumn?: string;
+  /** @deprecated Legacy field tolerated on previously saved configs; ignored. */
   includeLowConfidenceMatches?: boolean;
 };
 
+/** `"low"` is legacy-only (accepted when reading older catalog rows, treated as unresolved). */
 export type OrganismResolveConfidence = "high" | "low" | "unresolved";
 
 /** One catalog / preview row per distinct observation-column value. */
@@ -254,12 +252,6 @@ function isOptionalNonNegativeInt(value: unknown): boolean {
     value === undefined ||
     (typeof value === "number" && Number.isInteger(value) && value >= 0)
   );
-}
-
-export function includeLowConfidenceMatchesEnabled(
-  value: { includeLowConfidenceMatches?: boolean } | null | undefined
-): boolean {
-  return value?.includeLowConfidenceMatches === true;
 }
 
 export function isDataTableOrganismConfig(
@@ -475,21 +467,18 @@ export function buildOrganismSearchText(row: {
   ]).join(" ");
 }
 
-export function organismIsClassified(
-  row: { confidence: OrganismResolveConfidence },
-  includeLowConfidenceMatches = false
-): boolean {
-  if (row.confidence === "high") return true;
-  return row.confidence === "low" && includeLowConfidenceMatches;
+export function organismIsClassified(row: {
+  confidence: OrganismResolveConfidence;
+}): boolean {
+  return row.confidence === "high";
 }
 
 export function organismClassificationCounts(
-  rows: Array<{ confidence: OrganismResolveConfidence }>,
-  includeLowConfidenceMatches = false
+  rows: Array<{ confidence: OrganismResolveConfidence }>
 ): { valueCount: number; classifiedCount: number } {
   let classifiedCount = 0;
   for (const row of rows) {
-    if (organismIsClassified(row, includeLowConfidenceMatches)) {
+    if (organismIsClassified(row)) {
       classifiedCount += 1;
     }
   }
@@ -498,12 +487,9 @@ export function organismClassificationCounts(
 
 export function catalogRowToSearchDocument(
   row: OrganismCatalogRow,
-  column: string,
-  includeLowConfidenceMatches = false
+  column: string
 ): OrganismSearchDocument {
-  const useInatId =
-    row.confidence === "high" ||
-    (row.confidence === "low" && includeLowConfidenceMatches);
+  const useInatId = row.confidence === "high";
   return {
     id: row.value,
     value: row.value,
@@ -533,7 +519,6 @@ export function organismInfoFromConfig(
     ...(config.classJoinColumn
       ? { classJoinColumn: config.classJoinColumn }
       : {}),
-    includeLowConfidenceMatches: includeLowConfidenceMatchesEnabled(config),
     ...(counts
       ? {
           valueCount: counts.valueCount,

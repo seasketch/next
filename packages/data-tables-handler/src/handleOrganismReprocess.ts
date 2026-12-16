@@ -2,7 +2,6 @@ import * as path from "path";
 import { writeFileSync } from "fs";
 import {
   ORGANISM_SIDECAR_FILES,
-  includeLowConfidenceMatchesEnabled,
   isDataTableOrganismConfig,
   organismClassificationCounts,
   organismInfoFromConfig,
@@ -332,10 +331,9 @@ export async function runOrganismEnrichment(options: {
 
   await options.updateProgress("running", "writing catalog", 0.85);
   await writeOrganismCatalogParquet(rows, catalogPath);
-  const includeLow = includeLowConfidenceMatchesEnabled(options.config);
   writeFileSync(
     indexPath,
-    serializeOrganismSearchIndex(rows, options.config.column, includeLow)
+    serializeOrganismSearchIndex(rows, options.config.column)
   );
   writeFileSync(
     previewPath,
@@ -360,7 +358,7 @@ export async function runOrganismEnrichment(options: {
     organism: organismInfoFromConfig(
       options.config,
       "admin",
-      organismClassificationCounts(rows, includeLow)
+      organismClassificationCounts(rows)
     ),
   };
 }

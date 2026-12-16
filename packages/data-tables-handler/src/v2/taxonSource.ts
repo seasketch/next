@@ -236,9 +236,6 @@ export function organismConfigForTaxonSource(
     valueKind: config.valueKind,
     roles: { ...NORMALIZED_TAXON_SOURCE_ROLES },
     classJoinColumn: "code",
-    ...(config.includeLowConfidenceMatches !== undefined
-      ? { includeLowConfidenceMatches: config.includeLowConfidenceMatches }
-      : {}),
   };
 }
 

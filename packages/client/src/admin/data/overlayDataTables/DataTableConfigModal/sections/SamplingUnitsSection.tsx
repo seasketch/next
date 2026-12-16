@@ -1,5 +1,9 @@
 import { Trans, useTranslation } from "react-i18next";
-import { AuthoringCoverageSummary } from "@seasketch/data-tables";
+import {
+  AuthoringCoverageSummary,
+  ZeroPopulationMode,
+} from "@seasketch/data-tables";
+import Badge from "../../../../../components/Badge";
 import { DataTablesColumnStats } from "@seasketch/geostats-types";
 import {
   isInternalWhenColumn,
@@ -11,6 +15,7 @@ import {
   shortPluralUnitLabel,
   shortSingularUnitLabel,
 } from "../draftState";
+import Callout from "../components/Callout";
 import ColumnToggle from "../components/ColumnToggle";
 import ConfigSection from "../components/ConfigSection";
 import OptionCard from "../components/OptionCard";
@@ -20,9 +25,10 @@ import {
   helpTextClassName,
   inputClassName,
   labelClassName,
+  secondaryButtonClassName,
 } from "../components/fieldStyles";
 import useColumnHints from "../components/useColumnHints";
-import { formatCount, PreviewStatus } from "../previewInsights";
+import { formatCount, formatShare, PreviewStatus } from "../previewInsights";
 import SamplingUnitChecks from "./SamplingUnitChecks";
 import SamplingUnitExamples from "./SamplingUnitExamples";
 
@@ -68,7 +74,7 @@ export default function SamplingUnitsSection({
     { id: "custom", label: t("Something else") },
   ];
 
-  // Site and survey date are always part of what identifies a unit, and a
+  // Site and observation date are always part of what identifies a unit, and a
   // column cannot be both an identifier and a measurement, species, or
   // observation detail.
   const dateColumns = temporalSourceFilterColumns(draft.temporal);
@@ -85,6 +91,31 @@ export default function SamplingUnitsSection({
         !draft.observationDetailColumns.includes(c)
     );
 
+  const detailCandidates = (columnStats?.columns ?? [])
+    .map((c) => c.attribute)
+    .filter(
+      (c) =>
+        c !== joinColumn &&
+        c !== draft.subjectColumn &&
+        !isInternalWhenColumn(c) &&
+        (draft.observationDetailColumns.includes(c) ||
+          (!dateColumns.includes(c) &&
+            !draft.visualizationColumns.includes(c) &&
+            !draft.additionalReplicateIdentifiers.includes(c)))
+    );
+
+  const toggleDetail = (column: string) => {
+    if (draft.observationDetailColumns.includes(column)) {
+      onChange({
+        observationDetailColumns: draft.observationDetailColumns.filter(
+          (c) => c !== column
+        ),
+      });
+      return;
+    }
+    onAddObservationDetailColumn(column);
+  };
+
   const toggleIdentifier = (column: string) => {
     const selected = draft.additionalReplicateIdentifiers.includes(column);
     onChange({
@@ -96,9 +127,26 @@ export default function SamplingUnitsSection({
 
   const hasDates = dateColumns.length > 0;
   const hasSpecies = Boolean(draft.subjectColumn);
+  const coverage = preview?.coverage;
+  const suggestedMode =
+    coverage?.modeMismatchSuggested &&
+    coverage.modeMismatchSuggested !== draft.zeroPopulationMode
+      ? coverage.modeMismatchSuggested
+      : null;
+  const shareQuantiles = coverage?.subjectCoverageQuantiles;
+  const allSpeciesOnEveryUnit =
+    draft.zeroPopulationMode === "filtered_subjects_only" &&
+    coverage !== undefined &&
+    coverage.distinctSubjects >= 5 &&
+    coverage.universalSubjectCount === coverage.distinctSubjects;
   const replicates = preview?.replicates;
   const siteCount = preview?.siteMatrix.sites.length ?? 0;
   const rowsPerUnit = replicates?.observationsPerReplicateQuantiles;
+
+  const suggestedBadge = (mode: ZeroPopulationMode) =>
+    suggestedMode === mode ? (
+      <Badge variant="warning">{t("Fits this file better")}</Badge>
+    ) : undefined;
 
   return (
     <div className="divide-y divide-gray-200">
@@ -149,7 +197,7 @@ export default function SamplingUnitsSection({
             <Trans ns="admin:data">
               Rows with the same site (
               <span className="font-mono text-gray-700">{{ joinColumn }}</span>)
-              and survey date belong to the same {{ unit }} unless a column
+              and observation date belong to the same {{ unit }} unless a column
               selected here tells them apart. Select the columns that
               distinguish one {{ unit }} from another on the same visit, such
               as transect number, depth zone, or diver.
@@ -159,7 +207,7 @@ export default function SamplingUnitsSection({
               Rows with the same site (
               <span className="font-mono text-gray-700">{{ joinColumn }}</span>)
               belong to the same {{ unit }} unless a column selected here
-              tells them apart. This table has no survey dates, so also
+              tells them apart. This table has no observation dates, so also
               select any column that separates one visit from another.
             </Trans>
           )
@@ -235,6 +283,167 @@ export default function SamplingUnitsSection({
           )}
         </SettingsEffect>
       </ConfigSection>
+
+      {hasSpecies && (
+        <ConfigSection
+          title={t("Columns that describe individual observations")}
+          description={t(
+            "Columns about a single animal or record rather than the whole {{unit}}, such as length, sex, size class, or disease status.",
+            { unit }
+          )}
+        >
+          {detailCandidates.length === 0 ? (
+            <div className={emptyStateClassName}>
+              {t("No other columns are available.")}
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {detailCandidates.map((column) => (
+                <ColumnToggle
+                  key={column}
+                  label={column}
+                  hint={columnHint(column)}
+                  selected={draft.observationDetailColumns.includes(column)}
+                  onClick={() => toggleDetail(column)}
+                />
+              ))}
+            </div>
+          )}
+          <p className={`${helpTextClassName} max-w-3xl`}>
+            {t(
+              "This changes what filtering does. When a map user filters on a column selected here, {{units}} with no matching rows still count as 0. Filtering on any other column removes the {{units}} that do not match, so they no longer count toward the average.",
+              { units }
+            )}
+          </p>
+        </ConfigSection>
+      )}
+
+      {hasSpecies && (
+        <ConfigSection
+          title={t("When a species has no row for a {{unit}}", { unit })}
+          description={t(
+            "This decides which {{units}} go into each species’ average, so it affects every number map users see.",
+            { units }
+          )}
+        >
+          <div
+            role="radiogroup"
+            className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+          >
+            <OptionCard
+              title={t("It was not looked for")}
+              badge={suggestedBadge("filtered_subjects_only")}
+              description={t(
+                "The file has a row for a species on every {{unit}} where it was looked for, with a 0 when none were seen.",
+                { unit }
+              )}
+              consequence={t(
+                "Only {{units}} with a row for the species count toward its average. If the file actually leaves zeros out, averages come out too high.",
+                { units }
+              )}
+              selected={draft.zeroPopulationMode === "filtered_subjects_only"}
+              onSelect={() =>
+                onChange({ zeroPopulationMode: "filtered_subjects_only" })
+              }
+            />
+            <OptionCard
+              title={t("It was looked for and not seen")}
+              badge={suggestedBadge("any_missing_subjects")}
+              description={t(
+                "The file only lists what was seen. Every species in the file is taken to have been looked for on every {{unit}}.",
+                { unit }
+              )}
+              consequence={t(
+                "A missing row counts as 0. If some species were only recorded in certain regions, years, or programs, their averages come out too low everywhere else.",
+                { unit }
+              )}
+              selected={draft.zeroPopulationMode === "any_missing_subjects"}
+              onSelect={() =>
+                onChange({ zeroPopulationMode: "any_missing_subjects" })
+              }
+            />
+          </div>
+
+          <SettingsEffect status={previewStatus} hasResult={Boolean(preview)}>
+            {coverage && (
+              <>
+                <p>
+                  {t(
+                    "The file has {{species}} species. {{positive}} rows record a value above zero, {{zeros}} record a zero, and {{blanks}} are blank.",
+                    {
+                      species: formatCount(coverage.distinctSubjects),
+                      positive: formatCount(coverage.positiveRowCount),
+                      zeros: formatCount(coverage.explicitZeroRowCount),
+                      blanks: formatCount(coverage.explicitNullRowCount),
+                    }
+                  )}
+                </p>
+                {shareQuantiles && (
+                  <p>
+                    {shareQuantiles.min >= 1
+                      ? t(
+                          "Every species is treated as looked for on every {{unit}}.",
+                          { unit }
+                        )
+                      : t(
+                          "A typical species is treated as looked for on {{median}} of {{units}}. Across species this ranges from {{min}} to {{max}}.",
+                          {
+                            median: formatShare(shareQuantiles.p50),
+                            min: formatShare(shareQuantiles.min),
+                            max: formatShare(shareQuantiles.max),
+                            units,
+                          }
+                        )}
+                  </p>
+                )}
+                {coverage.negativeRowCount > 0 && (
+                  <p>
+                    {t(
+                      "{{rows}} rows record a value below zero. Check whether these are missing-value codes that belong on the Data cleaning tab.",
+                      { rows: formatCount(coverage.negativeRowCount) }
+                    )}
+                  </p>
+                )}
+                {suggestedMode && (
+                  <Callout
+                    level="warning"
+                    action={
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({ zeroPopulationMode: suggestedMode })
+                        }
+                        className={secondaryButtonClassName}
+                      >
+                        {t("Switch")}
+                      </button>
+                    }
+                  >
+                    {suggestedMode === "filtered_subjects_only"
+                      ? t(
+                          "Zeros appear to be written out in this file, so a missing row probably means the species was not looked for. “It was not looked for” usually fits files like this."
+                        )
+                      : t(
+                          "This file has no rows that record a zero, so it probably lists only what was seen. “It was looked for and not seen” usually fits files like this."
+                        )}
+                  </Callout>
+                )}
+                {allSpeciesOnEveryUnit && (
+                  <Callout level="warning">
+                    {t(
+                      "All {{species}} species have a row on every {{unit}}. If different regions, years, or programs used different species lists, zeros may have been filled in for species that were never looked for there, which pulls their averages down.",
+                      {
+                        species: formatCount(coverage.distinctSubjects),
+                        unit,
+                      }
+                    )}
+                  </Callout>
+                )}
+              </>
+            )}
+          </SettingsEffect>
+        </ConfigSection>
+      )}
 
       <ConfigSection
         title={

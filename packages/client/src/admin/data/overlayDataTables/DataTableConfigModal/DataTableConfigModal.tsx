@@ -1,24 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  CheckCircleIcon,
+  ExclamationCircleIcon,
+} from "@heroicons/react/outline";
 import { useTranslation } from "react-i18next";
 import {
   AuthoringCoverageSummary,
   isAuthoringCoverageSummary,
   TimelineResolution,
 } from "@seasketch/data-tables";
-import { DataTablesColumnStats } from "@seasketch/geostats-types";
-import { ArrowRightIcon } from "@radix-ui/react-icons";
+import {
+  DataTableOrganismConfig,
+  DataTablesColumnStats,
+} from "@seasketch/geostats-types";
 import {
   JobDetailsFragment,
   OverlayDataTableDetailsFragment,
   ProjectBackgroundJobState,
+  useCancelUploadMutation,
+  useClearOverlayDataTableTaxonSourceMutation,
   usePreviewOverlayDataTableCoverageQuery,
   useSaveOverlayDataTableV2ConfigMutation,
+  useSubmitOverlayDataTableUploadMutation,
+  useUploadOverlayDataTableTaxonSourceMutation,
 } from "../../../../generated/graphql";
+import useCurrentProjectMetadata from "../../../../useCurrentProjectMetadata";
 import Badge from "../../../../components/Badge";
 import Modal from "../../../../components/Modal";
 import Spinner from "../../../../components/Spinner";
 import { withHostedDownloadAuth } from "../../../../dataLayers/tilesAuth";
 import { isInternalWhenColumn } from "../../../../dataLayers/dataTableQueryApi";
+import {
+  formatOrganismLookupProgress,
+  organismJobProgressMessage,
+} from "../dataTableOrganismForm";
 import {
   DataTableTemporalFormState,
   formStateFromTemporal,
@@ -60,10 +75,10 @@ export type DataTableConfigModalJob = JobDetailsFragment;
 /** Configure first, preview last. */
 const TAB_ORDER: ConfigTab[] = [
   "basics",
-  "dates",
-  "sampling",
-  "species",
   "cleaning",
+  "dates",
+  "species",
+  "sampling",
   "filters",
   "preview",
 ];
@@ -71,12 +86,61 @@ const TAB_ORDER: ConfigTab[] = [
 /** Pause after the last change before recomputing the preview. */
 const PREVIEW_DEBOUNCE_MS = 700;
 
+function formatRebuildProgressLabel(
+  job: DataTableConfigModalJob | null | undefined,
+  phaseOverride: string | null | undefined,
+  t: (key: string, vars?: Record<string, string | number>) => string
+) {
+  if (phaseOverride && (!job || job.state === ProjectBackgroundJobState.Queued)) {
+    return phaseOverride;
+  }
+  if (!job) {
+    return phaseOverride || t("Rebuilding table…");
+  }
+  if (job.progressMessage === "uploading") {
+    return t("Uploading lookup CSV…");
+  }
+  const mapped = organismJobProgressMessage(job.progressMessage);
+  if (mapped?.kind === "lookup") {
+    return formatOrganismLookupProgress(
+      mapped.phase,
+      mapped.done,
+      mapped.total,
+      t
+    );
+  }
+  if (mapped?.kind === "key") {
+    switch (mapped.key) {
+      case "reading-table":
+        return t("Reading table…");
+      case "reading-class":
+        return t("Reading lookup CSV…");
+      case "normalizing-class":
+        return t("Normalizing lookup CSV…");
+      case "uploading-class":
+        return t("Saving lookup table…");
+      case "compiling-table":
+        return t("Preparing table…");
+      case "worms-snapshot":
+        return t("Loading WoRMS snapshot…");
+      case "resolving":
+        return t("Looking up taxa…");
+      case "writing":
+        return t("Writing catalog…");
+      default:
+        break;
+    }
+  }
+  return job.progressMessage || t("Rebuilding table…");
+}
+
 export default function DataTableConfigModal({
   table,
   tableOfContentsItemId,
   columnStats,
   accessToken,
   activeJob,
+  latestJob,
   lastFailedCompileJob,
   onClose,
   onSaved,
@@ -86,6 +150,7 @@ export default function DataTableConfigModal({
   columnStats?: DataTablesColumnStats;
   accessToken?: string | null;
   activeJob?: DataTableConfigModalJob | null;
+  latestJob?: DataTableConfigModalJob | null;
   lastFailedCompileJob?: DataTableConfigModalJob | null;
   onClose: () => void;
   onSaved?: () => void;
@@ -121,9 +186,30 @@ export default function DataTableConfigModal({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
+  const [classifyStage, setClassifyStage] = useState<
+    "idle" | "uploading_csv" | "normalizing_csv" | "starting_compile" | "compiling"
+  >("idle");
+  const [classifyTaxonJobId, setClassifyTaxonJobId] = useState<string | null>(
+    null
+  );
+  const [classifyCompileJobId, setClassifyCompileJobId] = useState<
+    string | null
+  >(null);
+  const [classifyError, setClassifyError] = useState<string | null>(null);
+  const [classifyCompletedEpoch, setClassifyCompletedEpoch] = useState(0);
+  const pendingCompileRef = useRef<{
+    draftSnapshot: DataTableV2Draft;
+  } | null>(null);
+
+  const { data: projectMeta } = useCurrentProjectMetadata();
+  const projectId = projectMeta?.project?.id;
   const trackJob = useTrackOverlayDataTableJob();
   const [saveV2Config, { loading: submittingSave }] =
     useSaveOverlayDataTableV2ConfigMutation();
+  const [uploadTaxonSource] = useUploadOverlayDataTableTaxonSourceMutation();
+  const [submitUpload] = useSubmitOverlayDataTableUploadMutation();
+  const [clearTaxonSource] = useClearOverlayDataTableTaxonSourceMutation();
+  const [cancelUpload] = useCancelUploadMutation();
 
   // Any edit retires the last save's outcome, good or bad.
   const patchDraft = useCallback((patch: Partial<DataTableV2Draft>) => {
@@ -185,9 +271,7 @@ export default function DataTableConfigModal({
   });
 
   // Keep showing the last result while a newer one is computed.
-  const [preview, setPreview] = useState<AuthoringCoverageSummary | null>(
-    null
-  );
+  const [preview, setPreview] = useState<AuthoringCoverageSummary | null>(null);
   useEffect(() => {
     const raw = previewQuery.data?.previewOverlayDataTableCoverage;
     if (isAuthoringCoverageSummary(raw)) {
@@ -216,16 +300,129 @@ export default function DataTableConfigModal({
   }, [dismissedRestoreBanner, lastFailedCompileJob, initialDraft]);
 
   // ---------------------------------------------------------------------
-  // Saving starts a background job that rebuilds the table.
+  // Saving and taxonomic classification run background jobs.
   // ---------------------------------------------------------------------
   const watchedJob = activeJob ?? null;
+  const classifyJob =
+    (classifyTaxonJobId && latestJob?.id === classifyTaxonJobId
+      ? latestJob
+      : null) ??
+    (classifyCompileJobId && latestJob?.id === classifyCompileJobId
+      ? latestJob
+      : null) ??
+    activeJob ??
+    null;
+
+  const classifyBusy =
+    classifyStage !== "idle" ||
+    Boolean(classifyTaxonJobId) ||
+    Boolean(classifyCompileJobId) ||
+    activeJob?.state === ProjectBackgroundJobState.Queued ||
+    activeJob?.state === ProjectBackgroundJobState.Running;
+
   const isRebuilding =
     submittingSave ||
+    classifyStage !== "idle" ||
     watchedJob?.state === ProjectBackgroundJobState.Queued ||
     watchedJob?.state === ProjectBackgroundJobState.Running;
 
+  const classifyPhaseLabel = useMemo(() => {
+    switch (classifyStage) {
+      case "uploading_csv":
+        return t("Uploading lookup CSV…");
+      case "normalizing_csv":
+        return t("Normalizing lookup CSV…");
+      case "starting_compile":
+        return t("Starting taxonomic classification…");
+      default:
+        return null;
+    }
+  }, [classifyStage, t]);
+
+  // Step 1 -> Step 2 transition when a lookup CSV upload job finishes.
+  useEffect(() => {
+    if (!classifyTaxonJobId || latestJob?.id !== classifyTaxonJobId) return;
+    if (latestJob.state === ProjectBackgroundJobState.Complete) {
+      const pending = pendingCompileRef.current;
+      pendingCompileRef.current = null;
+      setClassifyTaxonJobId(null);
+      if (!pending) {
+        setClassifyStage("idle");
+        return;
+      }
+      setClassifyStage("starting_compile");
+      void (async () => {
+        try {
+          const res = await saveV2Config({
+            variables: {
+              input: draftToSaveInput(pending.draftSnapshot, table.id),
+            },
+          });
+          const compileJob =
+            res.data?.saveOverlayDataTableV2Config?.projectBackgroundJob;
+          if (compileJob) {
+            setClassifyCompileJobId(compileJob.id);
+            setClassifyStage("compiling");
+            trackJob(tableOfContentsItemId, compileJob);
+          } else {
+            setClassifyStage("idle");
+            setClassifyCompletedEpoch((n) => n + 1);
+            onSaved?.();
+            void previewQuery.refetch();
+          }
+        } catch (err) {
+          setClassifyStage("idle");
+          setClassifyError((err as Error).message || String(err));
+        }
+      })();
+    } else if (latestJob.state === ProjectBackgroundJobState.Failed) {
+      pendingCompileRef.current = null;
+      setClassifyTaxonJobId(null);
+      setClassifyStage("idle");
+      setClassifyError(
+        latestJob.errorMessage || t("Lookup CSV could not be processed.")
+      );
+    }
+  }, [
+    classifyTaxonJobId,
+    latestJob,
+    saveV2Config,
+    table.id,
+    tableOfContentsItemId,
+    trackJob,
+    onSaved,
+    previewQuery,
+    t,
+  ]);
+
+  // Step 2 completion when the classification compile job finishes.
+  useEffect(() => {
+    if (!classifyCompileJobId || latestJob?.id !== classifyCompileJobId) return;
+    if (latestJob.state === ProjectBackgroundJobState.Complete) {
+      setClassifyCompileJobId(null);
+      setClassifyStage("idle");
+      setClassifyError(null);
+      setClassifyCompletedEpoch((n) => n + 1);
+      onSaved?.();
+      void previewQuery.refetch();
+    } else if (latestJob.state === ProjectBackgroundJobState.Failed) {
+      setClassifyCompileJobId(null);
+      setClassifyStage("idle");
+      setClassifyError(
+        latestJob.errorMessage || t("Taxonomic classification failed.")
+      );
+    }
+  }, [classifyCompileJobId, latestJob, onSaved, previewQuery, t]);
+
   const sawRebuildRef = useRef(false);
   useEffect(() => {
+    if (
+      classifyStage !== "idle" ||
+      classifyTaxonJobId ||
+      classifyCompileJobId
+    ) {
+      return;
+    }
     if (
       watchedJob?.state === ProjectBackgroundJobState.Queued ||
       watchedJob?.state === ProjectBackgroundJobState.Running
@@ -240,6 +437,7 @@ export default function DataTableConfigModal({
       setSubmittedJobId(null);
       setSaveError(null);
       setSavedSuccess(true);
+      setClassifyCompletedEpoch((n) => n + 1);
       onSaved?.();
     } else if (watchedJob?.state === ProjectBackgroundJobState.Failed) {
       sawRebuildRef.current = false;
@@ -253,40 +451,62 @@ export default function DataTableConfigModal({
       sawRebuildRef.current = false;
       setSubmittedJobId(null);
       setSavedSuccess(true);
+      setClassifyCompletedEpoch((n) => n + 1);
       onSaved?.();
     }
-  }, [watchedJob, submittedJobId, onSaved, t]);
+  }, [
+    watchedJob,
+    submittedJobId,
+    classifyStage,
+    classifyTaxonJobId,
+    classifyCompileJobId,
+    onSaved,
+    t,
+  ]);
+
+  const validateDraftForSave = useCallback(
+    (targetDraft: DataTableV2Draft): { message: string; tab: ConfigTab } | null => {
+      if (!targetDraft.name.trim()) {
+        return {
+          message: t("Give the table a name before saving."),
+          tab: "basics",
+        };
+      }
+      if (targetDraft.visualizationColumns.length === 0) {
+        return {
+          message: t("Select at least one measurement before saving."),
+          tab: "basics",
+        };
+      }
+      const unfinished = unfinishedRules(targetDraft);
+      if (unfinished.exclusionRuleIds.length > 0) {
+        return {
+          message: t(
+            "A rule under “Rows to leave out” is not finished. Complete or remove it before saving."
+          ),
+          tab: "cleaning",
+        };
+      }
+      if (unfinished.sentinelRuleIds.length > 0) {
+        return {
+          message: t(
+            "A rule under “Sentinal codes for no observations” has no codes. Add a code or remove the rule before saving."
+          ),
+          tab: "cleaning",
+        };
+      }
+      return null;
+    },
+    [t]
+  );
 
   const handleSave = async () => {
     setSaveError(null);
     setSavedSuccess(false);
-    if (!draft.name.trim()) {
-      setSaveError(t("Give the table a name before saving."));
-      setActiveTab("basics");
-      return;
-    }
-    if (draft.visualizationColumns.length === 0) {
-      setSaveError(t("Select at least one measurement before saving."));
-      setActiveTab("basics");
-      return;
-    }
-    const unfinished = unfinishedRules(draft);
-    if (unfinished.exclusionRuleIds.length > 0) {
-      setSaveError(
-        t(
-          "A rule under “Rows to leave out” is not finished. Complete or remove it before saving."
-        )
-      );
-      setActiveTab("cleaning");
-      return;
-    }
-    if (unfinished.sentinelRuleIds.length > 0) {
-      setSaveError(
-        t(
-          "A rule under “Codes that are not species” has no codes. Add a code or remove the rule before saving."
-        )
-      );
-      setActiveTab("species");
+    const invalid = validateDraftForSave(draft);
+    if (invalid) {
+      setSaveError(invalid.message);
+      setActiveTab(invalid.tab);
       return;
     }
     try {
@@ -304,6 +524,156 @@ export default function DataTableConfigModal({
       setSaveError((err as Error).message || String(err));
     }
   };
+
+  const handleClassifyTaxa = useCallback(
+    async ({
+      organismConfig,
+      classFile,
+    }: {
+      organismConfig: DataTableOrganismConfig;
+      classFile: File | null;
+    }) => {
+      setClassifyError(null);
+      setSaveError(null);
+      setSavedSuccess(false);
+      const nextDraft: DataTableV2Draft = {
+        ...draft,
+        organism: organismConfig,
+      };
+      const invalid = validateDraftForSave(nextDraft);
+      if (invalid) {
+        setClassifyError(invalid.message);
+        return;
+      }
+      setDraft(nextDraft);
+
+      if (classFile) {
+        setClassifyStage("uploading_csv");
+        try {
+          const contentType = classFile.type || "text/csv";
+          const uploadRes = await uploadTaxonSource({
+            variables: {
+              input: {
+                tableId: table.id,
+                filename: classFile.name,
+                contentType,
+                organismConfig,
+              },
+            },
+          });
+          const upload =
+            uploadRes.data?.uploadOverlayDataTableTaxonSource
+              ?.overlayDataTableUpload;
+          const job =
+            uploadRes.data?.uploadOverlayDataTableTaxonSource
+              ?.projectBackgroundJob;
+          if (!upload?.presignedUrl || !job?.id) {
+            throw new Error(
+              t("Could not get an upload URL for the lookup CSV.")
+            );
+          }
+          const putResponse = await fetch(upload.presignedUrl, {
+            method: "PUT",
+            headers: { "Content-Type": contentType },
+            body: classFile,
+          });
+          if (!putResponse.ok) {
+            throw new Error(
+              t("Upload failed ({{status}}).", { status: putResponse.status })
+            );
+          }
+          await submitUpload({ variables: { jobId: job.id } });
+          pendingCompileRef.current = { draftSnapshot: nextDraft };
+          setClassifyTaxonJobId(job.id);
+          setClassifyStage("normalizing_csv");
+          trackJob(tableOfContentsItemId, job);
+        } catch (err) {
+          pendingCompileRef.current = null;
+          setClassifyTaxonJobId(null);
+          setClassifyStage("idle");
+          setClassifyError((err as Error).message || String(err));
+        }
+        return;
+      }
+
+      setClassifyStage("starting_compile");
+      try {
+        const res = await saveV2Config({
+          variables: {
+            input: draftToSaveInput(nextDraft, table.id),
+          },
+        });
+        const compileJob =
+          res.data?.saveOverlayDataTableV2Config?.projectBackgroundJob;
+        if (compileJob) {
+          setClassifyCompileJobId(compileJob.id);
+          setClassifyStage("compiling");
+          trackJob(tableOfContentsItemId, compileJob);
+        } else {
+          setClassifyStage("idle");
+          setClassifyCompletedEpoch((n) => n + 1);
+          onSaved?.();
+          void previewQuery.refetch();
+        }
+      } catch (err) {
+        setClassifyStage("idle");
+        setClassifyError((err as Error).message || String(err));
+      }
+    },
+    [
+      draft,
+      validateDraftForSave,
+      uploadTaxonSource,
+      submitUpload,
+      saveV2Config,
+      table.id,
+      tableOfContentsItemId,
+      trackJob,
+      onSaved,
+      previewQuery,
+      t,
+    ]
+  );
+
+  const [cancellingJob, setCancellingJob] = useState(false);
+
+  const activeProgressJob = classifyJob ?? watchedJob;
+  const activeCancelJobId =
+    (activeProgressJob &&
+    (activeProgressJob.state === ProjectBackgroundJobState.Queued ||
+      activeProgressJob.state === ProjectBackgroundJobState.Running)
+      ? activeProgressJob.id
+      : null) ||
+    submittedJobId ||
+    classifyTaxonJobId ||
+    classifyCompileJobId;
+
+  const handleCancelActiveJob = useCallback(async () => {
+    if (!projectId || !activeCancelJobId || cancellingJob) return;
+    setCancellingJob(true);
+    try {
+      await cancelUpload({
+        variables: { projectId, jobId: activeCancelJobId },
+      });
+      pendingCompileRef.current = null;
+      sawRebuildRef.current = false;
+      setSubmittedJobId(null);
+      setClassifyTaxonJobId(null);
+      setClassifyCompileJobId(null);
+      setClassifyStage("idle");
+      onSaved?.();
+    } finally {
+      setCancellingJob(false);
+    }
+  }, [projectId, activeCancelJobId, cancellingJob, cancelUpload, onSaved]);
+
+  const handleClearTaxonomy = useCallback(async () => {
+    setClassifyError(null);
+    await clearTaxonSource({ variables: { tableId: table.id } });
+    patchDraft({ organism: null });
+    onSaved?.();
+    void previewQuery.refetch();
+  }, [clearTaxonSource, table.id, patchDraft, onSaved, previewQuery]);
 
   // ---------------------------------------------------------------------
   // One-click fixes offered next to preview findings.
@@ -448,10 +818,10 @@ export default function DataTableConfigModal({
 
   const tabLabels: Record<ConfigTab, string> = {
     basics: t("Basics"),
-    dates: t("Survey dates"),
-    sampling: t("Sampling units"),
-    species: t("Species and zeros"),
     cleaning: t("Data cleaning"),
+    dates: t("Date and Time"),
+    sampling: t("Sampling Units and Calculation Settings"),
+    species: t("Subjects and Taxa"),
     filters: t("Map filters"),
     preview: t("Preview"),
   };
@@ -485,9 +855,88 @@ export default function DataTableConfigModal({
     };
   });
 
-  const nextTab = TAB_ORDER[TAB_ORDER.indexOf(activeTab) + 1];
   const version = table.derivedProductVersion ?? 0;
   const hasDates = Boolean(draft.temporal);
+  const footerError = saveError || classifyError;
+  const showTopBannerGroup = Boolean(
+    !isRebuilding &&
+      (recoverableDraft ||
+        (version === 1 && !savedSuccess && !dismissedUpgradeBanner) ||
+        (version === 0 && !savedSuccess))
+  );
+  const rebuildProgressLabel = formatRebuildProgressLabel(
+    activeProgressJob,
+    classifyPhaseLabel,
+    t
+  );
+  const progressValue =
+    activeProgressJob?.progress != null
+      ? Number(activeProgressJob.progress)
+      : NaN;
+  const progressPercent = Number.isFinite(progressValue)
+    ? Math.max(0, Math.min(100, Math.round(progressValue * 100)))
+    : null;
+
+  const footerContent = isRebuilding ? (
+    <div
+      className="flex min-w-0 flex-1 items-center gap-3 sm:pl-3"
+      role="status"
+      aria-live="polite"
+    >
+      <Spinner mini className="shrink-0" />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-2 text-xs font-medium text-gray-800">
+          <span className="truncate">{rebuildProgressLabel}</span>
+          {progressPercent !== null ? (
+            <span className="shrink-0 tabular-nums text-gray-500">
+              {progressPercent}%
+            </span>
+          ) : null}
+        </div>
+        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-gray-200">
+          <div
+            className="h-full rounded-full bg-primary-600 transition-[width] duration-500"
+            style={{
+              width: `${Math.max(4, progressPercent ?? 0)}%`,
+            }}
+          />
+        </div>
+      </div>
+      {projectId && activeCancelJobId ? (
+        <button
+          type="button"
+          className={secondaryButtonClassName}
+          disabled={cancellingJob}
+          onClick={() => void handleCancelActiveJob()}
+        >
+          {t("Cancel")}
+        </button>
+      ) : null}
+    </div>
+  ) : footerError ? (
+    <div
+      className="flex min-w-0 flex-1 items-center gap-2 text-sm text-red-700 sm:pl-3"
+      role="alert"
+    >
+      <ExclamationCircleIcon className="h-4 w-4 shrink-0 text-red-600" aria-hidden />
+      <span className="truncate" title={footerError}>
+        {footerError}
+      </span>
+    </div>
+  ) : savedSuccess ? (
+    <div
+      className="flex min-w-0 flex-1 items-center gap-2 text-sm text-emerald-700 sm:pl-3"
+      role="status"
+    >
+      <CheckCircleIcon
+        className="h-4 w-4 shrink-0 text-emerald-600"
+        aria-hidden
+      />
+      <span className="truncate">
+        {t("Saved. Map users now see the table with these settings.")}
+      </span>
+    </div>
+  ) : null;
 
   return (
     <Modal
@@ -522,34 +971,35 @@ export default function DataTableConfigModal({
           </div>
         </div>
       }
-      footer={[
-        {
-          label: isRebuilding ? t("Close (keeps running)") : t("Close"),
-          onClick: onClose,
-        },
-        {
-          label: isRebuilding
-            ? t("Rebuilding table…")
-            : saveError
-              ? t("Try saving again")
-              : version === 1
-                ? t("Save and upgrade")
-                : t("Save"),
-          variant: "primary",
-          disabled: isRebuilding,
-          loading: isRebuilding,
-          onClick: handleSave,
-        },
-      ]}
+      footer={
+        isRebuilding
+          ? [
+              {
+                label: t("Close (keeps running)"),
+                onClick: onClose,
+              },
+            ]
+          : [
+              {
+                label: t("Close"),
+                onClick: onClose,
+              },
+              {
+                label: saveError
+                  ? t("Try saving again")
+                  : version === 1
+                    ? t("Save and upgrade")
+                    : t("Save"),
+                variant: "primary",
+                onClick: handleSave,
+              },
+            ]
+      }
+      footerContent={footerContent}
     >
-      {(recoverableDraft ||
-        isRebuilding ||
-        saveError ||
-        savedSuccess ||
-        (version === 1 && !dismissedUpgradeBanner) ||
-        version === 0) && (
+      {showTopBannerGroup && (
         <div className="shrink-0 space-y-3 px-6 pt-4">
-          {version === 0 && !savedSuccess && !isRebuilding && (
+          {version === 0 && !savedSuccess && (
             <Callout level="info">
               {t(
                 "Map users cannot see this table until it is saved. Work through the tabs, check the Preview, then save."
@@ -557,27 +1007,24 @@ export default function DataTableConfigModal({
             </Callout>
           )}
 
-          {version === 1 &&
-            !savedSuccess &&
-            !isRebuilding &&
-            !dismissedUpgradeBanner && (
-              <Callout
-                level="info"
-                action={
-                  <button
-                    type="button"
-                    onClick={() => setDismissedUpgradeBanner(true)}
-                    className={secondaryButtonClassName}
-                  >
-                    {t("Dismiss")}
-                  </button>
-                }
-              >
-                {t(
-                  "These settings were carried over from the table as map users see it now. Nothing changes for them until you save and the rebuild finishes."
-                )}
-              </Callout>
-            )}
+          {version === 1 && !savedSuccess && !dismissedUpgradeBanner && (
+            <Callout
+              level="info"
+              action={
+                <button
+                  type="button"
+                  onClick={() => setDismissedUpgradeBanner(true)}
+                  className={secondaryButtonClassName}
+                >
+                  {t("Dismiss")}
+                </button>
+              }
+            >
+              {t(
+                "These settings were carried over from the table as map users see it now. Nothing changes for them until you save and the rebuild finishes."
+              )}
+            </Callout>
+          )}
 
           {recoverableDraft && (
             <Callout
@@ -612,49 +1059,6 @@ export default function DataTableConfigModal({
                 t("The settings you tried to save can be restored.")}
             </Callout>
           )}
-
-          {isRebuilding && (
-            <Callout
-              level="info"
-              icon={<Spinner mini />}
-              title={
-                typeof watchedJob?.progress === "number"
-                  ? t("Rebuilding the table… {{percent}}%", {
-                      percent: Math.round(watchedJob.progress * 100),
-                    })
-                  : t("Rebuilding the table…")
-              }
-            >
-              {watchedJob?.progressMessage ||
-                t(
-                  "This runs in the background. You can close this window and keep working; map users see the new version when it finishes."
-                )}
-            </Callout>
-          )}
-
-          {savedSuccess && !isRebuilding && (
-            <Callout level="success">
-              {t("Saved. Map users now see the table with these settings.")}
-            </Callout>
-          )}
-
-          {saveError && !isRebuilding && (
-            <Callout
-              level="error"
-              title={t("The table was not saved")}
-              action={
-                <button
-                  type="button"
-                  onClick={handleSave}
-                  className={secondaryButtonClassName}
-                >
-                  {t("Try saving again")}
-                </button>
-              }
-            >
-              {saveError}
-            </Callout>
-          )}
         </div>
       )}
 
@@ -663,6 +1067,13 @@ export default function DataTableConfigModal({
         role="tabpanel"
         className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
       >
+        <fieldset
+          disabled={isRebuilding}
+          aria-disabled={isRebuilding}
+          className={`m-0 min-w-0 border-0 p-0 ${
+            isRebuilding ? "opacity-60" : ""
+          }`}
+        >
         {activeTab === "basics" && (
           <BasicsSection
             draft={draft}
@@ -675,6 +1086,17 @@ export default function DataTableConfigModal({
           />
         )}
 
+        {activeTab === "cleaning" && (
+          <DataCleaningSection
+            draft={draft}
+            onChange={patchDraft}
+            joinColumn={table.joinColumn}
+            columnStats={columnStats}
+            preview={preview}
+            previewStatus={previewStatus}
+          />
+        )}
+
         {activeTab === "dates" && (
           <SurveyDatesSection
             form={temporalForm}
@@ -682,6 +1104,7 @@ export default function DataTableConfigModal({
             columnStats={columnStats}
             preview={preview}
             previewStatus={previewStatus}
+            units={units}
           />
         )}
 
@@ -705,23 +1128,12 @@ export default function DataTableConfigModal({
             joinColumn={table.joinColumn}
             columnStats={columnStats}
             preview={preview}
-            previewStatus={previewStatus}
-            tableId={table.id}
-            tableOfContentsItemId={tableOfContentsItemId}
-            taxonSourceRemote={table.taxonSourceRemote}
-            onTaxonUpdated={() => {
-              void previewQuery.refetch();
-            }}
-          />
-        )}
-
-        {activeTab === "cleaning" && (
-          <DataCleaningSection
-            draft={draft}
-            onChange={patchDraft}
-            columnStats={columnStats}
-            preview={preview}
-            previewStatus={previewStatus}
+            table={table}
+            accessToken={accessToken}
+            classifyBusy={classifyBusy}
+            classifyCompletedEpoch={classifyCompletedEpoch}
+            onClassifyTaxa={handleClassifyTaxa}
+            onClearTaxonomy={handleClearTaxonomy}
           />
         )}
 
@@ -757,21 +1169,7 @@ export default function DataTableConfigModal({
             onLeaveOutSpecies={handleLeaveOutSpecies}
           />
         )}
-
-        {nextTab && (
-          <div className="mt-8 flex justify-end border-t border-gray-200 pt-4">
-            <button
-              type="button"
-              onClick={() => setActiveTab(nextTab)}
-              className={secondaryButtonClassName}
-            >
-              <span>
-                {t("Continue to {{tab}}", { tab: tabLabels[nextTab] })}
-              </span>
-              <ArrowRightIcon className="h-4 w-4" />
-            </button>
-          </div>
-        )}
+        </fieldset>
       </div>
     </Modal>
   );

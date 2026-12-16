@@ -50,9 +50,9 @@ describe("previewInsights", () => {
   it("sends each warning to the tab that can resolve it", () => {
     expect(tabForWarningCode("UNPARSEABLE_DATES")).toBe("dates");
     expect(tabForWarningCode("WITHIN_EVENT_VARYING_COLUMNS")).toBe("sampling");
-    expect(tabForWarningCode("ZERO_POPULATION_MODE_MISMATCH")).toBe("species");
+    expect(tabForWarningCode("ZERO_POPULATION_MODE_MISMATCH")).toBe("sampling");
     expect(tabForWarningCode("UNCONFIGURED_SENTINEL_CANDIDATES")).toBe(
-      "species"
+      "cleaning"
     );
     expect(tabForWarningCode("NODATA_MATCHED_KEY_COLUMN")).toBe("cleaning");
     expect(tabForWarningCode("EXCLUSION_TYPE_MISMATCH")).toBe("cleaning");
@@ -69,7 +69,11 @@ describe("previewInsights", () => {
       warning("UNPARSEABLE_DATES", "error"),
       warning("UNMATCHED_JOIN_KEYS", "error"),
     ]);
-    expect(byTab).toEqual({ species: "warning", dates: "error" });
+    expect(byTab).toEqual({
+      species: "info",
+      sampling: "warning",
+      dates: "error",
+    });
     expect(worstIssueByTab([])).toEqual({});
   });
 

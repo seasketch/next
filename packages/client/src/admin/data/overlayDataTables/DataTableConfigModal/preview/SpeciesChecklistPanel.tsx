@@ -208,7 +208,7 @@ export default function SpeciesChecklistPanel({
         {surveysDifferFromUnits && (
           <p className="mt-1 text-sm text-gray-500">
             {t(
-              "Percentages here are of the {{events}} survey records in the file rather than its {{replicates}} {{units}}, because some columns change value within a {{unit}}. See the Sampling units tab.",
+              "Percentages here are of the {{events}} observation records in the file rather than its {{replicates}} {{units}}, because some columns change value within a {{unit}}. See the Sampling Units and Calculation Settings tab.",
               {
                 events: formatCount(funnel.events),
                 replicates: formatCount(funnel.replicates),
@@ -299,7 +299,7 @@ export default function SpeciesChecklistPanel({
                   <td className={`${tableCellClassName} whitespace-nowrap`}>
                     <div className="text-gray-900">
                       {surveysDifferFromUnits
-                        ? t("{{share}} of survey records", {
+                        ? t("{{share}} of observation records", {
                             share: formatShare(entry.surveyedEventShare),
                           })
                         : t("{{share}} of {{units}}", {

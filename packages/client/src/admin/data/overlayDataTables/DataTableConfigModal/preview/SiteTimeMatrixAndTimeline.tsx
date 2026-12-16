@@ -12,6 +12,15 @@ import { datedPeriods, formatCount } from "../previewInsights";
 /** Horizontal padding and border of the card that holds the plots (`p-4` plus a 1px border). */
 const CHART_CARD_INSET = 34;
 
+/**
+ * One site per row. Tall enough for a `text-xs` / `leading-4` label (16px)
+ * with a little air, so names never overlap or get dropped.
+ */
+const SITE_ROW_HEIGHT = 22;
+
+/** Stay under common browser canvas edge limits when a coast has many sites. */
+const MAX_CANVAS_EDGE = 8192;
+
 /** What the bars and grid cells count. */
 type MatrixMetric = "replicates" | "observations" | "checklist";
 
@@ -45,7 +54,7 @@ function lerpColor(t: number, mode: MatrixMetric): string {
 }
 
 /**
- * Where and when surveys happened: a bar chart of survey effort over time
+ * Where and when observations happened: a bar chart of effort over time
  * above a grid of sites (ordered along the coast) by time period, sharing
  * one time axis.
  */
@@ -95,19 +104,11 @@ export default function SiteTimeMatrixAndTimeline({
   const hasDimension =
     Boolean(summary.siteMatrix.dimensionColumn) && dimensionValues.length > 0;
 
-  const leftAxisWidth = 176;
+  // Wide enough for long site names (about 30 characters) so the y-axis
+  // can show every site, not an abbreviation.
+  const leftAxisWidth = 228;
   const histHeight = 96;
-  const rowHeight = useMemo(() => {
-    if (sites.length <= 25) return 14;
-    if (sites.length <= 60) return 9;
-    if (sites.length <= 150) return 5;
-    if (sites.length <= 320) return 3;
-    return 2.5;
-  }, [sites.length]);
-  const matrixHeight = Math.max(
-    140,
-    Math.min(540, Math.ceil(sites.length * rowHeight))
-  );
+  const matrixHeight = sites.length * SITE_ROW_HEIGHT;
 
   // Measure the width left for the plots so the bar chart and grid share one
   // time axis. The chart is only mounted once there are time periods, so
@@ -182,9 +183,13 @@ export default function SiteTimeMatrixAndTimeline({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || periods.length === 0 || sites.length === 0) return;
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(plotWidth * dpr);
-    canvas.height = Math.round(matrixHeight * dpr);
+    const dpr = Math.min(
+      window.devicePixelRatio || 1,
+      MAX_CANVAS_EDGE / Math.max(1, plotWidth),
+      MAX_CANVAS_EDGE / Math.max(1, matrixHeight)
+    );
+    canvas.width = Math.max(1, Math.round(plotWidth * dpr));
+    canvas.height = Math.max(1, Math.round(matrixHeight * dpr));
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.scale(dpr, dpr);
@@ -193,7 +198,7 @@ export default function SiteTimeMatrixAndTimeline({
     ctx.fillRect(0, 0, plotWidth, matrixHeight);
 
     const colW = plotWidth / periods.length;
-    const rowH = matrixHeight / sites.length;
+    const rowH = SITE_ROW_HEIGHT;
 
     // Subtle alternating column grid for empty gaps
     for (let p = 0; p < periods.length; p++) {
@@ -240,7 +245,8 @@ export default function SiteTimeMatrixAndTimeline({
       const x = pIdx * colW;
       const y = sIdx * rowH;
       const w = Math.max(1, colW - (colW > 4 ? 0.75 : 0));
-      const h = Math.max(1, rowH - (rowH > 4 ? 0.5 : 0));
+      // Leave a hairline between rows so neighboring sites stay distinct.
+      const h = Math.max(1, rowH - 1);
       ctx.fillRect(x, y, w, h);
     }
     ctx.globalAlpha = 1;
@@ -293,23 +299,6 @@ export default function SiteTimeMatrixAndTimeline({
   };
 
   const labelStep = Math.max(1, Math.ceil(periods.length / 10));
-  const siteTicks = useMemo(() => {
-    if (sites.length === 0) return [];
-    const maxLabels = Math.min(
-      sites.length,
-      Math.max(6, Math.floor(matrixHeight / 24))
-    );
-    const step = Math.max(1, Math.floor(sites.length / maxLabels));
-    const ticks: Array<{ idx: number; label: string; unmatched: boolean }> = [];
-    for (let i = 0; i < sites.length; i += step) {
-      ticks.push({
-        idx: i,
-        label: sites[i].label || sites[i].joinKey,
-        unmatched: !sites[i].matchedInOverlay,
-      });
-    }
-    return ticks;
-  }, [sites, matrixHeight]);
 
   const hoveredInfo = useMemo(() => {
     if (!hoveredCell) return null;
@@ -326,12 +315,12 @@ export default function SiteTimeMatrixAndTimeline({
     return (
       <div className="space-y-3">
         <h4 className="text-sm font-semibold text-gray-900">
-          {t("Where and when surveys happened")}
+          {t("Where and when observations happened")}
         </h4>
         <div className="rounded-md border border-dashed border-gray-300 px-4 py-6 text-center text-sm text-gray-500">
           <p>
             {t(
-              "This chart needs survey dates. Choose the date columns to see when and where surveys happened."
+              "This chart needs observation dates. Choose the date columns to see when and where observations happened."
             )}
           </p>
           <button
@@ -339,7 +328,7 @@ export default function SiteTimeMatrixAndTimeline({
             onClick={onOpenSurveyDates}
             className={`${linkButtonClassName} mt-2`}
           >
-            {t("Open Survey dates")}
+            {t("Open Date and Time")}
           </button>
         </div>
       </div>
@@ -366,15 +355,15 @@ export default function SiteTimeMatrixAndTimeline({
     <div ref={containerRef} className="space-y-3">
       <div className="max-w-3xl">
         <h4 className="text-sm font-semibold text-gray-900">
-          {t("Where and when surveys happened")}
+          {t("Where and when observations happened")}
         </h4>
         <p className="mt-1 text-sm text-gray-500">
           {summary.siteMatrix.orientation === "north-south"
             ? t(
-                "Each row is a site, ordered north to south. Each column is a time period. Gaps show where and when there are no surveys."
+                "Each row is a site, ordered north to south. Each column is a time period. Gaps show where and when there are no observations."
               )
             : t(
-                "Each row is a site, ordered west to east. Each column is a time period. Gaps show where and when there are no surveys."
+                "Each row is a site, ordered west to east. Each column is a time period. Gaps show where and when there are no observations."
               )}
         </p>
       </div>
@@ -519,27 +508,25 @@ export default function SiteTimeMatrixAndTimeline({
         {/* Site by time grid */}
         <div className="relative mt-2 flex">
           <div
-            style={{ width: leftAxisWidth, height: matrixHeight }}
-            className="relative shrink-0 select-none overflow-hidden pr-3 text-xs text-gray-500"
+            style={{ width: leftAxisWidth }}
+            className="shrink-0 select-none pr-3 text-xs text-gray-500"
           >
-            {siteTicks.map((tick) => {
-              const topPx = Math.min(
-                Math.max(
-                  0,
-                  (tick.idx / Math.max(1, sites.length)) * matrixHeight
-                ),
-                Math.max(0, matrixHeight - 16)
-              );
+            {sites.map((site, idx) => {
+              const label = site.label || site.joinKey;
               return (
                 <div
-                  key={`${tick.idx}-${tick.label}`}
-                  style={{ top: `${topPx}px` }}
-                  className={`absolute left-0 right-3 truncate text-right leading-4 ${
-                    tick.unmatched ? "font-medium text-amber-700" : ""
-                  }`}
-                  title={tick.label}
+                  key={`${idx}-${site.joinKey}`}
+                  style={{ height: SITE_ROW_HEIGHT }}
+                  className="flex items-center"
                 >
-                  {tick.label}
+                  <div
+                    className={`w-full truncate text-right leading-4 ${
+                      site.matchedInOverlay ? "" : "font-medium text-amber-700"
+                    }`}
+                    title={label}
+                  >
+                    {label}
+                  </div>
                 </div>
               );
             })}
@@ -549,7 +536,7 @@ export default function SiteTimeMatrixAndTimeline({
             <canvas
               ref={canvasRef}
               style={{ width: plotWidth, height: matrixHeight }}
-              className="block cursor-crosshair rounded border border-gray-200"
+              className="block cursor-crosshair rounded outline outline-1 outline-gray-200"
               onMouseMove={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
                 const x = e.clientX - rect.left;
@@ -611,7 +598,7 @@ export default function SiteTimeMatrixAndTimeline({
                     )}
                   </div>
                 ) : (
-                  <div className="text-gray-300">{t("No surveys")}</div>
+                  <div className="text-gray-300">{t("No observations")}</div>
                 )}
               </div>
             )}

@@ -22,6 +22,7 @@ import {
   withInstantColumn,
   withSpanStart,
 } from "../../dataTableTemporalForm";
+import DateEffortHistogram from "./DateEffortHistogram";
 import Callout from "../components/Callout";
 import ColumnToggle from "../components/ColumnToggle";
 import ConfigSection from "../components/ConfigSection";
@@ -45,6 +46,7 @@ export default function SurveyDatesSection({
   columnStats,
   preview,
   previewStatus,
+  units,
 }: {
   /** Date-column form, held by the modal so a half-finished choice survives tab switches. */
   form: DataTableTemporalFormState;
@@ -52,6 +54,8 @@ export default function SurveyDatesSection({
   columnStats?: DataTablesColumnStats;
   preview: AuthoringCoverageSummary | null;
   previewStatus: PreviewStatus;
+  /** Plural sampling-unit name, used as the histogram series. */
+  units: string;
 }) {
   const { t, i18n } = useTranslation("admin:data");
 
@@ -75,10 +79,10 @@ export default function SurveyDatesSection({
   const allowedSteps = allowedViewResolutionsForForm(form);
 
   const formatLabels: Record<TemporalDateFormat, string> = {
-    iso: t("Year-month-day (2021-06-14)"),
-    mdy: t("Month/day/year (06/14/2021)"),
-    dmy: t("Day/month/year (14/06/2021)"),
-    year: t("Year only (2021)"),
+    iso: t("YYYY-MM-DD"),
+    mdy: t("MM/DD/YYYY"),
+    dmy: t("DD/MM/YYYY"),
+    year: t("YYYY"),
   };
 
   const stepLabels: Record<TemporalPrecision, string> = {
@@ -98,7 +102,7 @@ export default function SurveyDatesSection({
     {
       id: "instant",
       title: t("One date column"),
-      description: t("A single column holds the survey date."),
+      description: t("A single column holds the observation date."),
     },
     {
       id: "components",
@@ -111,7 +115,7 @@ export default function SurveyDatesSection({
       id: "span",
       title: t("Start and end date columns"),
       description: t(
-        "Each survey covers a period, such as an instrument deployment."
+        "Each observation covers a period, such as an instrument deployment."
       ),
     },
     {
@@ -149,7 +153,9 @@ export default function SurveyDatesSection({
     </>
   );
 
-  const period = preview ? summarizeSurveyPeriod(preview.timeline.periods) : null;
+  const period = preview
+    ? summarizeSurveyPeriod(preview.timeline.periods)
+    : null;
   const resolution = preview?.timeline.resolution;
   const unreadable = preview?.funnel.unparseableDates;
 
@@ -165,27 +171,27 @@ export default function SurveyDatesSection({
     switch (res) {
       case "year":
         return t(
-          "{{withSurveys}} of the {{inRange}} years in that span have at least one survey.",
+          "{{withSurveys}} of the {{inRange}} years in that span have at least one observation.",
           values
         );
       case "quarter":
         return t(
-          "{{withSurveys}} of the {{inRange}} quarters in that span have at least one survey.",
+          "{{withSurveys}} of the {{inRange}} quarters in that span have at least one observation.",
           values
         );
       case "month":
         return t(
-          "{{withSurveys}} of the {{inRange}} months in that span have at least one survey.",
+          "{{withSurveys}} of the {{inRange}} months in that span have at least one observation.",
           values
         );
       case "week":
         return t(
-          "{{withSurveys}} of the {{inRange}} weeks in that span have at least one survey.",
+          "{{withSurveys}} of the {{inRange}} weeks in that span have at least one observation.",
           values
         );
       default:
         return t(
-          "{{withSurveys}} of the {{inRange}} days in that span have at least one survey.",
+          "{{withSurveys}} of the {{inRange}} days in that span have at least one observation.",
           values
         );
     }
@@ -194,9 +200,9 @@ export default function SurveyDatesSection({
   return (
     <div className="divide-y divide-gray-200">
       <ConfigSection
-        title={t("When each survey happened")}
+        title={t("When each observation happened")}
         description={t(
-          "Choose the columns that record the survey date. Dates drive the time slider on the map, and rows at the same site on the same date are treated as the same visit."
+          "Choose the column(s) that record the observation date for each row. These settings will enable the time slider."
         )}
       >
         <div
@@ -406,14 +412,14 @@ export default function SurveyDatesSection({
               <>
                 <p>
                   {period.first.key === period.last.key
-                    ? t("All surveys fall in {{period}}.", {
+                    ? t("All observations fall in {{period}}.", {
                         period: formatPeriodLabel(
                           period.first,
                           resolution,
                           i18n.language
                         ),
                       })
-                    : t("Surveys run from {{first}} to {{last}}.", {
+                    : t("Observations run from {{first}} to {{last}}.", {
                         first: formatPeriodLabel(
                           period.first,
                           resolution,
@@ -432,6 +438,11 @@ export default function SurveyDatesSection({
                       period.periodsInRange
                     )}
                 </p>
+                <DateEffortHistogram
+                  periods={preview?.timeline.periods ?? []}
+                  resolution={resolution}
+                  units={units}
+                />
                 <p className="text-gray-500">
                   {t(
                     "If this is not the period you expect, check the columns and how dates are written."
@@ -441,7 +452,7 @@ export default function SurveyDatesSection({
             ) : previewStatus.pending ? null : (
               <p>
                 {t(
-                  "No survey dates could be read from these columns. Check the columns and how dates are written."
+                  "No observation dates could be read from these columns. Check the columns and how dates are written."
                 )}
               </p>
             )}
@@ -479,11 +490,13 @@ export default function SurveyDatesSection({
         <ConfigSection
           title={t("Time slider")}
           description={t(
-            "Map users move through time one step at a time. Choose the step sizes they can pick from. Steps finer than the dates in the file are not available."
+            "Map users move through time one step at a time. Choose the steps they can pick from."
           )}
         >
           <div className="space-y-1">
-            <div className={labelClassName}>{t("Steps map users can choose")}</div>
+            <div className={labelClassName}>
+              {t("Enabled time step options")}
+            </div>
             <div className="flex flex-wrap gap-2">
               {allowedSteps.map((step) => (
                 <ColumnToggle
@@ -498,7 +511,7 @@ export default function SurveyDatesSection({
           </div>
           <div className="max-w-xs space-y-1">
             <label htmlFor="dates-default-step" className={labelClassName}>
-              {t("Step shown first")}
+              {t("Default time step")}
             </label>
             <select
               id="dates-default-step"
@@ -519,9 +532,6 @@ export default function SurveyDatesSection({
                   </option>
                 ))}
             </select>
-            <p className={helpTextClassName}>
-              {t("Map users can switch to any of the steps selected above.")}
-            </p>
           </div>
         </ConfigSection>
       )}

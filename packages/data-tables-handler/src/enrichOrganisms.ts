@@ -6,7 +6,6 @@ import {
   catalogRowToSearchDocument,
   columnsWithRole,
   genusFromOrganismName,
-  includeLowConfidenceMatchesEnabled,
   isDataTableOrganismConfig,
   organismClassificationCounts,
   type DataTableOrganismConfig,
@@ -353,15 +352,10 @@ export async function enrichOrganismValues(options: {
 
 export function serializeOrganismSearchIndex(
   rows: OrganismCatalogRow[],
-  column: string,
-  includeLowConfidenceMatches = false
+  column: string
 ): string {
   const mini = new MiniSearch(ORGANISM_SEARCH_INDEX_OPTIONS);
-  mini.addAll(
-    rows.map((row) =>
-      catalogRowToSearchDocument(row, column, includeLowConfidenceMatches)
-    )
-  );
+  mini.addAll(rows.map((row) => catalogRowToSearchDocument(row, column)));
   return JSON.stringify(mini);
 }
 
@@ -369,21 +363,16 @@ export function previewPayloadFromCatalog(
   rows: OrganismCatalogRow[],
   config: DataTableOrganismConfig
 ) {
-  const includeLow = includeLowConfidenceMatchesEnabled(config);
   return {
     column: config.column,
-    includeLowConfidenceMatches: includeLow,
-    ...organismClassificationCounts(rows, includeLow),
+    ...organismClassificationCounts(rows),
     rows,
   };
 }
 
 export function searchDocumentsFromCatalog(
   rows: OrganismCatalogRow[],
-  column: string,
-  includeLowConfidenceMatches = false
+  column: string
 ): OrganismSearchDocument[] {
-  return rows.map((row) =>
-    catalogRowToSearchDocument(row, column, includeLowConfidenceMatches)
-  );
+  return rows.map((row) => catalogRowToSearchDocument(row, column));
 }

@@ -19,7 +19,6 @@ const {
   organismInfoFromConfig,
   organismClassificationCounts,
   organismIsClassified,
-  includeLowConfidenceMatchesEnabled,
   isLumpedOrganismValue,
   genusFromOrganismName,
   ORGANISM_SEARCH_INDEX_OPTIONS,
@@ -230,12 +229,8 @@ test("search text and MiniSearch document contract", () => {
   assert.equal(doc.common_names, "Sheephead");
   const lowRow = { ...validCatalogRow, confidence: "low", inat_taxon_id: 99 };
   assert.equal(
-    catalogRowToSearchDocument(lowRow, "classcode", false).inat_taxon_id,
+    catalogRowToSearchDocument(lowRow, "classcode").inat_taxon_id,
     null
-  );
-  assert.equal(
-    catalogRowToSearchDocument(lowRow, "classcode", true).inat_taxon_id,
-    99
   );
   assert.deepEqual(ORGANISM_SEARCH_INDEX_OPTIONS.fields, [
     "value",
@@ -266,7 +261,6 @@ test("organismInfoFromConfig and lump helpers", () => {
       roles: { classcode: "code" },
       authoredBy: "admin",
       classJoinColumn: "Species_Code",
-      includeLowConfidenceMatches: false,
     }
   );
   assert.equal(isLumpedOrganismValue("Sebastes spp."), true);
@@ -275,18 +269,15 @@ test("organismInfoFromConfig and lump helpers", () => {
   assert.equal(genusFromOrganismName("Sebastes spp."), "Sebastes");
   assert.equal(genusFromOrganismName("Bodianus pulcher"), "Bodianus");
   assert.equal(genusFromOrganismName("boulder"), null);
-  assert.equal(includeLowConfidenceMatchesEnabled({}), false);
-  assert.equal(
-    includeLowConfidenceMatchesEnabled({ includeLowConfidenceMatches: true }),
-    true
-  );
-  assert.equal(organismIsClassified({ confidence: "low" }, false), false);
-  assert.equal(organismIsClassified({ confidence: "low" }, true), true);
+  assert.equal(organismIsClassified({ confidence: "high" }), true);
+  assert.equal(organismIsClassified({ confidence: "low" }), false);
+  assert.equal(organismIsClassified({ confidence: "unresolved" }), false);
   assert.deepEqual(
-    organismClassificationCounts(
-      [{ confidence: "high" }, { confidence: "low" }, { confidence: "unresolved" }],
-      false
-    ),
+    organismClassificationCounts([
+      { confidence: "high" },
+      { confidence: "low" },
+      { confidence: "unresolved" },
+    ]),
     { valueCount: 3, classifiedCount: 1 }
   );
 });
