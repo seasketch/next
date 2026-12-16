@@ -7483,6 +7483,10 @@ select{
   height:50vh
 }
 
+.h-\[52px\]{
+  height:52px
+}
+
 .h-\[6\%\]{
   height:6%
 }
@@ -10113,6 +10117,10 @@ select{
   border-color:rgb(55 65 81 / var(--tw-border-opacity, 1))
 }
 
+.border-gray-700\/80{
+  border-color:rgb(55 65 81 / 0.8)
+}
+
 .border-gray-800{
   --tw-border-opacity:1;
   border-color:rgb(31 41 55 / var(--tw-border-opacity, 1))
@@ -11887,12 +11895,20 @@ select{
   fill:#000
 }
 
+.fill-blue-400{
+  fill:#60a5fa
+}
+
 .fill-current{
   fill:currentColor
 }
 
 .fill-gray-400{
   fill:#9ca3af
+}
+
+.fill-gray-700{
+  fill:#374151
 }
 
 .fill-gray-900{
@@ -11913,6 +11929,10 @@ select{
 
 .fill-white{
   fill:#fff
+}
+
+.stroke-gray-700{
+  stroke:#374151
 }
 
 .object-contain{

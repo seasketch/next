@@ -191,8 +191,22 @@ function jobMatchesTable(tableId: number, job: DataTableJob) {
   );
 }
 
+function sortJobsNewestFirst(jobs: DataTableJob[]) {
+  return [...jobs].sort((a, b) => {
+    const aTime = a.createdAt ? Date.parse(a.createdAt) : 0;
+    const bTime = b.createdAt ? Date.parse(b.createdAt) : 0;
+    return bTime - aTime;
+  });
+}
+
+function getJobsForTable(tableId: number, jobs: DataTableJob[]) {
+  return sortJobsNewestFirst(
+    jobs.filter((job) => jobMatchesTable(tableId, job))
+  );
+}
+
 function getJobForTable(tableId: number, jobs: DataTableJob[]) {
-  const matches = jobs.filter((job) => jobMatchesTable(tableId, job));
+  const matches = getJobsForTable(tableId, jobs);
   return (
     matches.find(
       (job) =>
@@ -1165,6 +1179,7 @@ function DataTableRow({
   table,
   tableOfContentsItemId,
   job,
+  tableJobs,
   onDismissJob,
   onUpdateDetails,
   onDelete,
@@ -1175,6 +1190,7 @@ function DataTableRow({
   table: OverlayDataTableDetailsFragment;
   tableOfContentsItemId: number;
   job?: DataTableJob;
+  tableJobs?: DataTableJob[];
   onDismissJob: (jobId: string) => void;
   onUpdateDetails: (
     id: number,
@@ -1533,6 +1549,7 @@ function DataTableRow({
           accessToken={accessToken}
           activeJob={activeJob}
           latestJob={job}
+          tableJobs={tableJobs}
           lastFailedCompileJob={failedCompileJob}
           onClose={() => setV2ConfigOpen(false)}
           onSaved={onRefresh}
@@ -1900,6 +1917,7 @@ export default function RelatedDataTables({ item }: RelatedDataTablesProps) {
               table={table}
               tableOfContentsItemId={layerItem.id}
               job={getJobForTable(table.id, dataTableJobs)}
+              tableJobs={getJobsForTable(table.id, dataTableJobs)}
               onDismissJob={onDismissJob}
               onUpdateDetails={(id, name, description) =>
                 updateTableDetails({

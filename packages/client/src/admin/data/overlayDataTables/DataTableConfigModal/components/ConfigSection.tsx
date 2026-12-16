@@ -19,7 +19,7 @@ export default function ConfigSection({
   return (
     <section className="space-y-4 py-6 first:pt-0 last:pb-0">
       <div className="flex items-start justify-between gap-4">
-        <div className="max-w-3xl">
+        <div className="min-w-0 flex-1">
           <h4 className="text-sm font-semibold text-gray-900">{title}</h4>
           {description && (
             <p className="mt-1 text-sm text-gray-500">{description}</p>

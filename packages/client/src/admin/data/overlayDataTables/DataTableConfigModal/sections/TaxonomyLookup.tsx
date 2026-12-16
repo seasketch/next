@@ -324,21 +324,58 @@ export default function TaxonomyLookup({
   }, [observationColumns, classHeaders, subjectColumn, setForm]);
 
   // When classification finishes, clear the staged CSV, refresh form from the
-  // newly saved organism metadata, and reload the saved preview catalog.
+  // newly saved organism metadata (both immediately and once the async parent
+  // refetch brings back the updated revision), and reload the saved catalog.
   const lastCompletedEpochRef = useRef(classifyCompletedEpoch);
+  const pendingOrganismSyncRef = useRef<{
+    rev: number;
+    organism: unknown;
+  } | null>(null);
+  const currentRev = table.derivedProductRevision ?? 0;
+
   useEffect(() => {
     if (classifyCompletedEpoch === lastCompletedEpochRef.current) return;
     lastCompletedEpochRef.current = classifyCompletedEpoch;
+    pendingOrganismSyncRef.current = {
+      rev: currentRev,
+      organism: table.organism,
+    };
     setClassFile(null);
     setClassHeaders([]);
     setClassRows([]);
     setClassFileError(null);
     setOpenRolesList(null);
     setPreviewEpoch((value) => value + 1);
-    if (isOrganismInfo(table.organism) && table.organism.column === subjectColumn) {
+    if (
+      isOrganismInfo(table.organism) &&
+      table.organism.column === subjectColumn
+    ) {
       setForm(formStateFromOrganism(table.organism));
     }
-  }, [classifyCompletedEpoch, table.organism, subjectColumn, setForm, setOpenRolesList]);
+  }, [
+    classifyCompletedEpoch,
+    currentRev,
+    table.organism,
+    subjectColumn,
+    setForm,
+    setOpenRolesList,
+  ]);
+
+  useEffect(() => {
+    const pending = pendingOrganismSyncRef.current;
+    if (!pending) return;
+    if (currentRev === pending.rev && table.organism === pending.organism) {
+      return;
+    }
+    pendingOrganismSyncRef.current = null;
+    setPreviewEpoch((value) => value + 1);
+    if (
+      isOrganismInfo(table.organism) &&
+      table.organism.column === subjectColumn
+    ) {
+      setForm(formStateFromOrganism(table.organism));
+    }
+  }, [currentRev, table.organism, subjectColumn, setForm]);
 
   const joinColumn =
     form.classJoinColumn && classHeaders.includes(form.classJoinColumn)

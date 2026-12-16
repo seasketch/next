@@ -28,16 +28,35 @@ function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
 
-function yearExpr(col: string): string {
+function isIntegerDuckDbType(type: string | undefined): boolean {
+  if (!type) return false;
+  return /^(TINYINT|SMALLINT|INTEGER|INT|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|UHUGEINT)$/i.test(
+    type.trim(),
+  );
+}
+
+function isFloatingDuckDbType(type: string | undefined): boolean {
+  if (!type) return false;
+  return /^(FLOAT|DOUBLE|REAL|DECIMAL(\(.*\))?)$/i.test(type.trim());
+}
+
+function intPartExpr(col: string, colType?: string): string {
+  if (isIntegerDuckDbType(colType)) {
+    return `TRY_CAST(${col} AS INTEGER)`;
+  }
+  if (isFloatingDuckDbType(colType)) {
+    return `CASE WHEN isfinite(${col}) AND ${col} = floor(${col}) THEN TRY_CAST(${col} AS INTEGER) END`;
+  }
   return `TRY_CAST(regexp_replace(trim(CAST(${col} AS VARCHAR)), '\\.0+$', '') AS INTEGER)`;
 }
 
 function instantExprs(
   col: string,
-  format: TemporalDateFormat
+  format: TemporalDateFormat,
+  colType?: string
 ): { start: string; end: string } {
   if (format === "year") {
-    const y = yearExpr(col);
+    const y = intPartExpr(col, colType);
     return {
       start: `CASE WHEN ${y} BETWEEN 1000 AND 9999 THEN epoch(make_timestamp(${y}, 1, 1, 0, 0, 0)) END`,
       end: `CASE WHEN ${y} BETWEEN 1000 AND 9999 THEN epoch(make_timestamp(${y} + 1, 1, 1, 0, 0, 0)) END`,
@@ -90,22 +109,38 @@ function instantExprs(
 }
 
 export function whenSelectSql(
-  source: DataTableTemporalSourceColumns
+  source: DataTableTemporalSourceColumns,
+  columnTypes?: ReadonlyMap<string, string>
 ): { start: string; end: string } {
   if (source.kind === "instant") {
-    return instantExprs(quoteIdent(source.column), source.format);
+    return instantExprs(
+      quoteIdent(source.column),
+      source.format,
+      columnTypes?.get(source.column)
+    );
   }
   if (source.kind === "span") {
-    const start = instantExprs(quoteIdent(source.start), source.format);
-    const end = instantExprs(quoteIdent(source.end), source.format);
+    const start = instantExprs(
+      quoteIdent(source.start),
+      source.format,
+      columnTypes?.get(source.start)
+    );
+    const end = instantExprs(
+      quoteIdent(source.end),
+      source.format,
+      columnTypes?.get(source.end)
+    );
     return { start: start.start, end: end.end };
   }
-  const year = yearExpr(quoteIdent(source.year));
+  const year = intPartExpr(
+    quoteIdent(source.year),
+    columnTypes?.get(source.year)
+  );
   const month = source.month
-    ? `TRY_CAST(regexp_replace(trim(CAST(${quoteIdent(source.month)} AS VARCHAR)), '\\.0+$', '') AS INTEGER)`
+    ? intPartExpr(quoteIdent(source.month), columnTypes?.get(source.month))
     : "1";
   const day = source.day
-    ? `TRY_CAST(regexp_replace(trim(CAST(${quoteIdent(source.day)} AS VARCHAR)), '\\.0+$', '') AS INTEGER)`
+    ? intPartExpr(quoteIdent(source.day), columnTypes?.get(source.day))
     : "1";
   const dateExpr = `try_strptime(
     printf('%04d-%02d-%02d', ${year}, coalesce(${month}, 1), coalesce(${day}, 1)),

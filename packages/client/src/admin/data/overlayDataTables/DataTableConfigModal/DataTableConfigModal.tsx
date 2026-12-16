@@ -141,6 +141,7 @@ export default function DataTableConfigModal({
   accessToken,
   activeJob,
   latestJob,
+  tableJobs,
   lastFailedCompileJob,
   onClose,
   onSaved,
@@ -151,6 +152,7 @@ export default function DataTableConfigModal({
   accessToken?: string | null;
   activeJob?: DataTableConfigModalJob | null;
   latestJob?: DataTableConfigModalJob | null;
+  tableJobs?: DataTableConfigModalJob[] | null;
   lastFailedCompileJob?: DataTableConfigModalJob | null;
   onClose: () => void;
   onSaved?: () => void;
@@ -200,6 +202,18 @@ export default function DataTableConfigModal({
   const pendingCompileRef = useRef<{
     draftSnapshot: DataTableV2Draft;
   } | null>(null);
+  const syncOrganismFromTableRef = useRef(false);
+
+  // After classification completes and the parent refetches the table row,
+  // align draft.organism with the server's normalized organism metadata so
+  // subsequent saves don't overwrite it with pre-normalization CSV column names.
+  useEffect(() => {
+    if (!syncOrganismFromTableRef.current) return;
+    if (table.organism) {
+      setDraft((prev) => ({ ...prev, organism: table.organism }));
+      syncOrganismFromTableRef.current = false;
+    }
+  }, [table.organism, table.derivedProductRevision]);
 
   const { data: projectMeta } = useCurrentProjectMetadata();
   const projectId = projectMeta?.project?.id;
@@ -235,7 +249,16 @@ export default function DataTableConfigModal({
   // Live preview. It is requested for every change to a setting that
   // affects the numbers, whichever tab is open, so the Preview tab and the
   // "With these settings" panels on the other tabs stay current.
+  //
+  // When the draft matches the active compiled v2 revision (and no custom
+  // timeline resolution or dimension split is selected), we load the
+  // precomputed `v2/{rev}/diagnostics.json` artifact directly instead of
+  // re-running the full DuckDB pipeline on open.
   // ---------------------------------------------------------------------
+  const initialPreviewKey = useMemo(
+    () => JSON.stringify(draftToPreviewConfig(initialDraft, table)),
+    [initialDraft, table]
+  );
   const previewConfig = useMemo(
     () => draftToPreviewConfig(draft, table),
     [draft, table]
@@ -252,11 +275,90 @@ export default function DataTableConfigModal({
   latestPreviewConfig.current = previewConfig;
 
   useEffect(() => {
+    if (requested.key === previewKey) return;
     const timer = window.setTimeout(() => {
-      setRequested({ key: previewKey, config: latestPreviewConfig.current });
+      setRequested((prev) =>
+        prev.key === previewKey
+          ? prev
+          : { key: previewKey, config: latestPreviewConfig.current }
+      );
     }, PREVIEW_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [previewKey]);
+  }, [previewKey, requested.key]);
+
+  const [diagnosticsFailed, setDiagnosticsFailed] = useState(false);
+  const [forceLivePreview, setForceLivePreview] = useState(false);
+  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+  const [compiledDiagnostics, setCompiledDiagnostics] = useState<{
+    url: string;
+    summary: AuthoringCoverageSummary;
+  } | null>(null);
+
+  useEffect(() => {
+    setDiagnosticsFailed(false);
+    setForceLivePreview(false);
+  }, [table.diagnosticsUrl]);
+
+  const canUseCompiledDiagnostics = Boolean(
+    table.derivedProductVersion === 2 &&
+      table.diagnosticsUrl &&
+      !diagnosticsFailed &&
+      !forceLivePreview &&
+      requested.key === initialPreviewKey &&
+      !preferredResolution &&
+      !dimensionColumn
+  );
+
+  // Keep showing the last result while a newer one is computed.
+  const [preview, setPreview] = useState<AuthoringCoverageSummary | null>(null);
+
+  useEffect(() => {
+    if (!canUseCompiledDiagnostics || !table.diagnosticsUrl) {
+      setDiagnosticsLoading(false);
+      return;
+    }
+    if (compiledDiagnostics && compiledDiagnostics.url === table.diagnosticsUrl) {
+      setPreview(compiledDiagnostics.summary);
+      setDiagnosticsLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const url =
+      withHostedDownloadAuth(table.diagnosticsUrl, accessToken) ||
+      table.diagnosticsUrl;
+    setDiagnosticsLoading(true);
+    fetch(url, {
+      signal: controller.signal,
+      // eslint-disable-next-line i18next/no-literal-string
+      headers: { accept: "application/json" },
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((raw: unknown) => {
+        if (controller.signal.aborted) return;
+        if (isAuthoringCoverageSummary(raw)) {
+          setCompiledDiagnostics({ url: table.diagnosticsUrl!, summary: raw });
+          setPreview(raw);
+          setDiagnosticsLoading(false);
+        } else {
+          setDiagnosticsFailed(true);
+          setDiagnosticsLoading(false);
+        }
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setDiagnosticsFailed(true);
+        setDiagnosticsLoading(false);
+      });
+    return () => controller.abort();
+  }, [
+    canUseCompiledDiagnostics,
+    table.diagnosticsUrl,
+    accessToken,
+    compiledDiagnostics,
+  ]);
 
   const previewQuery = usePreviewOverlayDataTableCoverageQuery({
     variables: {
@@ -266,21 +368,32 @@ export default function DataTableConfigModal({
       maxTimelineColumns: 120,
       siteMatrixDimensionColumn: dimensionColumn ?? null,
     },
-    fetchPolicy: "network-only",
+    skip: canUseCompiledDiagnostics,
+    fetchPolicy: "cache-first",
     notifyOnNetworkStatusChange: true,
   });
 
-  // Keep showing the last result while a newer one is computed.
-  const [preview, setPreview] = useState<AuthoringCoverageSummary | null>(null);
   useEffect(() => {
+    if (canUseCompiledDiagnostics) return;
     const raw = previewQuery.data?.previewOverlayDataTableCoverage;
     if (isAuthoringCoverageSummary(raw)) {
       setPreview(raw);
     }
-  }, [previewQuery.data]);
+  }, [canUseCompiledDiagnostics, previewQuery.data]);
 
-  const previewPending = previewQuery.loading || requested.key !== previewKey;
-  const previewErrorMessage = previewQuery.error?.message ?? null;
+  const refreshLivePreview = useCallback(() => {
+    setForceLivePreview(true);
+    if (!canUseCompiledDiagnostics) {
+      void previewQuery.refetch();
+    }
+  }, [canUseCompiledDiagnostics, previewQuery]);
+
+  const previewPending =
+    (canUseCompiledDiagnostics ? diagnosticsLoading : previewQuery.loading) ||
+    requested.key !== previewKey;
+  const previewErrorMessage = canUseCompiledDiagnostics
+    ? null
+    : (previewQuery.error?.message ?? null);
   const previewStatus: PreviewStatus = useMemo(
     () => ({ pending: previewPending, error: previewErrorMessage }),
     [previewPending, previewErrorMessage]
@@ -303,15 +416,20 @@ export default function DataTableConfigModal({
   // Saving and taxonomic classification run background jobs.
   // ---------------------------------------------------------------------
   const watchedJob = activeJob ?? null;
+  const trackedTaxonJob = useMemo(() => {
+    if (!classifyTaxonJobId) return null;
+    const match = tableJobs?.find((j) => j.id === classifyTaxonJobId);
+    if (match) return match;
+    return latestJob?.id === classifyTaxonJobId ? latestJob : null;
+  }, [classifyTaxonJobId, tableJobs, latestJob]);
+  const trackedCompileJob = useMemo(() => {
+    if (!classifyCompileJobId) return null;
+    const match = tableJobs?.find((j) => j.id === classifyCompileJobId);
+    if (match) return match;
+    return latestJob?.id === classifyCompileJobId ? latestJob : null;
+  }, [classifyCompileJobId, tableJobs, latestJob]);
   const classifyJob =
-    (classifyTaxonJobId && latestJob?.id === classifyTaxonJobId
-      ? latestJob
-      : null) ??
-    (classifyCompileJobId && latestJob?.id === classifyCompileJobId
-      ? latestJob
-      : null) ??
-    activeJob ??
-    null;
+    trackedTaxonJob ?? trackedCompileJob ?? activeJob ?? null;
 
   const classifyBusy =
     classifyStage !== "idle" ||
@@ -341,8 +459,8 @@ export default function DataTableConfigModal({
 
   // Step 1 -> Step 2 transition when a lookup CSV upload job finishes.
   useEffect(() => {
-    if (!classifyTaxonJobId || latestJob?.id !== classifyTaxonJobId) return;
-    if (latestJob.state === ProjectBackgroundJobState.Complete) {
+    if (!classifyTaxonJobId || !trackedTaxonJob) return;
+    if (trackedTaxonJob.state === ProjectBackgroundJobState.Complete) {
       const pending = pendingCompileRef.current;
       pendingCompileRef.current = null;
       setClassifyTaxonJobId(null);
@@ -365,54 +483,56 @@ export default function DataTableConfigModal({
             setClassifyStage("compiling");
             trackJob(tableOfContentsItemId, compileJob);
           } else {
+            syncOrganismFromTableRef.current = true;
             setClassifyStage("idle");
             setClassifyCompletedEpoch((n) => n + 1);
             onSaved?.();
-            void previewQuery.refetch();
+            refreshLivePreview();
           }
         } catch (err) {
           setClassifyStage("idle");
           setClassifyError((err as Error).message || String(err));
         }
       })();
-    } else if (latestJob.state === ProjectBackgroundJobState.Failed) {
+    } else if (trackedTaxonJob.state === ProjectBackgroundJobState.Failed) {
       pendingCompileRef.current = null;
       setClassifyTaxonJobId(null);
       setClassifyStage("idle");
       setClassifyError(
-        latestJob.errorMessage || t("Lookup CSV could not be processed.")
+        trackedTaxonJob.errorMessage || t("Lookup CSV could not be processed.")
       );
     }
   }, [
     classifyTaxonJobId,
-    latestJob,
+    trackedTaxonJob,
     saveV2Config,
     table.id,
     tableOfContentsItemId,
     trackJob,
     onSaved,
-    previewQuery,
+    refreshLivePreview,
     t,
   ]);
 
   // Step 2 completion when the classification compile job finishes.
   useEffect(() => {
-    if (!classifyCompileJobId || latestJob?.id !== classifyCompileJobId) return;
-    if (latestJob.state === ProjectBackgroundJobState.Complete) {
+    if (!classifyCompileJobId || !trackedCompileJob) return;
+    if (trackedCompileJob.state === ProjectBackgroundJobState.Complete) {
+      syncOrganismFromTableRef.current = true;
       setClassifyCompileJobId(null);
       setClassifyStage("idle");
       setClassifyError(null);
       setClassifyCompletedEpoch((n) => n + 1);
       onSaved?.();
-      void previewQuery.refetch();
-    } else if (latestJob.state === ProjectBackgroundJobState.Failed) {
+      refreshLivePreview();
+    } else if (trackedCompileJob.state === ProjectBackgroundJobState.Failed) {
       setClassifyCompileJobId(null);
       setClassifyStage("idle");
       setClassifyError(
-        latestJob.errorMessage || t("Taxonomic classification failed.")
+        trackedCompileJob.errorMessage || t("Taxonomic classification failed.")
       );
     }
-  }, [classifyCompileJobId, latestJob, onSaved, previewQuery, t]);
+  }, [classifyCompileJobId, trackedCompileJob, onSaved, refreshLivePreview, t]);
 
   const sawRebuildRef = useRef(false);
   useEffect(() => {
@@ -549,6 +669,7 @@ export default function DataTableConfigModal({
 
       if (classFile) {
         setClassifyStage("uploading_csv");
+        let createdJobId: string | null = null;
         try {
           const contentType = classFile.type || "text/csv";
           const uploadRes = await uploadTaxonSource({
@@ -567,14 +688,15 @@ export default function DataTableConfigModal({
           const job =
             uploadRes.data?.uploadOverlayDataTableTaxonSource
               ?.projectBackgroundJob;
-          if (!upload?.presignedUrl || !job?.id) {
+          createdJobId = job?.id ?? null;
+          if (!upload?.presignedUploadUrl || !job?.id) {
             throw new Error(
               t("Could not get an upload URL for the lookup CSV.")
             );
           }
-          const putResponse = await fetch(upload.presignedUrl, {
+          const putResponse = await fetch(upload.presignedUploadUrl, {
             method: "PUT",
-            headers: { "Content-Type": contentType },
+            headers: { "Content-Type": upload.contentType || contentType },
             body: classFile,
           });
           if (!putResponse.ok) {
@@ -582,12 +704,17 @@ export default function DataTableConfigModal({
               t("Upload failed ({{status}}).", { status: putResponse.status })
             );
           }
-          await submitUpload({ variables: { jobId: job.id } });
           pendingCompileRef.current = { draftSnapshot: nextDraft };
           setClassifyTaxonJobId(job.id);
           setClassifyStage("normalizing_csv");
           trackJob(tableOfContentsItemId, job);
+          await submitUpload({ variables: { jobId: job.id } });
         } catch (err) {
+          if (createdJobId && projectId) {
+            void cancelUpload({
+              variables: { projectId, jobId: createdJobId },
+            }).catch(() => {});
+          }
           pendingCompileRef.current = null;
           setClassifyTaxonJobId(null);
           setClassifyStage("idle");
@@ -610,10 +737,11 @@ export default function DataTableConfigModal({
           setClassifyStage("compiling");
           trackJob(tableOfContentsItemId, compileJob);
         } else {
+          syncOrganismFromTableRef.current = true;
           setClassifyStage("idle");
           setClassifyCompletedEpoch((n) => n + 1);
           onSaved?.();
-          void previewQuery.refetch();
+          refreshLivePreview();
         }
       } catch (err) {
         setClassifyStage("idle");
@@ -625,12 +753,14 @@ export default function DataTableConfigModal({
       validateDraftForSave,
       uploadTaxonSource,
       submitUpload,
+      cancelUpload,
+      projectId,
       saveV2Config,
       table.id,
       tableOfContentsItemId,
       trackJob,
       onSaved,
-      previewQuery,
+      refreshLivePreview,
       t,
     ]
   );
@@ -672,8 +802,8 @@ export default function DataTableConfigModal({
     await clearTaxonSource({ variables: { tableId: table.id } });
     patchDraft({ organism: null });
     onSaved?.();
-    void previewQuery.refetch();
-  }, [clearTaxonSource, table.id, patchDraft, onSaved, previewQuery]);
+    refreshLivePreview();
+  }, [clearTaxonSource, table.id, patchDraft, onSaved, refreshLivePreview]);
 
   // ---------------------------------------------------------------------
   // One-click fixes offered next to preview findings.
@@ -820,7 +950,7 @@ export default function DataTableConfigModal({
     basics: t("Basics"),
     cleaning: t("Data cleaning"),
     dates: t("Date and Time"),
-    sampling: t("Sampling Units and Calculation Settings"),
+    sampling: t("Calculation Settings"),
     species: t("Subjects and Taxa"),
     filters: t("Map filters"),
     preview: t("Preview"),
@@ -1162,7 +1292,7 @@ export default function DataTableConfigModal({
             dimensionColumnOptions={dimensionColumnOptions}
             onChangeDimensionColumn={setDimensionColumn}
             onRetry={() => {
-              void previewQuery.refetch();
+              refreshLivePreview();
             }}
             onGoToTab={setActiveTab}
             onMarkAsNothingSeenCode={handleMarkAsNothingSeenCode}

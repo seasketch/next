@@ -59,7 +59,7 @@ export default function DataTablePreviewTab({
   return (
     <div className="space-y-6" aria-busy={status.pending}>
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <p className="max-w-3xl text-sm text-gray-500">
+        <p className="min-w-0 flex-1 text-sm text-gray-500">
           {t(
             "What the table will contain when you save, worked out from the uploaded file and the settings on the other tabs. It updates whenever you change a setting."
           )}

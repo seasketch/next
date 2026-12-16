@@ -353,7 +353,7 @@ export default function SiteTimeMatrixAndTimeline({
 
   return (
     <div ref={containerRef} className="space-y-3">
-      <div className="max-w-3xl">
+      <div>
         <h4 className="text-sm font-semibold text-gray-900">
           {t("Where and when observations happened")}
         </h4>

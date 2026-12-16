@@ -45,12 +45,82 @@ import {
   normalizeNodataValues,
   sourceColumnNames,
 } from "@seasketch/geostats-types";
+import { createHash } from "crypto";
+import { statSync } from "fs";
 import { all, run, type DuckDBConnection } from "../duckDb";
 import { configFromStoredTemporal, whenSelectSql } from "../deriveWhenColumns";
 import { nodataMatchSql } from "../applyNodataValues";
 import { finiteColumnStat } from "../processWithDuckDb";
 import { inferGeostatsType } from "../validateJoinColumn";
 import type { OverlayFeatureIndex } from "./overlayFeatureIndex";
+
+interface Stage5ClassificationCacheEntry {
+  surveyContextCols: string[];
+  promotedObsCols: string[];
+  withinEventVaryingSurveyColumns: string[];
+  minimalEventJoinCols?: string[];
+}
+
+const STAGE5_CACHE_MAX = 32;
+const stage5ClassificationCache = new Map<
+  string,
+  Stage5ClassificationCacheEntry
+>();
+
+function computeStage5CacheKey(
+  sourceParquetPath: string,
+  params: {
+    exclusionRules: ExclusionRule[];
+    nodataValues: (string | number)[];
+    nullSentinelRules: SentinelRule[];
+    zeroSentinelRules: SentinelRule[];
+    temporalSourceColumns: unknown;
+    joinColumn: string;
+    replicateColumns: string[];
+    subjectColumn: string | null;
+    valueColumns: string[];
+    detailColumns: string[];
+  },
+): string | null {
+  try {
+    const st = statSync(sourceParquetPath);
+    const payload = JSON.stringify({
+      p: sourceParquetPath,
+      s: st.size,
+      m: st.mtimeMs,
+      ...params,
+    });
+    return createHash("sha256").update(payload).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+function getStage5Cached(
+  key: string | null,
+): Stage5ClassificationCacheEntry | null {
+  if (!key) return null;
+  const hit = stage5ClassificationCache.get(key);
+  if (!hit) return null;
+  // Refresh LRU order
+  stage5ClassificationCache.delete(key);
+  stage5ClassificationCache.set(key, hit);
+  return hit;
+}
+
+function setStage5Cached(
+  key: string | null,
+  entry: Stage5ClassificationCacheEntry,
+): void {
+  if (!key) return;
+  if (stage5ClassificationCache.has(key)) {
+    stage5ClassificationCache.delete(key);
+  } else if (stage5ClassificationCache.size >= STAGE5_CACHE_MAX) {
+    const oldest = stage5ClassificationCache.keys().next().value;
+    if (oldest !== undefined) stage5ClassificationCache.delete(oldest);
+  }
+  stage5ClassificationCache.set(key, entry);
+}
 
 const SENTINEL_NAME_REGEX =
   /^(no[_\s-]?org|nosp|none|no[_\s-]?data|not[_\s-]?(recorded|done|surveyed|sampled)|aborted|empty|blank|null|n\/a|na|unknown|unidentified)$/i;
@@ -280,6 +350,12 @@ export interface V2PipelineContext {
   missingConfiguredColumns: MissingConfiguredColumnEntry[];
   /** Exclusion conditions whose values do not match a numeric column type. */
   exclusionTypeMismatches: ExclusionTypeMismatchEntry[];
+  /** Minimal subset of `rawEventColumns` proven unique across `_v2_event_groups`. */
+  minimalEventJoinCols: string[];
+  /** Whether `_v2_surveyed_pairs` temp table was materialized (`false` in preview mode). */
+  hasSurveyedPairsTable: boolean;
+  /** Whether `_v2_when_map` temp table was materialized. */
+  hasWhenMapTable: boolean;
   /** Row-accounting & rule statistics collected during pipeline execution. */
   stats: {
     sourceRows: number;
@@ -296,6 +372,7 @@ export interface V2PipelineContext {
     foldedZeroRows: number;
     nullUnsurveyedPairs: number;
     allNullExcludedEvents: number;
+    abortedEvents: number;
     explicitZeroRowCount: number;
     explicitNullRowCount: number;
     positiveRowCount: number;
@@ -320,15 +397,22 @@ export interface V2PipelineContext {
  * `subjectColumn` is set: `_v2_subjects`, `_v2_surveyed_pairs` or
  * `_v2_explicit_null_only_pairs`, `_v2_any_subject_events`) ready for both
  * diagnostics queries and Parquet/`surveyed.bin` export.
+ *
+ * When `mode === "preview"`, skips materialization steps only needed for
+ * Parquet/`surveyed.bin` export (sorting `_v2_observations` and materializing
+ * `_v2_surveyed_pairs`), while preserving exact `computeAuthoringCoverageSummary`
+ * results.
  */
 export async function buildV2SourcePipeline(
   conn: DuckDBConnection,
   options: {
     sourceParquetPath: string;
     config: DataTableV2Config;
+    mode?: "compile" | "preview";
   },
 ): Promise<V2PipelineContext> {
   const { sourceParquetPath, config } = options;
+  const isPreviewMode = options.mode === "preview";
   const escapedSource = escapePath(sourceParquetPath);
 
   await run(
@@ -651,7 +735,7 @@ export async function buildV2SourcePipeline(
   let whenStartExpr = "NULL::BIGINT";
   let whenEndExpr = "NULL::BIGINT";
   if (hasTemporal && temporalConfig) {
-    const exprs = whenSelectSql(temporalConfig.sourceColumns);
+    const exprs = whenSelectSql(temporalConfig.sourceColumns, columnTypes);
     whenStartExpr = `CAST(${exprs.start} AS BIGINT)`;
     whenEndExpr = `CAST(${exprs.end} AS BIGINT)`;
   }
@@ -699,17 +783,48 @@ export async function buildV2SourcePipeline(
      FROM _v2_nodata_applied`,
   );
 
-  // Count unparseable dates (only when temporal mapping is configured).
+  // Deduplicate raw temporal tuples ONCE into `_v2_when_map` so date parsing
+  // runs over distinct date values (typically tens to thousands) instead of
+  // every row, yielding exact `unparseableDates` and proving whether raw
+  // temporal source columns map 1:1 injectively to `(_when_start, _when_end)`.
   let unparseableDates: { rowCount: number; samples: string[] } = {
     rowCount: 0,
     samples: [],
   };
+  let hasWhenMapTable = false;
+  let isTemporalInjective = !hasTemporal || temporalSourceColumns.length === 0;
   if (hasTemporal && temporalSourceColumns.length > 0) {
-    const cntRows = await all<{ cnt: number }>(
+    const tempColsSql = temporalSourceColumns.map(quoteIdent).join(", ");
+    await run(
       conn,
-      `SELECT COUNT(*)::BIGINT AS cnt FROM _v2_cleaned WHERE ${quoteIdent(WHEN_START_COLUMN)} IS NULL`,
+      `CREATE OR REPLACE TEMP TABLE _v2_when_map AS
+       SELECT
+         ${tempColsSql},
+         __cnt,
+         ${whenStartExpr} AS ${quoteIdent(WHEN_START_COLUMN)},
+         ${whenEndExpr} AS ${quoteIdent(WHEN_END_COLUMN)}
+       FROM (
+         SELECT ${tempColsSql}, COUNT(*)::BIGINT AS __cnt
+         FROM _v2_nodata_applied
+         GROUP BY ${tempColsSql}
+       )`,
     );
-    const badCount = toInt(cntRows[0]?.cnt);
+    hasWhenMapTable = true;
+    const wmStats = await all<{
+      raw_distinct: number;
+      bad_rows: number;
+      when_distinct: number;
+    }>(
+      conn,
+      `SELECT
+         COUNT(*)::BIGINT AS raw_distinct,
+         COALESCE(SUM(__cnt) FILTER (WHERE ${quoteIdent(WHEN_START_COLUMN)} IS NULL), 0)::BIGINT AS bad_rows,
+         (SELECT COUNT(*)::BIGINT FROM (SELECT DISTINCT ${quoteIdent(WHEN_START_COLUMN)}, ${quoteIdent(WHEN_END_COLUMN)} FROM _v2_when_map)) AS when_distinct
+       FROM _v2_when_map`,
+    );
+    const badCount = toInt(wmStats[0]?.bad_rows);
+    isTemporalInjective =
+      toInt(wmStats[0]?.raw_distinct) === toInt(wmStats[0]?.when_distinct);
     if (badCount > 0) {
       const concatExpr =
         temporalSourceColumns.length === 1
@@ -720,7 +835,7 @@ export async function buildV2SourcePipeline(
       const sampleRows = await all<{ sample: string }>(
         conn,
         `SELECT DISTINCT ${concatExpr} AS sample
-         FROM _v2_cleaned
+         FROM _v2_when_map
          WHERE ${quoteIdent(WHEN_START_COLUMN)} IS NULL
          LIMIT 10`,
       );
@@ -759,17 +874,44 @@ export async function buildV2SourcePipeline(
   const promotedObsCols: string[] = [];
   const surveyContextCols: string[] = [];
 
+  const stage5CacheKey =
+    !isRowPerEventSummary && candidateSurveyCols.length > 0
+      ? computeStage5CacheKey(sourceParquetPath, {
+          exclusionRules: config.exclusionRules,
+          nodataValues: config.nodataValues,
+          nullSentinelRules,
+          zeroSentinelRules,
+          temporalSourceColumns: temporalConfig?.sourceColumns ?? null,
+          joinColumn,
+          replicateColumns,
+          subjectColumn,
+          valueColumns,
+          detailColumns,
+        })
+      : null;
+  const cachedStage5 = getStage5Cached(stage5CacheKey);
+
   if (isRowPerEventSummary) {
     // Summary table without subjects or replicates: every row is 1 event;
     // all non-value columns stay on events.parquet, value + detail stay on observations.parquet.
     surveyContextCols.push(...candidateSurveyCols);
-  } else if (candidateSurveyCols.length > 0) {
-    const repKeyCols = [
-      joinColumn,
-      WHEN_START_COLUMN,
-      WHEN_END_COLUMN,
-      ...replicateColumns,
+  } else if (cachedStage5) {
+    surveyContextCols.push(...cachedStage5.surveyContextCols);
+    promotedObsCols.push(...cachedStage5.promotedObsCols);
+    withinEventVaryingSurveyColumns = [
+      ...cachedStage5.withinEventVaryingSurveyColumns,
     ];
+  } else if (candidateSurveyCols.length > 0) {
+    // When raw temporal columns map 1:1 injectively to `(_when_start, _when_end)`
+    // (verified on `_v2_when_map`), grouping by the raw temporal columns is
+    // mathematically identical and avoids per-row timestamp derivation.
+    const repKeyCols = Array.from(
+      new Set<string>(
+        isTemporalInjective
+          ? [joinColumn, ...temporalSourceColumns, ...replicateColumns]
+          : [joinColumn, WHEN_START_COLUMN, WHEN_END_COLUMN, ...replicateColumns],
+      ),
+    );
     const repKeySql = repKeyCols.map(quoteIdent).join(", ");
 
     // Single pass: determine which candidate survey columns vary within a replicate.
@@ -812,8 +954,7 @@ export async function buildV2SourcePipeline(
       // ("active") so secondary observation metrics populated with 0 on zero rows
       // (e.g. `row_biomass_kgt`) are cleanly distinguished from survey-context
       // columns (e.g. `depth`, `temp`).
-      // Group by (__is_explicit_zero, __has_non_zero_val) rather than 20+
-      // ungrouped COUNT(*) FILTER expressions so DuckDB runs fully vectorized.
+      // Using native `COUNT(NULLIF(...))` / `COUNT(col)` avoids per-row CASE branching.
       const inspectParts: string[] = [`COUNT(*)::BIGINT AS grp_rows`];
       for (let i = 0; i < varyingCandidates.length; i++) {
         const col = varyingCandidates[i];
@@ -821,14 +962,12 @@ export async function buildV2SourcePipeline(
         const colType = columnTypes.get(col) || "";
         const isNum = isNumericDuckDbType(colType);
         const isStr = /CHAR|TEXT|STRING/i.test(colType);
-        const activeExpr = isNum
-          ? `${q} IS NOT NULL AND ${q} <> 0`
+        const countExpr = isNum
+          ? `COUNT(NULLIF(${q}, 0))::BIGINT`
           : isStr
-            ? `${q} IS NOT NULL AND ${q} <> ''`
-            : `${q} IS NOT NULL`;
-        inspectParts.push(
-          `SUM(CASE WHEN ${activeExpr} THEN 1 ELSE 0 END)::BIGINT AS act_${i}`,
-        );
+            ? `COUNT(NULLIF(${q}, ''))::BIGINT`
+            : `COUNT(${q})::BIGINT`;
+        inspectParts.push(`${countExpr} AS act_${i}`);
       }
       const inspGroupRows = await all<Record<string, unknown>>(
         conn,
@@ -951,18 +1090,24 @@ export async function buildV2SourcePipeline(
         const totalSubjectsForRev = toInt(subjectFdRow.total_subjects);
 
         if (totalSubjectsForRev >= 3) {
-          for (const { col, idx } of remainingAfterRowId) {
+          const revCandidates = remainingAfterRowId.filter(({ idx }) => {
             const varyFrac = Number(subjectFdRow[`sfd_vary_frac_${idx}`] ?? 1);
-            if (varyFrac <= 0.05) continue;
+            if (varyFrac <= 0.05) return false;
             const card = toInt(cardRow[`card_${idx}`]);
             // A taxonomic/subject synonym column has at least half as many distinct
             // values as subjects (and at least 3), ruling out low-cardinality survey
             // strata like `level` (`BOT`/`MID`/`CAN`) or `method_code`.
-            if (card < 3 || card < totalSubjectsForRev * 0.5 || card > 50_000) {
-              continue;
-            }
+            return (
+              card >= 3 && card >= totalSubjectsForRev * 0.5 && card <= 50_000
+            );
+          });
+
+          for (const { col, idx } of revCandidates) {
             const q = quoteIdent(col);
-            const revRes = await all<{ total_vals: number; multi_vals: number }>(
+            const revRes = await all<{
+              total_vals: number;
+              multi_vals: number;
+            }>(
               conn,
               `SELECT
                  COUNT(*)::BIGINT AS total_vals,
@@ -1040,6 +1185,12 @@ export async function buildV2SourcePipeline(
         }
       }
     }
+
+    setStage5Cached(stage5CacheKey, {
+      surveyContextCols: [...surveyContextCols],
+      promotedObsCols: [...promotedObsCols],
+      withinEventVaryingSurveyColumns: [...withinEventVaryingSurveyColumns],
+    });
   }
 
   // Final partitioned column lists.
@@ -1104,22 +1255,63 @@ export async function buildV2SourcePipeline(
     .join(", ");
 
   const eventKeyColsSql = eventColumns.map(quoteIdent).join(", ");
+  const rawEventColumns = eventColumns.filter(
+    (c) => c !== WHEN_START_COLUMN && c !== WHEN_END_COLUMN,
+  );
+  const rawEventKeyColsSql = rawEventColumns.map(quoteIdent).join(", ");
+
+  // Explicit zero rows can be folded into `surveyed.bin` when within-replicate
+  // aggregation is `sum` (adding 0 does not change the replicate sum). When
+  // `withinReplicateOp === "mean"`, dropping explicit 0 rows in a replicate
+  // that also has positive rows would bias the within-replicate average upward.
+  const canFoldExplicitZeros =
+    subjectColumn !== null && config.withinReplicateOp !== "mean";
+  const obsKeepWhere = canFoldExplicitZeros
+    ? `NOT __is_zero_sentinel AND (__has_non_zero_val OR __is_mixed_zero_null)`
+    : `NOT __is_zero_sentinel AND __has_non_null_val`;
+  const obsKeepWhereC = canFoldExplicitZeros
+    ? `NOT c.__is_zero_sentinel AND (c.__has_non_zero_val OR c.__is_mixed_zero_null)`
+    : `NOT c.__is_zero_sentinel AND c.__has_non_null_val`;
+
+  const obsColsSql = observationColumns.map(quoteIdent).join(", ");
+  const obsOrderSql = subjectColumn
+    ? `${quoteIdent(subjectColumn)} ASC NULLS LAST, event_id ASC`
+    : `event_id ASC`;
 
   let allNullExcludedEvents = 0;
+  let abortedEvents = 0;
+  const sentinelHits: SentinelRuleHit[] = [];
+  let minimalEventJoinCols: string[] = rawEventColumns;
+
+  let eventCount = 0;
+  let replicateCount = 0;
+  let retainedRows = 0;
+  let observationCount = 0;
+  let foldedZeroRows = 0;
+  let explicitZeroRowCount = 0;
+  let explicitNullRowCount = 0;
+  let positiveRowCount = 0;
+  let negativeRowCount = 0;
 
   if (isRowPerEventSummary) {
     // 1:1 row-per-event summary table (e.g. Human Use, Bull Kelp Algal Habitat).
     // Assign a deterministic row index first, drop null-sentinels and all-NULL rows.
-    const countCheck = await all<{ all_null_cnt: number }>(
+    const countCheck = await all<{
+      all_null_cnt: number;
+      aborted_cnt: number;
+    }>(
       conn,
-      `SELECT COUNT(*) FILTER (
-         WHERE NOT __is_null_sentinel
-           AND NOT __is_zero_sentinel
-           AND NOT __has_non_null_val
-       )::BIGINT AS all_null_cnt
+      `SELECT
+         COUNT(*) FILTER (
+           WHERE NOT __is_null_sentinel
+             AND NOT __is_zero_sentinel
+             AND NOT __has_non_null_val
+         )::BIGINT AS all_null_cnt,
+         COUNT(*) FILTER (WHERE __is_null_sentinel)::BIGINT AS aborted_cnt
        FROM _v2_cleaned`,
     );
     allNullExcludedEvents = toInt(countCheck[0]?.all_null_cnt);
+    abortedEvents = toInt(countCheck[0]?.aborted_cnt);
 
     await run(
       conn,
@@ -1142,34 +1334,178 @@ export async function buildV2SourcePipeline(
        FROM _v2_joined_rows
        ORDER BY event_id`,
     );
+
+    if (config.sentinelRules.length > 0) {
+      for (const rule of config.sentinelRules) {
+        const pred = sentinelRuleToSql(rule, columnTypes);
+        const hitRows = await all<{
+          matched_rows: number;
+          affected_events: number;
+        }>(
+          conn,
+          `SELECT
+             COUNT(*)::BIGINT AS matched_rows,
+             COUNT(DISTINCT (${eventKeyColsSql}))::BIGINT AS affected_events
+           FROM _v2_cleaned
+           WHERE ${pred}`,
+        );
+        sentinelHits.push({
+          ruleId: rule.id,
+          ...(rule.label ? { label: rule.label } : {}),
+          effect: rule.effect,
+          matchedRows: toInt(hitRows[0]?.matched_rows),
+          affectedEvents: toInt(hitRows[0]?.affected_events),
+        });
+      }
+    }
+
+    await run(
+      conn,
+      `CREATE OR REPLACE TEMP TABLE _v2_observations AS
+       SELECT
+         event_id,
+         ${obsColsSql}
+       FROM _v2_joined_rows
+       WHERE ${obsKeepWhere}
+       ${isPreviewMode ? "" : `ORDER BY ${obsOrderSql}`}`,
+    );
+
+    const evStats = await all<{
+      event_count: number;
+      replicate_count: number;
+    }>(
+      conn,
+      `SELECT
+         COUNT(*)::BIGINT AS event_count,
+         COUNT(DISTINCT replicate_id)::BIGINT AS replicate_count
+       FROM _v2_events`,
+    );
+    eventCount = toInt(evStats[0]?.event_count);
+    replicateCount = toInt(evStats[0]?.replicate_count);
+
+    const rowStats = await all<{
+      retained_rows: number;
+      obs_count: number;
+      folded_zero_rows: number;
+      explicit_zero_rows: number;
+      explicit_null_rows: number;
+      positive_rows: number;
+      negative_rows: number;
+    }>(
+      conn,
+      `SELECT
+         COUNT(*)::BIGINT AS retained_rows,
+         COUNT(*) FILTER (WHERE ${obsKeepWhere})::BIGINT AS obs_count,
+         0::BIGINT AS folded_zero_rows,
+         COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __is_explicit_zero)::BIGINT AS explicit_zero_rows,
+         COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND NOT __has_non_null_val)::BIGINT AS explicit_null_rows,
+         COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __has_positive)::BIGINT AS positive_rows,
+         COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __has_negative)::BIGINT AS negative_rows
+       FROM _v2_joined_rows`,
+    );
+    const rs = rowStats[0] || {};
+    retainedRows = toInt(rs.retained_rows);
+    observationCount = toInt(rs.obs_count);
+    foldedZeroRows = toInt(rs.folded_zero_rows);
+    explicitZeroRowCount = toInt(rs.explicit_zero_rows);
+    explicitNullRowCount = toInt(rs.explicit_null_rows);
+    positiveRowCount = toInt(rs.positive_rows);
+    negativeRowCount = toInt(rs.negative_rows);
   } else {
-    // Group rows into distinct survey events on `eventColumns`.
-    // Exclude any event containing a `null`-sentinel row OR having only NULL values
-    // and no `zero`-sentinel row.
+    // Group rows into distinct survey events on `rawEventColumns` (omitting
+    // `_when_start` / `_when_end`, which are deterministic functions of
+    // `temporalSourceColumns` already in `rawEventColumns`). Fuse row-accounting
+    // counters, surveyed-subject presence, and per-rule sentinel hit stats into
+    // this single pass so we never materialize a full-width `_v2_joined_rows`
+    // table or re-scan all rows for sentinel/row stats.
+    const sentinelAggParts = config.sentinelRules.map((rule, idx) => {
+      const pred = sentinelRuleToSql(rule, columnTypes);
+      return `COUNT(*) FILTER (WHERE ${pred})::BIGINT AS __sent_rows_${idx}, BOOL_OR(${pred}) AS __sent_hit_${idx}`;
+    });
+    const surveyedSubjAgg =
+      subjectColumn !== null
+        ? `, BOOL_OR(NOT __is_zero_sentinel AND __has_non_null_val AND ${quoteIdent(subjectColumn)} IS NOT NULL AND TRIM(CAST(${quoteIdent(subjectColumn)} AS VARCHAR)) <> '') AS __event_has_surveyed_subject`
+        : `, FALSE AS __event_has_surveyed_subject`;
+
     await run(
       conn,
       `CREATE OR REPLACE TEMP TABLE _v2_event_groups AS
        SELECT
-         ${eventKeyColsSql},
+         ${rawEventKeyColsSql},
          BOOL_OR(__is_null_sentinel) AS __event_has_null_sentinel,
          BOOL_OR(__is_zero_sentinel) AS __event_has_zero_sentinel,
          BOOL_OR(__has_non_null_val) AS __event_has_non_null_val
+         ${surveyedSubjAgg},
+         COUNT(*)::BIGINT AS __row_cnt,
+         COUNT(*) FILTER (WHERE ${obsKeepWhere})::BIGINT AS __obs_cnt,
+         ${
+           canFoldExplicitZeros
+             ? `COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __is_explicit_zero AND NOT __is_mixed_zero_null)::BIGINT`
+             : `0::BIGINT`
+         } AS __folded_zero_cnt,
+         COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __is_explicit_zero)::BIGINT AS __explicit_zero_cnt,
+         COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND NOT __has_non_null_val)::BIGINT AS __explicit_null_cnt,
+         COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __has_positive)::BIGINT AS __positive_cnt,
+         COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __has_negative)::BIGINT AS __negative_cnt
+         ${sentinelAggParts.length > 0 ? `, ${sentinelAggParts.join(", ")}` : ""}
        FROM _v2_cleaned
-       GROUP BY ${eventKeyColsSql}`,
+       GROUP BY ${rawEventKeyColsSql}`,
     );
 
-    const excludedEventsRes = await all<{ all_null_cnt: number }>(
+    // Read event-exclusion counts, kept-event row stats, and sentinel rule hits
+    // in one tiny scan over `_v2_event_groups` (typically <100k rows).
+    const keptPred = `NOT __event_has_null_sentinel AND (__event_has_non_null_val OR __event_has_zero_sentinel)`;
+    const sentSummarySelects = config.sentinelRules.map(
+      (_, idx) =>
+        `COALESCE(SUM(__sent_rows_${idx}), 0)::BIGINT AS sent_rows_${idx}, COUNT(*) FILTER (WHERE __sent_hit_${idx})::BIGINT AS sent_ev_${idx}`,
+    );
+    const egSummaryRes = await all<Record<string, unknown>>(
       conn,
-      `SELECT COUNT(*) FILTER (
-         WHERE NOT __event_has_null_sentinel
-           AND NOT __event_has_zero_sentinel
-           AND NOT __event_has_non_null_val
-       )::BIGINT AS all_null_cnt
+      `SELECT
+         COUNT(*)::BIGINT AS total_groups,
+         COUNT(*) FILTER (WHERE NOT __event_has_null_sentinel AND NOT __event_has_zero_sentinel AND NOT __event_has_non_null_val)::BIGINT AS all_null_cnt,
+         COUNT(*) FILTER (WHERE __event_has_null_sentinel)::BIGINT AS aborted_cnt,
+         COUNT(*) FILTER (WHERE ${keptPred})::BIGINT AS kept_events,
+         COALESCE(SUM(__row_cnt) FILTER (WHERE ${keptPred}), 0)::BIGINT AS retained_rows,
+         COALESCE(SUM(__obs_cnt) FILTER (WHERE ${keptPred}), 0)::BIGINT AS obs_count,
+         COALESCE(SUM(__folded_zero_cnt) FILTER (WHERE ${keptPred}), 0)::BIGINT AS folded_zero_rows,
+         COALESCE(SUM(__explicit_zero_cnt) FILTER (WHERE ${keptPred}), 0)::BIGINT AS explicit_zero_rows,
+         COALESCE(SUM(__explicit_null_cnt) FILTER (WHERE ${keptPred}), 0)::BIGINT AS explicit_null_rows,
+         COALESCE(SUM(__positive_cnt) FILTER (WHERE ${keptPred}), 0)::BIGINT AS positive_rows,
+         COALESCE(SUM(__negative_cnt) FILTER (WHERE ${keptPred}), 0)::BIGINT AS negative_rows
+         ${sentSummarySelects.length > 0 ? `, ${sentSummarySelects.join(", ")}` : ""}
        FROM _v2_event_groups`,
     );
-    allNullExcludedEvents = toInt(excludedEventsRes[0]?.all_null_cnt);
+    const egSum = egSummaryRes[0] || {};
+    const totalEventGroups = toInt(egSum.total_groups);
+    allNullExcludedEvents = toInt(egSum.all_null_cnt);
+    abortedEvents = toInt(egSum.aborted_cnt);
+    eventCount = toInt(egSum.kept_events);
+    retainedRows = toInt(egSum.retained_rows);
+    observationCount = toInt(egSum.obs_count);
+    foldedZeroRows = toInt(egSum.folded_zero_rows);
+    explicitZeroRowCount = toInt(egSum.explicit_zero_rows);
+    explicitNullRowCount = toInt(egSum.explicit_null_rows);
+    positiveRowCount = toInt(egSum.positive_rows);
+    negativeRowCount = toInt(egSum.negative_rows);
+
+    for (let i = 0; i < config.sentinelRules.length; i++) {
+      const rule = config.sentinelRules[i];
+      sentinelHits.push({
+        ruleId: rule.id,
+        ...(rule.label ? { label: rule.label } : {}),
+        effect: rule.effect,
+        matchedRows: toInt(egSum[`sent_rows_${i}`]),
+        affectedEvents: toInt(egSum[`sent_ev_${i}`]),
+      });
+    }
 
     const replicateIdExpr = `(DENSE_RANK() OVER (ORDER BY ${repOrderSql}) - 1)::INTEGER`;
+    const whenJoinOn = hasWhenMapTable
+      ? temporalSourceColumns
+          .map((c) => `g.${quoteIdent(c)} IS NOT DISTINCT FROM wm.${quoteIdent(c)}`)
+          .join(" AND ")
+      : "";
 
     await run(
       conn,
@@ -1177,163 +1513,200 @@ export async function buildV2SourcePipeline(
        SELECT
          (ROW_NUMBER() OVER (ORDER BY ${eventOrderSql}) - 1)::INTEGER AS event_id,
          ${replicateIdExpr} AS replicate_id,
-         ${eventKeyColsSql}
-       FROM _v2_event_groups
-       WHERE NOT __event_has_null_sentinel
-         AND (__event_has_non_null_val OR __event_has_zero_sentinel)
+         ${eventKeyColsSql},
+         __event_has_surveyed_subject,
+         __event_has_zero_sentinel
+       FROM (
+         SELECT
+           g.*,
+           ${
+             hasWhenMapTable
+               ? `wm.${quoteIdent(WHEN_START_COLUMN)}, wm.${quoteIdent(WHEN_END_COLUMN)}`
+               : `NULL::BIGINT AS ${quoteIdent(WHEN_START_COLUMN)}, NULL::BIGINT AS ${quoteIdent(WHEN_END_COLUMN)}`
+           }
+         FROM _v2_event_groups g
+         ${hasWhenMapTable ? `LEFT JOIN _v2_when_map wm ON ${whenJoinOn}` : ""}
+         WHERE NOT g.__event_has_null_sentinel
+           AND (g.__event_has_non_null_val OR g.__event_has_zero_sentinel)
+       )
        ORDER BY event_id`,
     );
 
-    // Join cleaned rows onto `_v2_events` to attach dense `event_id`.
-    const joinPred = eventColumns
+    if (
+      subjectColumn !== null &&
+      config.zeroPopulationMode === "filtered_subjects_only"
+    ) {
+      await run(
+        conn,
+        `CREATE OR REPLACE TEMP TABLE _v2_any_subject_events AS
+         SELECT event_id
+         FROM _v2_events
+         WHERE __event_has_surveyed_subject OR __event_has_zero_sentinel`,
+      );
+    }
+    await run(
+      conn,
+      `ALTER TABLE _v2_events DROP COLUMN __event_has_surveyed_subject`,
+    );
+    await run(
+      conn,
+      `ALTER TABLE _v2_events DROP COLUMN __event_has_zero_sentinel`,
+    );
+
+    const repCntRes = await all<{ replicate_count: number }>(
+      conn,
+      `SELECT COUNT(DISTINCT replicate_id)::BIGINT AS replicate_count FROM _v2_events`,
+    );
+    replicateCount = toInt(repCntRes[0]?.replicate_count);
+
+    // Discover (or reuse cached) minimal subset of `rawEventColumns` that is
+    // provably unique across ALL rows of `_v2_event_groups` (including excluded
+    // events, so an excluded event can never collide with a kept event).
+    const cachedMinKey = cachedStage5?.minimalEventJoinCols;
+    if (
+      cachedMinKey &&
+      cachedMinKey.length > 0 &&
+      cachedMinKey.every((c) => rawEventColumns.includes(c))
+    ) {
+      minimalEventJoinCols = cachedMinKey;
+    } else {
+      const baseKeyCols = Array.from(
+        new Set<string>([
+          joinColumn,
+          ...temporalSourceColumns,
+          ...replicateColumns,
+        ]),
+      ).filter((c) => rawEventColumns.includes(c));
+      const extraEventCols = rawEventColumns.filter(
+        (c) => !baseKeyCols.includes(c),
+      );
+      if (
+        sourceRows >= 10_000 &&
+        totalEventGroups > 0 &&
+        baseKeyCols.length > 0 &&
+        extraEventCols.length > 1
+      ) {
+        const baseKeySql = baseKeyCols.map(quoteIdent).join(", ");
+        const varInner = extraEventCols
+          .map((c, idx) => {
+            const q = quoteIdent(c);
+            return `(MIN(${q}) IS DISTINCT FROM MAX(${q}) OR (COUNT(${q}) > 0 AND COUNT(${q}) < COUNT(*))) AS v_${idx}`;
+          })
+          .join(", ");
+        const varCounts = extraEventCols
+          .map(
+            (_, idx) => `COUNT(*) FILTER (WHERE v_${idx})::BIGINT AS cnt_${idx}`,
+          )
+          .join(", ");
+        const keyProbeRes = await all<Record<string, unknown>>(
+          conn,
+          `SELECT COUNT(*)::BIGINT AS base_distinct, ${varCounts}
+           FROM (
+             SELECT ${varInner}
+             FROM _v2_event_groups
+             GROUP BY ${baseKeySql}
+           )`,
+        );
+        const kp = keyProbeRes[0] || {};
+        if (toInt(kp.base_distinct) === totalEventGroups) {
+          minimalEventJoinCols = baseKeyCols;
+        } else {
+          const rankedExtra = extraEventCols
+            .map((c, idx) => ({ col: c, cnt: toInt(kp[`cnt_${idx}`]) }))
+            .filter((e) => e.cnt > 0)
+            .sort((a, b) => b.cnt - a.cnt);
+          const candidateKey = [...baseKeyCols];
+          for (const { col } of rankedExtra) {
+            candidateKey.push(col);
+            if (candidateKey.length >= rawEventColumns.length) {
+              minimalEventJoinCols = rawEventColumns;
+              break;
+            }
+            const dRes = await all<{ n: number }>(
+              conn,
+              `SELECT COUNT(*)::BIGINT AS n FROM (SELECT DISTINCT ${candidateKey.map(quoteIdent).join(", ")} FROM _v2_event_groups)`,
+            );
+            if (toInt(dRes[0]?.n) === totalEventGroups) {
+              minimalEventJoinCols = candidateKey;
+              break;
+            }
+          }
+        }
+      }
+      if (stage5CacheKey) {
+        const entry = stage5ClassificationCache.get(stage5CacheKey);
+        if (entry) {
+          entry.minimalEventJoinCols = [...minimalEventJoinCols];
+        }
+      }
+    }
+
+    const minJoinPred = minimalEventJoinCols
       .map((c) => `c.${quoteIdent(c)} IS NOT DISTINCT FROM e.${quoteIdent(c)}`)
       .join(" AND ");
-
     const obsSelectFromJoin = observationColumns
       .map((c) => `c.${quoteIdent(c)}`)
       .join(", ");
 
+    // -----------------------------------------------------------------------
+    // Stage 7: Build `_v2_observations` directly by joining ONLY kept
+    // observation rows against `_v2_events` on `minimalEventJoinCols`.
+    // -----------------------------------------------------------------------
     await run(
       conn,
-      `CREATE OR REPLACE TEMP TABLE _v2_joined_rows AS
+      `CREATE OR REPLACE TEMP TABLE _v2_observations AS
        SELECT
          e.event_id,
-         e.replicate_id,
-         ${obsSelectFromJoin ? `${obsSelectFromJoin},` : ""}
-         c.__is_zero_sentinel,
-         c.__has_non_null_val,
-         c.__has_non_zero_val,
-         c.__is_explicit_zero,
-         c.__is_mixed_zero_null,
-         c.__has_positive,
-         c.__has_negative
+         ${obsSelectFromJoin}
        FROM _v2_cleaned c
        INNER JOIN _v2_events e
-         ON ${joinPred}
-       WHERE NOT c.__is_null_sentinel`,
+         ON ${minJoinPred}
+       WHERE NOT c.__is_null_sentinel
+         AND (${obsKeepWhereC})
+       ${isPreviewMode ? "" : `ORDER BY ${obsOrderSql}`}`,
     );
   }
-
-  // Compute sentinel hits per rule (against `_v2_cleaned` so `null`-sentinel rules
-  // also report exact matchedRows and affectedEvents!).
-  const sentinelHits: SentinelRuleHit[] = [];
-  if (config.sentinelRules.length > 0) {
-    for (const rule of config.sentinelRules) {
-      const pred = sentinelRuleToSql(rule, columnTypes);
-      const hitRows = await all<{
-        matched_rows: number;
-        affected_events: number;
-      }>(
-        conn,
-        `SELECT
-           COUNT(*)::BIGINT AS matched_rows,
-           COUNT(DISTINCT (${eventKeyColsSql}))::BIGINT AS affected_events
-         FROM _v2_cleaned
-         WHERE ${pred}`,
-      );
-      sentinelHits.push({
-        ruleId: rule.id,
-        ...(rule.label ? { label: rule.label } : {}),
-        effect: rule.effect,
-        matchedRows: toInt(hitRows[0]?.matched_rows),
-        affectedEvents: toInt(hitRows[0]?.affected_events),
-      });
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // Stage 7: Build `_v2_observations` (omitting `replicate_id`!)
-  // -------------------------------------------------------------------------
-  const obsColsSql = observationColumns.map(quoteIdent).join(", ");
-  // Explicit zero rows can be folded into `surveyed.bin` when within-replicate
-  // aggregation is `sum` (adding 0 does not change the replicate sum). When
-  // `withinReplicateOp === "mean"`, dropping explicit 0 rows in a replicate
-  // that also has positive rows would bias the within-replicate average upward.
-  const canFoldExplicitZeros =
-    subjectColumn !== null && config.withinReplicateOp !== "mean";
-  const obsKeepWhere = canFoldExplicitZeros
-    ? `NOT __is_zero_sentinel AND (__has_non_zero_val OR __is_mixed_zero_null)`
-    : `NOT __is_zero_sentinel AND __has_non_null_val`;
-
-  const obsOrderSql = subjectColumn
-    ? `${quoteIdent(subjectColumn)} ASC NULLS LAST, event_id ASC`
-    : `event_id ASC`;
-
-  await run(
-    conn,
-    `CREATE OR REPLACE TEMP TABLE _v2_observations AS
-     SELECT
-       event_id,
-       ${obsColsSql}
-     FROM _v2_joined_rows
-     WHERE ${obsKeepWhere}
-     ORDER BY ${obsOrderSql}`,
-  );
-
-  // Compute row-accounting stats over `_v2_events`, `_v2_joined_rows`, and `_v2_observations`.
-  const evStats = await all<{
-    event_count: number;
-    replicate_count: number;
-  }>(
-    conn,
-    `SELECT
-       COUNT(*)::BIGINT AS event_count,
-       COUNT(DISTINCT replicate_id)::BIGINT AS replicate_count
-     FROM _v2_events`,
-  );
-  const eventCount = toInt(evStats[0]?.event_count);
-  const replicateCount = toInt(evStats[0]?.replicate_count);
-
-  const rowStats = await all<{
-    retained_rows: number;
-    obs_count: number;
-    folded_zero_rows: number;
-    explicit_zero_rows: number;
-    explicit_null_rows: number;
-    positive_rows: number;
-    negative_rows: number;
-  }>(
-    conn,
-    `SELECT
-       COUNT(*)::BIGINT AS retained_rows,
-       COUNT(*) FILTER (WHERE ${obsKeepWhere})::BIGINT AS obs_count,
-       ${
-         canFoldExplicitZeros
-           ? `COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __is_explicit_zero AND NOT __is_mixed_zero_null)::BIGINT`
-           : `0::BIGINT`
-       } AS folded_zero_rows,
-       COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __is_explicit_zero)::BIGINT AS explicit_zero_rows,
-       COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND NOT __has_non_null_val)::BIGINT AS explicit_null_rows,
-       COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __has_positive)::BIGINT AS positive_rows,
-       COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __has_negative)::BIGINT AS negative_rows
-     FROM _v2_joined_rows`,
-  );
-  const rs = rowStats[0] || {};
-  const retainedRows = toInt(rs.retained_rows);
-  const observationCount = toInt(rs.obs_count);
-  const foldedZeroRows = toInt(rs.folded_zero_rows);
-  const explicitZeroRowCount = toInt(rs.explicit_zero_rows);
-  const explicitNullRowCount = toInt(rs.explicit_null_rows);
-  const positiveRowCount = toInt(rs.positive_rows);
-  const negativeRowCount = toInt(rs.negative_rows);
 
   // -------------------------------------------------------------------------
   // Stage 8: Surveyed matrix tables (when `subjectColumn` is set)
   // -------------------------------------------------------------------------
   let distinctSubjects = 0;
   let nullUnsurveyedPairs = 0;
+  let hasSurveyedPairsTable = false;
 
   if (subjectColumn !== null) {
     const qSubj = quoteIdent(subjectColumn);
+    const minJoinPred = minimalEventJoinCols
+      .map((c) => `c.${quoteIdent(c)} IS NOT DISTINCT FROM e.${quoteIdent(c)}`)
+      .join(" AND ");
+    const noExcludedEvents =
+      abortedEvents === 0 && allNullExcludedEvents === 0;
+    const keptRowsFromSql = noExcludedEvents
+      ? `_v2_cleaned c`
+      : `_v2_cleaned c INNER JOIN _v2_events e ON ${minJoinPred}`;
+
+    // Build `_v2_subject_stats` once to power `_v2_subjects`, `unknownSubjects`
+    // (taxon check), and sentinel-candidate detection without re-scanning all rows.
+    await run(
+      conn,
+      `CREATE OR REPLACE TEMP TABLE _v2_subject_stats AS
+       SELECT
+         CAST(c.${qSubj} AS VARCHAR) AS subject,
+         COUNT(*)::BIGINT AS row_cnt,
+         COUNT(*) FILTER (WHERE NOT c.__has_non_zero_val)::BIGINT AS zero_or_null_cnt
+       FROM ${keptRowsFromSql}
+       WHERE NOT c.__is_null_sentinel
+         AND NOT c.__is_zero_sentinel
+         AND c.${qSubj} IS NOT NULL
+         AND TRIM(CAST(c.${qSubj} AS VARCHAR)) <> ''
+       GROUP BY 1
+       ORDER BY 1`,
+    );
+
     await run(
       conn,
       `CREATE OR REPLACE TEMP TABLE _v2_subjects AS
-       SELECT DISTINCT CAST(${qSubj} AS VARCHAR) AS subject
-       FROM _v2_joined_rows
-       WHERE NOT __is_zero_sentinel
-         AND ${qSubj} IS NOT NULL
-         AND TRIM(CAST(${qSubj} AS VARCHAR)) <> ''
-       ORDER BY subject`,
+       SELECT subject FROM _v2_subject_stats ORDER BY subject`,
     );
     const subjCntRes = await all<{ cnt: number }>(
       conn,
@@ -1355,14 +1728,16 @@ export async function buildV2SourcePipeline(
         conn,
         `CREATE OR REPLACE TEMP TABLE _v2_explicit_null_only_pairs AS
          SELECT
-           CAST(${qSubj} AS VARCHAR) AS subject,
-           event_id
-         FROM _v2_joined_rows
-         WHERE NOT __is_zero_sentinel
-           AND ${qSubj} IS NOT NULL
-           AND TRIM(CAST(${qSubj} AS VARCHAR)) <> ''
+           CAST(c.${qSubj} AS VARCHAR) AS subject,
+           e.event_id
+         FROM _v2_cleaned c
+         INNER JOIN _v2_events e ON ${minJoinPred}
+         WHERE NOT c.__is_null_sentinel
+           AND NOT c.__is_zero_sentinel
+           AND c.${qSubj} IS NOT NULL
+           AND TRIM(CAST(c.${qSubj} AS VARCHAR)) <> ''
          GROUP BY 1, 2
-         HAVING NOT BOOL_OR(__has_non_null_val)`,
+         HAVING NOT BOOL_OR(c.__has_non_null_val)`,
       );
       const nullPairsRes = await all<{ cnt: number }>(
         conn,
@@ -1372,25 +1747,23 @@ export async function buildV2SourcePipeline(
     }
 
     if (config.zeroPopulationMode === "filtered_subjects_only") {
-      await run(
-        conn,
-        `CREATE OR REPLACE TEMP TABLE _v2_surveyed_pairs AS
-         SELECT DISTINCT
-           CAST(${qSubj} AS VARCHAR) AS subject,
-           event_id
-         FROM _v2_joined_rows
-         WHERE NOT __is_zero_sentinel
-           AND __has_non_null_val
-           AND ${qSubj} IS NOT NULL
-           AND TRIM(CAST(${qSubj} AS VARCHAR)) <> ''`,
-      );
-      await run(
-        conn,
-        `CREATE OR REPLACE TEMP TABLE _v2_any_subject_events AS
-         SELECT DISTINCT event_id FROM _v2_surveyed_pairs
-         UNION
-         SELECT DISTINCT event_id FROM _v2_joined_rows WHERE __is_zero_sentinel`,
-      );
+      if (!isPreviewMode) {
+        await run(
+          conn,
+          `CREATE OR REPLACE TEMP TABLE _v2_surveyed_pairs AS
+           SELECT DISTINCT
+             CAST(c.${qSubj} AS VARCHAR) AS subject,
+             e.event_id
+           FROM _v2_cleaned c
+           INNER JOIN _v2_events e ON ${minJoinPred}
+           WHERE NOT c.__is_null_sentinel
+             AND NOT c.__is_zero_sentinel
+             AND c.__has_non_null_val
+             AND c.${qSubj} IS NOT NULL
+             AND TRIM(CAST(c.${qSubj} AS VARCHAR)) <> ''`,
+        );
+        hasSurveyedPairsTable = true;
+      }
     } else {
       // `any_missing_subjects`: every valid event in `_v2_events` is in `_any_subject`.
       await run(
@@ -1418,6 +1791,9 @@ export async function buildV2SourcePipeline(
     withinEventVaryingSurveyColumns,
     missingConfiguredColumns,
     exclusionTypeMismatches,
+    minimalEventJoinCols,
+    hasSurveyedPairsTable,
+    hasWhenMapTable,
     stats: {
       sourceRows,
       retainedRows,
@@ -1433,6 +1809,7 @@ export async function buildV2SourcePipeline(
       foldedZeroRows,
       nullUnsurveyedPairs,
       allNullExcludedEvents,
+      abortedEvents,
       explicitZeroRowCount,
       explicitNullRowCount,
       positiveRowCount,
@@ -1688,41 +2065,52 @@ export async function computeAuthoringCoverageSummary(
       await run(conn, `INSERT INTO _v2_overlay_sites VALUES ${valuesSql}`);
     }
 
-    const unmatchedSummary = await all<{
-      distinct_cnt: number;
+    const unmatchedRows = await all<{
+      key: string;
       row_cnt: number;
+      distinct_cnt: number;
+      total_rows: number;
     }>(
       conn,
-      `SELECT
-         COUNT(DISTINCT CAST(c.${qJoin} AS VARCHAR))::BIGINT AS distinct_cnt,
-         COUNT(*)::BIGINT AS row_cnt
-       FROM _v2_unexcluded c
-       LEFT JOIN _v2_overlay_sites o
-         ON CAST(c.${qJoin} AS VARCHAR) = o.join_key
-       WHERE c.${qJoin} IS NULL OR o.join_key IS NULL`,
-    );
-    const uDistinct = toInt(unmatchedSummary[0]?.distinct_cnt);
-    const uRows = toInt(unmatchedSummary[0]?.row_cnt);
-    let samples: FunnelUnmatchedKeySample[] = [];
-    if (uRows > 0) {
-      const sampleRows = await all<{ key: string; row_cnt: number }>(
-        conn,
-        `SELECT
-           COALESCE(CAST(c.${qJoin} AS VARCHAR), '(null)') AS key,
+      `WITH unk_raw AS (
+         SELECT
+           CAST(c.${qJoin} AS VARCHAR) AS raw_key,
            COUNT(*)::BIGINT AS row_cnt
          FROM _v2_unexcluded c
          LEFT JOIN _v2_overlay_sites o
            ON CAST(c.${qJoin} AS VARCHAR) = o.join_key
          WHERE c.${qJoin} IS NULL OR o.join_key IS NULL
          GROUP BY 1
-         ORDER BY row_cnt DESC, key ASC
-         LIMIT 50`,
-      );
-      samples = sampleRows.map((r) => ({
-        key: String(r.key),
-        rowCount: toInt(r.row_cnt),
-      }));
-    }
+       ),
+       unk_labeled AS (
+         SELECT
+           COALESCE(raw_key, '(null)') AS key,
+           SUM(row_cnt)::BIGINT AS row_cnt
+         FROM unk_raw
+         GROUP BY 1
+       ),
+       unk_totals AS (
+         SELECT
+           COUNT(raw_key)::BIGINT AS distinct_cnt,
+           COALESCE(SUM(row_cnt), 0)::BIGINT AS total_rows
+         FROM unk_raw
+       )
+       SELECT
+         l.key,
+         l.row_cnt,
+         t.distinct_cnt,
+         t.total_rows
+       FROM unk_labeled l
+       CROSS JOIN unk_totals t
+       ORDER BY l.row_cnt DESC, l.key ASC
+       LIMIT 50`,
+    );
+    const uDistinct = toInt(unmatchedRows[0]?.distinct_cnt);
+    const uRows = toInt(unmatchedRows[0]?.total_rows);
+    const samples: FunnelUnmatchedKeySample[] = unmatchedRows.map((r) => ({
+      key: String(r.key),
+      rowCount: toInt(r.row_cnt),
+    }));
     unknownJoinFeatures = {
       distinctCount: uDistinct,
       rowCount: uRows,
@@ -1741,66 +2129,57 @@ export async function computeAuthoringCoverageSummary(
   };
 
   if (taxonSourcePath && ctx.subjectColumn) {
-    const qSubj = quoteIdent(ctx.subjectColumn);
     const escapedTaxon = escapePath(taxonSourcePath);
-    const unkSummary = await all<{
-      distinct_cnt: number;
+    const unkSubjRows = await all<{
+      key: string;
       row_cnt: number;
+      distinct_cnt: number;
+      total_rows: number;
     }>(
       conn,
       `WITH taxon_codes AS (
          SELECT DISTINCT CAST(code AS VARCHAR) AS code
          FROM read_parquet('${escapedTaxon}')
          WHERE code IS NOT NULL
-       )
-       SELECT
-         COUNT(DISTINCT CAST(r.${qSubj} AS VARCHAR))::BIGINT AS distinct_cnt,
-         COUNT(*)::BIGINT AS row_cnt
-       FROM _v2_joined_rows r
-       LEFT JOIN taxon_codes t
-         ON CAST(r.${qSubj} AS VARCHAR) = t.code
-       WHERE NOT r.__is_zero_sentinel
-         AND r.${qSubj} IS NOT NULL
-         AND TRIM(CAST(r.${qSubj} AS VARCHAR)) <> ''
-         AND t.code IS NULL`,
-    );
-    const uSubjDistinct = toInt(unkSummary[0]?.distinct_cnt);
-    const uSubjRows = toInt(unkSummary[0]?.row_cnt);
-    let samples: FunnelUnmatchedKeySample[] = [];
-    if (uSubjRows > 0) {
-      const sampleRows = await all<{ key: string; row_cnt: number }>(
-        conn,
-        `WITH taxon_codes AS (
-           SELECT DISTINCT CAST(code AS VARCHAR) AS code
-           FROM read_parquet('${escapedTaxon}')
-           WHERE code IS NOT NULL
-         )
+       ),
+       unk AS (
+         SELECT s.subject AS key, s.row_cnt
+         FROM _v2_subject_stats s
+         LEFT JOIN taxon_codes t ON s.subject = t.code
+         WHERE t.code IS NULL
+       ),
+       totals AS (
          SELECT
-           CAST(r.${qSubj} AS VARCHAR) AS key,
-           COUNT(*)::BIGINT AS row_cnt
-         FROM _v2_joined_rows r
-         LEFT JOIN taxon_codes t
-           ON CAST(r.${qSubj} AS VARCHAR) = t.code
-         WHERE NOT r.__is_zero_sentinel
-           AND r.${qSubj} IS NOT NULL
-           AND TRIM(CAST(r.${qSubj} AS VARCHAR)) <> ''
-           AND t.code IS NULL
-         GROUP BY 1
-         ORDER BY row_cnt DESC, key ASC
-         LIMIT 50`,
-      );
-      samples = sampleRows.map((r) => ({
-        key: String(r.key),
-        rowCount: toInt(r.row_cnt),
-      }));
-    }
+           COUNT(*)::BIGINT AS distinct_cnt,
+           COALESCE(SUM(row_cnt), 0)::BIGINT AS total_rows
+         FROM unk
+       )
+       SELECT u.key, u.row_cnt, t.distinct_cnt, t.total_rows
+       FROM unk u
+       CROSS JOIN totals t
+       ORDER BY u.row_cnt DESC, u.key ASC
+       LIMIT 50`,
+    );
     unknownSubjects = {
       taxonSourcePresent: true,
-      distinctCount: uSubjDistinct,
-      rowCount: uSubjRows,
-      samples,
+      distinctCount: toInt(unkSubjRows[0]?.distinct_cnt),
+      rowCount: toInt(unkSubjRows[0]?.total_rows),
+      samples: unkSubjRows.map((r) => ({
+        key: String(r.key),
+        rowCount: toInt(r.row_cnt),
+      })),
     };
   }
+
+  // Materialize `_v2_obs_per_ev` once (reused by timeline, site totals,
+  // site x time matrix, and replicate quantiles).
+  await run(
+    conn,
+    `CREATE OR REPLACE TEMP TABLE _v2_obs_per_ev AS
+     SELECT event_id, COUNT(*)::BIGINT AS obs_cnt
+     FROM _v2_observations
+     GROUP BY 1`,
+  );
 
   // -------------------------------------------------------------------------
   // 3. Dense, gap-preserving calendar timeline
@@ -1875,19 +2254,14 @@ export async function computeAuthoringCoverageSummary(
       obs_cnt: number;
     }>(
       conn,
-      `WITH obs_per_ev AS (
-         SELECT event_id, COUNT(*)::BIGINT AS obs_cnt
-         FROM _v2_observations
-         GROUP BY 1
-       )
-       SELECT
+      `SELECT
          ep.period_idx,
          COUNT(*)::BIGINT AS event_cnt,
          COUNT(DISTINCT ep.replicate_id)::BIGINT AS rep_cnt,
          COUNT(DISTINCT ep.join_key)::BIGINT AS site_cnt,
          COALESCE(SUM(o.obs_cnt), 0)::BIGINT AS obs_cnt
        FROM _v2_event_periods ep
-       LEFT JOIN obs_per_ev o ON ep.event_id = o.event_id
+       LEFT JOIN _v2_obs_per_ev o ON ep.event_id = o.event_id
        GROUP BY 1`,
     );
     const aggByPeriod = new Map<
@@ -1958,18 +2332,13 @@ export async function computeAuthoringCoverageSummary(
     total_obs: number;
   }>(
     conn,
-    `WITH obs_per_ev AS (
-       SELECT event_id, COUNT(*)::BIGINT AS obs_cnt
-       FROM _v2_observations
-       GROUP BY 1
-     )
-     SELECT
+    `SELECT
        CAST(e.${qJoin} AS VARCHAR) AS join_key,
        COUNT(DISTINCT e.replicate_id)::BIGINT AS total_reps,
        COUNT(*)::BIGINT AS total_events,
        COALESCE(SUM(o.obs_cnt), 0)::BIGINT AS total_obs
      FROM _v2_events e
-     LEFT JOIN obs_per_ev o ON e.event_id = o.event_id
+     LEFT JOIN _v2_obs_per_ev o ON e.event_id = o.event_id
      WHERE e.${qJoin} IS NOT NULL
      GROUP BY 1`,
   );
@@ -2067,8 +2436,138 @@ export async function computeAuthoringCoverageSummary(
   const dimensionIndexByVal = new Map<string, number>();
   const cells: SiteMatrixCell[] = [];
 
+  const hasCalendarPeriods = minStart !== null && maxStart !== null;
+  const noExcludedEvents =
+    ctx.stats.abortedEvents === 0 && ctx.stats.allNullExcludedEvents === 0;
+  const minJoinPred = ctx.minimalEventJoinCols
+    .map((c) => `c.${quoteIdent(c)} IS NOT DISTINCT FROM e.${quoteIdent(c)}`)
+    .join(" AND ");
+
+  const buildSubjPerCellCte = async (dimCol: string | null): Promise<string> => {
+    if (
+      !ctx.subjectColumn ||
+      ctx.config.zeroPopulationMode !== "filtered_subjects_only"
+    ) {
+      return "";
+    }
+    const qSubj = quoteIdent(ctx.subjectColumn);
+    if (ctx.hasSurveyedPairsTable) {
+      if (dimCol) {
+        return `subj_per_cell AS (
+         SELECT
+           d.join_key,
+           d.period_idx,
+           d.dim_val,
+           COUNT(DISTINCT sp.subject)::BIGINT AS subj_cnt
+         FROM ep_dim d
+         INNER JOIN _v2_surveyed_pairs sp ON d.event_id = sp.event_id
+         GROUP BY 1, 2, 3
+       )`;
+      }
+      return `subj_per_cell AS (
+         SELECT
+           ep.join_key,
+           ep.period_idx,
+           COUNT(DISTINCT sp.subject)::BIGINT AS subj_cnt
+         FROM _v2_event_periods ep
+         INNER JOIN _v2_surveyed_pairs sp ON ep.event_id = sp.event_id
+         WHERE ep.join_key IS NOT NULL
+         GROUP BY 1, 2
+       )`;
+    }
+
+    // Preview mode (no materialized `_v2_surveyed_pairs`): when no events were
+    // excluded, read directly from `_v2_cleaned` (+ tiny `_v2_when_periods`)
+    // instead of joining 15M rows onto `_v2_events`.
+    if (noExcludedEvents) {
+      let periodJoinSql = "";
+      let periodExpr = "0::INTEGER";
+      if (hasCalendarPeriods && ctx.hasWhenMapTable) {
+        const tempColsSql = ctx.temporalSourceColumns.map(quoteIdent).join(", ");
+        await run(
+          conn,
+          `CREATE OR REPLACE TEMP TABLE _v2_when_periods AS
+           SELECT
+             wm.${quoteIdent(WHEN_START_COLUMN)},
+             wm.${quoteIdent(WHEN_END_COLUMN)},
+             ${ctx.temporalSourceColumns.map((c) => `wm.${quoteIdent(c)}`).join(", ")},
+             p.period_idx
+           FROM _v2_when_map wm
+           INNER JOIN _v2_periods p
+             ON wm.${quoteIdent(WHEN_START_COLUMN)} >= p.start_sec
+            AND wm.${quoteIdent(WHEN_START_COLUMN)} < p.end_sec`,
+        );
+        const wpJoinOn = ctx.temporalSourceColumns
+          .map((c) => `c.${quoteIdent(c)} IS NOT DISTINCT FROM wp.${quoteIdent(c)}`)
+          .join(" AND ");
+        periodJoinSql = `INNER JOIN _v2_when_periods wp ON ${wpJoinOn}`;
+        periodExpr = `wp.period_idx`;
+        void tempColsSql;
+      }
+      const dimExpr = dimCol
+        ? dimCol === WHEN_START_COLUMN || dimCol === WHEN_END_COLUMN
+          ? `COALESCE(CAST(${hasCalendarPeriods && ctx.hasWhenMapTable ? "wp" : "c"}.${quoteIdent(dimCol)} AS VARCHAR), '(null)')`
+          : `COALESCE(CAST(c.${quoteIdent(dimCol)} AS VARCHAR), '(null)')`
+        : null;
+      return `subj_per_cell AS (
+         SELECT
+           CAST(c.${qJoin} AS VARCHAR) AS join_key,
+           ${periodExpr} AS period_idx,
+           ${dimExpr ? `${dimExpr} AS dim_val,` : ""}
+           COUNT(DISTINCT CAST(c.${qSubj} AS VARCHAR))::BIGINT AS subj_cnt
+         FROM _v2_cleaned c
+         ${periodJoinSql}
+         WHERE NOT c.__is_null_sentinel
+           AND NOT c.__is_zero_sentinel
+           AND c.__has_non_null_val
+           AND c.${qJoin} IS NOT NULL
+           AND c.${qSubj} IS NOT NULL
+           AND TRIM(CAST(c.${qSubj} AS VARCHAR)) <> ''
+         GROUP BY 1, 2${dimExpr ? ", 3" : ""}
+       )`;
+    }
+
+    // Fallback when events were excluded: stream-join `_v2_cleaned` against `_v2_events`
+    // on `minimalEventJoinCols` without materializing `_v2_surveyed_pairs`.
+    if (dimCol) {
+      return `subj_per_cell AS (
+         SELECT
+           d.join_key,
+           d.period_idx,
+           d.dim_val,
+           COUNT(DISTINCT CAST(c.${qSubj} AS VARCHAR))::BIGINT AS subj_cnt
+         FROM _v2_cleaned c
+         INNER JOIN _v2_events e ON ${minJoinPred}
+         INNER JOIN ep_dim d ON e.event_id = d.event_id
+         WHERE NOT c.__is_null_sentinel
+           AND NOT c.__is_zero_sentinel
+           AND c.__has_non_null_val
+           AND c.${qSubj} IS NOT NULL
+           AND TRIM(CAST(c.${qSubj} AS VARCHAR)) <> ''
+         GROUP BY 1, 2, 3
+       )`;
+    }
+    return `subj_per_cell AS (
+         SELECT
+           ep.join_key,
+           ep.period_idx,
+           COUNT(DISTINCT CAST(c.${qSubj} AS VARCHAR))::BIGINT AS subj_cnt
+         FROM _v2_cleaned c
+         INNER JOIN _v2_events e ON ${minJoinPred}
+         INNER JOIN _v2_event_periods ep ON e.event_id = ep.event_id
+         WHERE NOT c.__is_null_sentinel
+           AND NOT c.__is_zero_sentinel
+           AND c.__has_non_null_val
+           AND ep.join_key IS NOT NULL
+           AND c.${qSubj} IS NOT NULL
+           AND TRIM(CAST(c.${qSubj} AS VARCHAR)) <> ''
+         GROUP BY 1, 2
+       )`;
+  };
+
   if (validDimCol) {
     const qDim = quoteIdent(validDimCol);
+    const subjCte = await buildSubjPerCellCte(validDimCol);
     const cellRows = await all<{
       join_key: string;
       period_idx: number;
@@ -2079,12 +2578,7 @@ export async function computeAuthoringCoverageSummary(
       subj_cnt: number;
     }>(
       conn,
-      `WITH obs_per_ev AS (
-         SELECT event_id, COUNT(*)::BIGINT AS obs_cnt
-         FROM _v2_observations
-         GROUP BY 1
-       ),
-       ep_dim AS (
+      `WITH ep_dim AS (
          SELECT
            ep.event_id,
            ep.replicate_id,
@@ -2094,21 +2588,7 @@ export async function computeAuthoringCoverageSummary(
          FROM _v2_event_periods ep
          INNER JOIN _v2_events e ON ep.event_id = e.event_id
          WHERE ep.join_key IS NOT NULL
-       )${
-         ctx.subjectColumn && ctx.config.zeroPopulationMode === "filtered_subjects_only"
-           ? `,
-       subj_per_cell AS (
-         SELECT
-           d.join_key,
-           d.period_idx,
-           d.dim_val,
-           COUNT(DISTINCT sp.subject)::BIGINT AS subj_cnt
-         FROM ep_dim d
-         INNER JOIN _v2_surveyed_pairs sp ON d.event_id = sp.event_id
-         GROUP BY 1, 2, 3
-       )`
-           : ""
-       }
+       )${subjCte ? `,\n       ${subjCte}` : ""}
        SELECT
          d.join_key,
          d.period_idx,
@@ -2117,14 +2597,14 @@ export async function computeAuthoringCoverageSummary(
          COUNT(*)::BIGINT AS event_cnt,
          COALESCE(SUM(o.obs_cnt), 0)::BIGINT AS obs_cnt,
          ${
-           ctx.subjectColumn && ctx.config.zeroPopulationMode === "filtered_subjects_only"
+           subjCte
              ? `COALESCE(MAX(sc.subj_cnt), 0)::BIGINT AS subj_cnt`
              : `${ctx.stats.distinctSubjects}::BIGINT AS subj_cnt`
          }
        FROM ep_dim d
-       LEFT JOIN obs_per_ev o ON d.event_id = o.event_id
+       LEFT JOIN _v2_obs_per_ev o ON d.event_id = o.event_id
        ${
-         ctx.subjectColumn && ctx.config.zeroPopulationMode === "filtered_subjects_only"
+         subjCte
            ? `LEFT JOIN subj_per_cell sc
                 ON d.join_key = sc.join_key
                AND d.period_idx = sc.period_idx
@@ -2155,6 +2635,7 @@ export async function computeAuthoringCoverageSummary(
       ]);
     }
   } else {
+    const subjCte = await buildSubjPerCellCte(null);
     const cellRows = await all<{
       join_key: string;
       period_idx: number;
@@ -2164,40 +2645,21 @@ export async function computeAuthoringCoverageSummary(
       subj_cnt: number;
     }>(
       conn,
-      `WITH obs_per_ev AS (
-         SELECT event_id, COUNT(*)::BIGINT AS obs_cnt
-         FROM _v2_observations
-         GROUP BY 1
-       )${
-         ctx.subjectColumn && ctx.config.zeroPopulationMode === "filtered_subjects_only"
-           ? `,
-       subj_per_cell AS (
-         SELECT
-           ep.join_key,
-           ep.period_idx,
-           COUNT(DISTINCT sp.subject)::BIGINT AS subj_cnt
-         FROM _v2_event_periods ep
-         INNER JOIN _v2_surveyed_pairs sp ON ep.event_id = sp.event_id
-         WHERE ep.join_key IS NOT NULL
-         GROUP BY 1, 2
-       )`
-           : ""
-       }
-       SELECT
+      `${subjCte ? `WITH ${subjCte}\n       ` : ""}SELECT
          ep.join_key,
          ep.period_idx,
          COUNT(DISTINCT ep.replicate_id)::BIGINT AS rep_cnt,
          COUNT(*)::BIGINT AS event_cnt,
          COALESCE(SUM(o.obs_cnt), 0)::BIGINT AS obs_cnt,
          ${
-           ctx.subjectColumn && ctx.config.zeroPopulationMode === "filtered_subjects_only"
+           subjCte
              ? `COALESCE(MAX(sc.subj_cnt), 0)::BIGINT AS subj_cnt`
              : `${ctx.stats.distinctSubjects}::BIGINT AS subj_cnt`
          }
        FROM _v2_event_periods ep
-       LEFT JOIN obs_per_ev o ON ep.event_id = o.event_id
+       LEFT JOIN _v2_obs_per_ev o ON ep.event_id = o.event_id
        ${
-         ctx.subjectColumn && ctx.config.zeroPopulationMode === "filtered_subjects_only"
+         subjCte
            ? `LEFT JOIN subj_per_cell sc
                 ON ep.join_key = sc.join_key
                AND ep.period_idx = sc.period_idx`
@@ -2247,18 +2709,13 @@ export async function computeAuthoringCoverageSummary(
     obs_max: number;
   }>(
     conn,
-    `WITH obs_per_ev AS (
-       SELECT event_id, COUNT(*)::BIGINT AS obs_cnt
-       FROM _v2_observations
-       GROUP BY 1
-     ),
-     per_rep AS (
+    `WITH per_rep AS (
        SELECT
          e.replicate_id,
          COUNT(*)::BIGINT AS ev_cnt,
          COALESCE(SUM(o.obs_cnt), 0)::BIGINT AS obs_cnt
        FROM _v2_events e
-       LEFT JOIN obs_per_ev o ON e.event_id = o.event_id
+       LEFT JOIN _v2_obs_per_ev o ON e.event_id = o.event_id
        GROUP BY 1
      )
      SELECT
@@ -2452,34 +2909,77 @@ export async function computeAuthoringCoverageSummary(
     const allEntries: AuthoringSubjectCoverageEntry[] = [];
 
     if (ctx.config.zeroPopulationMode === "filtered_subjects_only") {
+      // Map distinct site strings to compact 32-bit integers once over the small
+      // `_v2_events` table (preserving NULL when `joinColumn` is NULL so
+      // `COUNT(DISTINCT __ev_site_id)` matches `COUNT(DISTINCT CAST(site AS VARCHAR))`).
+      const siteIdExpr = `CASE WHEN e.${qJoin} IS NULL THEN NULL ELSE DENSE_RANK() OVER (ORDER BY CAST(e.${qJoin} AS VARCHAR))::INTEGER END`;
+      const survRowsSql = ctx.hasSurveyedPairsTable
+        ? `WITH ev_meta AS (
+             SELECT
+               e.event_id,
+               ${siteIdExpr} AS __ev_site_id
+               ${hasCoords ? `, ${coordExpr} AS __ev_coord` : ""}
+             FROM _v2_events e
+             ${hasCoords ? `LEFT JOIN _v2_overlay_sites os ON CAST(e.${qJoin} AS VARCHAR) = os.join_key` : ""}
+           )
+           SELECT
+             s.subject,
+             COALESCE(sp.surv_events, 0)::BIGINT AS surv_events,
+             COALESCE(sp.surv_sites, 0)::BIGINT AS surv_sites,
+             sp.surv_min_coord,
+             sp.surv_max_coord
+           FROM _v2_subjects s
+           LEFT JOIN (
+             SELECT
+               p.subject,
+               COUNT(*)::BIGINT AS surv_events,
+               COUNT(DISTINCT em.__ev_site_id)::BIGINT AS surv_sites,
+               ${hasCoords ? `MIN(em.__ev_coord)::DOUBLE` : `NULL::DOUBLE`} AS surv_min_coord,
+               ${hasCoords ? `MAX(em.__ev_coord)::DOUBLE` : `NULL::DOUBLE`} AS surv_max_coord
+             FROM _v2_surveyed_pairs p
+             INNER JOIN ev_meta em ON p.event_id = em.event_id
+             GROUP BY 1
+           ) sp ON s.subject = sp.subject`
+        : `WITH ev_meta AS (
+             SELECT
+               e.event_id,
+               ${siteIdExpr} AS __ev_site_id,
+               ${ctx.minimalEventJoinCols.map((c) => `e.${quoteIdent(c)}`).join(", ")}
+               ${hasCoords ? `, ${coordExpr} AS __ev_coord` : ""}
+             FROM _v2_events e
+             ${hasCoords ? `LEFT JOIN _v2_overlay_sites os ON CAST(e.${qJoin} AS VARCHAR) = os.join_key` : ""}
+           )
+           SELECT
+             s.subject,
+             COALESCE(sp.surv_events, 0)::BIGINT AS surv_events,
+             COALESCE(sp.surv_sites, 0)::BIGINT AS surv_sites,
+             sp.surv_min_coord,
+             sp.surv_max_coord
+           FROM _v2_subjects s
+           LEFT JOIN (
+             SELECT
+               CAST(c.${qSubj} AS VARCHAR) AS subject,
+               COUNT(DISTINCT e.event_id)::BIGINT AS surv_events,
+               COUNT(DISTINCT e.__ev_site_id)::BIGINT AS surv_sites,
+               ${hasCoords ? `MIN(e.__ev_coord)::DOUBLE` : `NULL::DOUBLE`} AS surv_min_coord,
+               ${hasCoords ? `MAX(e.__ev_coord)::DOUBLE` : `NULL::DOUBLE`} AS surv_max_coord
+             FROM _v2_cleaned c
+             INNER JOIN ev_meta e ON ${minJoinPred}
+             WHERE NOT c.__is_null_sentinel
+               AND NOT c.__is_zero_sentinel
+               AND c.__has_non_null_val
+               AND c.${qSubj} IS NOT NULL
+               AND TRIM(CAST(c.${qSubj} AS VARCHAR)) <> ''
+             GROUP BY 1
+           ) sp ON s.subject = sp.subject`;
+
       const survRows = await all<{
         subject: string;
         surv_events: number;
         surv_sites: number;
         surv_min_coord: number | null;
         surv_max_coord: number | null;
-      }>(
-        conn,
-        `SELECT
-           s.subject,
-           COALESCE(sp.surv_events, 0)::BIGINT AS surv_events,
-           COALESCE(sp.surv_sites, 0)::BIGINT AS surv_sites,
-           sp.surv_min_coord,
-           sp.surv_max_coord
-         FROM _v2_subjects s
-         LEFT JOIN (
-           SELECT
-             p.subject,
-             COUNT(*)::BIGINT AS surv_events,
-             COUNT(DISTINCT CAST(e.${qJoin} AS VARCHAR))::BIGINT AS surv_sites,
-             ${hasCoords ? `MIN(${coordExpr})::DOUBLE` : `NULL::DOUBLE`} AS surv_min_coord,
-             ${hasCoords ? `MAX(${coordExpr})::DOUBLE` : `NULL::DOUBLE`} AS surv_max_coord
-           FROM _v2_surveyed_pairs p
-           INNER JOIN _v2_events e ON p.event_id = e.event_id
-           ${hasCoords ? `LEFT JOIN _v2_overlay_sites os ON CAST(e.${qJoin} AS VARCHAR) = os.join_key` : ""}
-           GROUP BY 1
-         ) sp ON s.subject = sp.subject`,
-      );
+      }>(conn, survRowsSql);
 
       for (const r of survRows) {
         const subject = String(r.subject);
@@ -2630,16 +3130,13 @@ export async function computeAuthoringCoverageSummary(
     }>(
       conn,
       `SELECT
-         CAST(${qSubj} AS VARCHAR) AS val,
-         COUNT(*)::BIGINT AS row_cnt,
-         COUNT(*) FILTER (WHERE NOT __has_non_zero_val)::BIGINT AS zero_or_null_cnt
-       FROM _v2_joined_rows
-       WHERE NOT __is_zero_sentinel
-         AND ${qSubj} IS NOT NULL
-         AND TRIM(CAST(${qSubj} AS VARCHAR)) <> ''
-       GROUP BY 1
-       HAVING (COUNT(*) FILTER (WHERE NOT __has_non_zero_val)::DOUBLE / COUNT(*)::DOUBLE) >= 0.5
-       ORDER BY row_cnt DESC`,
+         subject AS val,
+         row_cnt,
+         zero_or_null_cnt
+       FROM _v2_subject_stats
+       WHERE row_cnt > 0
+         AND (zero_or_null_cnt::DOUBLE / row_cnt::DOUBLE) >= 0.5
+       ORDER BY row_cnt DESC, subject ASC`,
     );
 
     const matchedCandidates: Array<{

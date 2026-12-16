@@ -309,7 +309,7 @@ export default function SamplingUnitsSection({
               ))}
             </div>
           )}
-          <p className={`${helpTextClassName} max-w-3xl`}>
+          <p className={helpTextClassName}>
             {t(
               "This changes what filtering does. When a map user filters on a column selected here, {{units}} with no matching rows still count as 0. Filtering on any other column removes the {{units}} that do not match, so they no longer count toward the average.",
               { units }

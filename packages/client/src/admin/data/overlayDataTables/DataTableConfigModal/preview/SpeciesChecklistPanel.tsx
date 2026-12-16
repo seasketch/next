@@ -196,7 +196,7 @@ export default function SpeciesChecklistPanel({
 
   return (
     <div className="space-y-3">
-      <div className="max-w-3xl">
+      <div>
         <h4 className="text-sm font-semibold text-gray-900">
           {t("Species in this table")}
         </h4>
@@ -208,7 +208,7 @@ export default function SpeciesChecklistPanel({
         {surveysDifferFromUnits && (
           <p className="mt-1 text-sm text-gray-500">
             {t(
-              "Percentages here are of the {{events}} observation records in the file rather than its {{replicates}} {{units}}, because some columns change value within a {{unit}}. See the Sampling Units and Calculation Settings tab.",
+              "Percentages here are of the {{events}} observation records in the file rather than its {{replicates}} {{units}}, because some columns change value within a {{unit}}. See the Calculation Settings tab.",
               {
                 events: formatCount(funnel.events),
                 replicates: formatCount(funnel.replicates),

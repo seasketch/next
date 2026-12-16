@@ -14,6 +14,10 @@ import {
 import { all, run, withDuckDb } from "../duckDb";
 import { handleAuthoringCoverage } from "./authoringCoverage";
 import { compileV2ToDirectory } from "./compileV2";
+import {
+  buildV2SourcePipeline,
+  computeAuthoringCoverageSummary,
+} from "./sourcePipeline";
 import { buildTaxonSourceParquet } from "./taxonSource";
 
 async function writeParquetFromCsv(
@@ -956,6 +960,143 @@ describe("Data Tables v2 DuckDB sourcePipeline, authoringCoverage & compileV2", 
         new Set(missing.details?.columns as string[]),
         new Set(["Amount", "Sex_Age", "Transect", "Size_bin_cm"]),
       );
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("matches compile mode bit-for-bit when running in preview mode (with and without excluded events and dimension split)", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const parquetPath = path.join(tmp.name, "parity.parquet");
+      const csv = [
+        "site,survey_year,transect,campus,species,count,notes",
+        "S1,2020,T1,UCSB,SP_A,5,ok",
+        "S1,2020,T1,UCSB,SP_B,0,",
+        "S1,2020,T2,UCSB,NO_ORG,0,empty",
+        "S1,2021,T1,UCSC,SP_A,0,",
+        "S1,2021,T1,UCSC,SP_B,3,",
+        "S2,2020,T1,UCSC,ABORTED,0,aborted pass",
+        "S2,2020,T1,UCSC,SP_A,2,",
+        "S2,2021,T1,UCSC,SP_A,-999,",
+        "S2,2021,T2,UCSC,SP_B,7,",
+      ].join("\n");
+      await writeParquetFromCsv(
+        csv,
+        path.join(tmp.name, "parity.csv"),
+        parquetPath,
+      );
+
+      for (const withAborted of [false, true]) {
+        const config: DataTableV2Config = {
+          joinColumn: "site",
+          overlayJoinColumn: "site",
+          visualizationColumns: ["count"],
+          subjectColumn: "species",
+          observationDetailColumns: [],
+          additionalReplicateIdentifiers: ["transect"],
+          withinReplicateOp: "sum",
+          zeroPopulationMode: "filtered_subjects_only",
+          sentinelRules: [
+            {
+              id: "zero-no-org",
+              column: "species",
+              effect: "zero",
+              values: ["NO_ORG"],
+            },
+            ...(withAborted
+              ? [
+                  {
+                    id: "null-aborted",
+                    column: "species",
+                    effect: "null" as const,
+                    values: ["ABORTED"],
+                  },
+                ]
+              : []),
+          ],
+          exclusionRules: [],
+          nodataValues: [-999],
+          temporal: {
+            version: 1,
+            granularity: "row",
+            coverage: {
+              kind: "interval",
+              start: "2020",
+              end: "2022",
+              precision: "year",
+            },
+            nativeResolution: "year",
+            defaultViewResolution: "year",
+            supportedViewResolutions: ["year"],
+            mapping: {
+              type: "row",
+              startColumn: "_when_start",
+              endColumn: "_when_end",
+              sourceColumns: {
+                kind: "instant",
+                column: "survey_year",
+                format: "year",
+              },
+            },
+            authoredBy: "admin",
+          },
+        };
+
+        for (const dimCol of [null, "campus"]) {
+          const [compiledSummary, previewSummary] = await Promise.all([
+            withDuckDb(async (conn) => {
+              const ctx = await buildV2SourcePipeline(conn, {
+                sourceParquetPath: parquetPath,
+                config,
+                mode: "compile",
+              });
+              assert.equal(ctx.hasSurveyedPairsTable, true);
+              return computeAuthoringCoverageSummary(conn, ctx, {
+                startTimeMs: 0,
+                siteMatrixDimensionColumn: dimCol,
+              });
+            }),
+            withDuckDb(async (conn) => {
+              const ctx = await buildV2SourcePipeline(conn, {
+                sourceParquetPath: parquetPath,
+                config,
+                mode: "preview",
+              });
+              assert.equal(ctx.hasSurveyedPairsTable, false);
+              return computeAuthoringCoverageSummary(conn, ctx, {
+                startTimeMs: 0,
+                siteMatrixDimensionColumn: dimCol,
+              });
+            }),
+          ]);
+
+          const norm = (s: typeof compiledSummary) => {
+            const copy = JSON.parse(JSON.stringify(s));
+            copy.computedAt = "";
+            copy.durationMs = 0;
+            if (copy.siteMatrix.dimensionValues) {
+              const dv = copy.siteMatrix.dimensionValues as string[];
+              copy.siteMatrix.cells = copy.siteMatrix.cells
+                .map((c: number[]) => [...c.slice(0, 6), dv[c[6]]])
+                .sort(
+                  (a: [number, number, ...unknown[]], b: [number, number, ...unknown[]]) =>
+                    a[0] - b[0] ||
+                    a[1] - b[1] ||
+                    String(a[6]).localeCompare(String(b[6])),
+                );
+              copy.siteMatrix.dimensionValues = [...dv].sort();
+            }
+            return copy;
+          };
+
+          assert.deepEqual(
+            norm(previewSummary),
+            norm(compiledSummary),
+            `preview vs compile mismatch (withAborted=${withAborted}, dimCol=${dimCol})`,
+          );
+        }
+      }
     } finally {
       tmp.removeCallback();
     }
