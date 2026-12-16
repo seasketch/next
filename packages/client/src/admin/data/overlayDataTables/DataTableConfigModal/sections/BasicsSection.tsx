@@ -12,7 +12,6 @@ import ColumnToggle from "../components/ColumnToggle";
 import ConfigSection from "../components/ConfigSection";
 import {
   emptyStateClassName,
-  helpTextClassName,
   inputClassName,
   labelClassName,
   secondaryButtonClassName,
@@ -69,10 +68,10 @@ export default function BasicsSection({
   const rowCount = columnStats?.rowCount;
 
   return (
-    <div className="divide-y divide-gray-200">
+    <div>
       <ConfigSection title={t("Name and description")}>
-        <div className="max-w-3xl space-y-4">
-          <div className="space-y-1">
+        <div className="max-w-2xl space-y-4">
+          <div className="space-y-1.5">
             <label htmlFor="data-table-name" className={labelClassName}>
               {t("Table name")}
             </label>
@@ -84,10 +83,21 @@ export default function BasicsSection({
               className={inputClassName}
             />
           </div>
-          <div className="space-y-1">
-            <label htmlFor="data-table-description" className={labelClassName}>
-              {t("Description")}
-            </label>
+          <div className="space-y-1.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <label
+                htmlFor="data-table-description"
+                className={labelClassName}
+              >
+                {t("Description")}
+              </label>
+              <span className="text-xs tabular-nums text-gray-400">
+                {t("{{used}} / {{max}}", {
+                  used: draft.description.length,
+                  max: DESCRIPTION_MAX_LENGTH,
+                })}
+              </span>
+            </div>
             <textarea
               id="data-table-description"
               rows={2}
@@ -96,25 +106,19 @@ export default function BasicsSection({
               onChange={(e) => onChange({ description: e.target.value })}
               className={inputClassName}
             />
-            <p className={helpTextClassName}>
-              {t("{{used}} of {{max}} characters.", {
-                used: draft.description.length,
-                max: DESCRIPTION_MAX_LENGTH,
-              })}
-            </p>
           </div>
         </div>
       </ConfigSection>
 
       <ConfigSection
-        title={t("Measurements")}
+        title={t("Value Columns")}
         description={t(
           "Choose which column(s) to be represented in thematic maps and charts, such as count, percent cover, or size."
         )}
       >
         {measurementCandidates.length === 0 ? (
           <div className={emptyStateClassName}>
-            {t("This file has no numeric columns that could be measurements.")}
+            {t("This file has no numeric columns that could be value columns.")}
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
@@ -132,7 +136,7 @@ export default function BasicsSection({
         {measurementCandidates.length > 0 &&
           (defaultMeasurement ? null : (
             <Callout level="warning">
-              {t("Select at least one measurement before saving.")}
+              {t("Select at least one value column before saving.")}
             </Callout>
           ))}
       </ConfigSection>

@@ -6,13 +6,13 @@ import {
   SentinelEffect,
   SentinelRule,
 } from "@seasketch/data-tables";
-import { ChevronRightIcon, TrashIcon } from "@radix-ui/react-icons";
+import { ChevronRightIcon, PlusIcon, TrashIcon } from "@radix-ui/react-icons";
+import Badge from "../../../../../components/Badge";
 import TokenInput from "../components/TokenInput";
 import {
   emptyStateClassName,
   iconButtonClassName,
-  labelClassName,
-  secondaryButtonClassName,
+  linkButtonClassName,
   selectClassName,
 } from "../components/fieldStyles";
 import { formatCount, formatShare } from "../previewInsights";
@@ -25,14 +25,12 @@ export default function NonSpeciesCodes({
   rules,
   onChange,
   columns,
-  unit,
   preview,
   onAddRule,
 }: {
   rules: SentinelRule[];
   onChange: (rules: SentinelRule[]) => void;
   columns: string[];
-  unit: string;
   preview: AuthoringCoverageSummary | null;
   onAddRule: (
     column?: string,
@@ -56,145 +54,168 @@ export default function NonSpeciesCodes({
 
   const candidateSummary =
     candidates.length === 1
-      ? t("1 value in this file may be a sentinal codes rather than a subjects")
+      ? t("1 value in this file may be a sentinel code rather than a subject")
       : t(
-          "{{n}} values in this file may be sentinal codes rather than subjects",
+          "{{n}} values in this file may be sentinel codes rather than subjects",
           { n: candidates.length }
         );
 
   return (
     <div className="space-y-4">
       {rules.length === 0 ? (
-        <div className={emptyStateClassName}>
-          {t("No codes listed. Every value is treated as a subject.")}
+        <div
+          className={`${emptyStateClassName} flex flex-wrap items-center justify-center gap-x-2 gap-y-1`}
+        >
+          <span>
+            {t("No codes listed. Every value is treated as a subject.")}
+          </span>
+          <button
+            type="button"
+            onClick={() => onAddRule()}
+            className={linkButtonClassName}
+          >
+            {t("Add sentinel codes")}
+          </button>
         </div>
       ) : (
-        <ul className="space-y-3">
-          {rules.map((rule, idx) => {
-            const finished = isSentinelRule(rule);
-            const hit = finished ? hitsByRuleId.get(rule.id) : undefined;
-            // eslint-disable-next-line i18next/no-literal-string
-            const columnId = `code-rule-${rule.id}-column`;
-            // eslint-disable-next-line i18next/no-literal-string
-            const codesId = `code-rule-${rule.id}-codes`;
-            // eslint-disable-next-line i18next/no-literal-string
-            const meaningId = `code-rule-${rule.id}-meaning`;
-            return (
-              <li
-                key={rule.id}
-                className="space-y-3 rounded-md border border-gray-200 bg-white p-4"
-              >
-                <div className="flex items-start gap-3">
-                  <div className="grid min-w-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1.5fr)]">
-                    <div className="space-y-1">
-                      <label htmlFor={columnId} className={labelClassName}>
-                        {t("Column")}
-                      </label>
-                      <select
-                        id={columnId}
-                        value={rule.column}
-                        onChange={(e) =>
-                          updateRule(idx, { ...rule, column: e.target.value })
-                        }
-                        className={`${selectClassName} font-mono`}
-                      >
-                        {columns.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
+        <div className="space-y-2.5">
+          <ul className="space-y-3">
+            {rules.map((rule, idx) => {
+              const finished = isSentinelRule(rule);
+              const hit = finished ? hitsByRuleId.get(rule.id) : undefined;
+              // eslint-disable-next-line i18next/no-literal-string
+              const columnId = `code-rule-${rule.id}-column`;
+              // eslint-disable-next-line i18next/no-literal-string
+              const codesId = `code-rule-${rule.id}-codes`;
+              // eslint-disable-next-line i18next/no-literal-string
+              const meaningId = `code-rule-${rule.id}-meaning`;
+              return (
+                <li
+                  key={rule.id}
+                  className="overflow-hidden rounded-md border border-gray-200 bg-white shadow-sm"
+                >
+                  <div className="flex items-end gap-2.5 p-3.5">
+                    <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,11.5rem)_minmax(0,1fr)_minmax(0,13.5rem)]">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={columnId}
+                          className="block text-xs font-medium text-gray-600"
+                        >
+                          {t("Column")}
+                        </label>
+                        <select
+                          id={columnId}
+                          value={rule.column}
+                          onChange={(e) =>
+                            updateRule(idx, { ...rule, column: e.target.value })
+                          }
+                          className={`${selectClassName} font-mono`}
+                        >
+                          {columns.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={codesId}
+                          className="block text-xs font-medium text-gray-600"
+                        >
+                          {t("Codes")}
+                        </label>
+                        <TokenInput
+                          id={codesId}
+                          values={rule.values}
+                          onChange={(values) =>
+                            updateRule(idx, { ...rule, values })
+                          }
+                          placeholder={t("Type a code and press Enter")}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={meaningId}
+                          className="block text-xs font-medium text-gray-600"
+                        >
+                          {t("What it means")}
+                        </label>
+                        <select
+                          id={meaningId}
+                          value={rule.effect}
+                          onChange={(e) =>
+                            updateRule(idx, {
+                              ...rule,
+                              effect: e.target.value as SentinelEffect,
+                            })
+                          }
+                          className={selectClassName}
+                        >
+                          <option value="zero">{t("Nothing was seen")}</option>
+                          <option value="null">
+                            {t("Survey not completed")}
                           </option>
-                        ))}
-                      </select>
+                        </select>
+                      </div>
                     </div>
-                    <div className="space-y-1">
-                      <label htmlFor={codesId} className={labelClassName}>
-                        {t("Codes")}
-                      </label>
-                      <TokenInput
-                        id={codesId}
-                        values={rule.values}
-                        onChange={(values) =>
-                          updateRule(idx, { ...rule, values })
-                        }
-                        placeholder={t("Type a code and press Enter")}
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label htmlFor={meaningId} className={labelClassName}>
-                        {t("What it means")}
-                      </label>
-                      <select
-                        id={meaningId}
-                        value={rule.effect}
-                        onChange={(e) =>
-                          updateRule(idx, {
-                            ...rule,
-                            effect: e.target.value as SentinelEffect,
-                          })
-                        }
-                        className={selectClassName}
-                      >
-                        <option value="zero">{t("Nothing was seen")}</option>
-                        <option value="null">
-                          {t("Survey not completed")}
-                        </option>
-                      </select>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onChange(rules.filter((_, i) => i !== idx))}
+                      className={`${iconButtonClassName} h-[38px]`}
+                      aria-label={t("Remove these codes")}
+                      title={t("Remove these codes")}
+                    >
+                      <TrashIcon className="h-4 w-4" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onChange(rules.filter((_, i) => i !== idx))}
-                    className={`${iconButtonClassName} mt-6`}
-                    aria-label={t("Remove these codes")}
-                    title={t("Remove these codes")}
-                  >
-                    <TrashIcon className="h-4 w-4" />
-                  </button>
-                </div>
-                <p className="text-sm text-gray-500">
-                  {rule.effect === "zero"
-                    ? t(
-                        "The {{unit}} was surveyed, so it counts as 0 for every subject.",
-                        { unit }
-                      )
-                    : t(
-                        "The {{unit}} is left out entirely, as if it had not been surveyed.",
-                        { unit }
+                  {(!finished || hit) && (
+                    <div className="flex items-center border-t border-gray-100 bg-gray-50/75 px-3.5 py-2 text-xs">
+                      {!finished && (
+                        <Badge variant="warning">
+                          {t("Add at least one code")}
+                        </Badge>
                       )}
-                </p>
-                <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-                  {!finished && (
-                    <span className="font-medium text-amber-700">
-                      {t("Add at least one code. Not applied yet.")}
-                    </span>
+                      {hit &&
+                        (hit.matchedRows > 0 ? (
+                          <span className="font-medium tabular-nums text-gray-600">
+                            {hit.matchedRows === 1
+                              ? t("Matches 1 row")
+                              : t("Matches {{rows}} rows", {
+                                  rows: formatCount(hit.matchedRows),
+                                })}
+                          </span>
+                        ) : (
+                          <Badge variant="warning">
+                            {t("Matches no rows")}
+                          </Badge>
+                        ))}
+                    </div>
                   )}
-                  {hit &&
-                    (hit.matchedRows > 0 ? (
-                      <span className="text-gray-700">
-                        {hit.matchedRows === 1
-                          ? t("Matches 1 row in this file")
-                          : t("Matches {{rows}} rows in this file", {
-                              rows: formatCount(hit.matchedRows),
-                            })}
-                      </span>
-                    ) : (
-                      <span className="font-medium text-amber-700">
-                        {t("Matches no rows in this file")}
-                      </span>
-                    ))}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                </li>
+              );
+            })}
+          </ul>
+          <div>
+            <button
+              type="button"
+              onClick={() => onAddRule()}
+              className={`inline-flex items-center gap-1 ${linkButtonClassName}`}
+            >
+              <PlusIcon className="h-3.5 w-3.5" />
+              <span>{t("Add another rule")}</span>
+            </button>
+          </div>
+        </div>
       )}
 
       {candidates.length > 0 && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 text-sm text-amber-900">
+        <div className="overflow-hidden rounded-md border border-amber-200 bg-amber-50/80 text-sm text-amber-900">
           <button
             type="button"
             aria-expanded={candidatesOpen}
             onClick={() => setCandidatesOpen((open) => !open)}
-            className="flex w-full items-center gap-2 px-3 py-2 text-left font-medium"
+            className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left font-medium transition-colors hover:bg-amber-100/50"
           >
             <ChevronRightIcon
               className={`h-4 w-4 shrink-0 transition-transform ${
@@ -239,13 +260,13 @@ export default function NonSpeciesCodes({
                         </div>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() =>
                           onAddRule(candidate.column, [candidate.value], "zero")
                         }
-                        className={secondaryButtonClassName}
+                        className="inline-flex items-center rounded border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1"
                       >
                         {t("Nothing was seen")}
                       </button>
@@ -254,7 +275,7 @@ export default function NonSpeciesCodes({
                         onClick={() =>
                           onAddRule(candidate.column, [candidate.value], "null")
                         }
-                        className={secondaryButtonClassName}
+                        className="inline-flex items-center rounded border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1"
                       >
                         {t("Survey not completed")}
                       </button>

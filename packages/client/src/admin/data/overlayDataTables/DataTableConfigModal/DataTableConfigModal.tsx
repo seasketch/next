@@ -594,7 +594,7 @@ export default function DataTableConfigModal({
       }
       if (targetDraft.visualizationColumns.length === 0) {
         return {
-          message: t("Select at least one measurement before saving."),
+          message: t("Select at least one value column before saving."),
           tab: "basics",
         };
       }
@@ -610,7 +610,7 @@ export default function DataTableConfigModal({
       if (unfinished.sentinelRuleIds.length > 0) {
         return {
           message: t(
-            "A rule under “Sentinal codes for no observations” has no codes. Add a code or remove the rule before saving."
+            "A rule under “Sentinel codes for no observations” has no codes. Add a code or remove the rule before saving."
           ),
           tab: "cleaning",
         };

@@ -26,7 +26,6 @@ import {
   inputClassName,
   labelClassName,
   linkButtonClassName,
-  secondaryButtonClassName,
   tableCellClassName,
   tableClassName,
   tableHeadClassName,
@@ -86,11 +85,25 @@ export default function DataCleaningSection({
     values?: string[],
     effect: SentinelEffect = "zero"
   ) => {
+    const targetColumn = column || draft.subjectColumn || codeColumns[0] || "";
+    if (values && values.length > 0) {
+      const existingIdx = draft.sentinelRules.findIndex(
+        (r) => r.column === targetColumn && r.effect === effect
+      );
+      if (existingIdx >= 0) {
+        const existing = draft.sentinelRules[existingIdx];
+        const merged = Array.from(new Set([...existing.values, ...values]));
+        const copy = [...draft.sentinelRules];
+        copy[existingIdx] = { ...existing, values: merged };
+        onChange({ sentinelRules: copy });
+        return;
+      }
+    }
     const next: SentinelRule = {
       // eslint-disable-next-line i18next/no-literal-string
       id: `sentinel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       label: "",
-      column: column || draft.subjectColumn || codeColumns[0] || "",
+      column: targetColumn,
       values: values ?? [],
       effect,
     };
@@ -128,211 +141,44 @@ export default function DataCleaningSection({
   );
 
   return (
-    <div className="divide-y divide-gray-200">
-      <ConfigSection
-        title={t("Rows to leave out")}
-        description={t(
-          "Rows that match any rule here are removed before anything is calculated. Use this for quality-control blanks, trial observations, or a method you do not want on the map."
-        )}
-        action={
-          <button
-            type="button"
-            onClick={addRule}
-            className={secondaryButtonClassName}
-          >
-            <PlusIcon className="h-4 w-4" />
-            <span>{t("Add rule")}</span>
-          </button>
-        }
-      >
-        {draft.exclusionRules.length === 0 ? (
-          <div className={emptyStateClassName}>
-            {t("No rules. Every row in the file is used.")}
-          </div>
-        ) : (
-          <ul className="space-y-3">
-            {draft.exclusionRules.map((rule, ruleIdx) => {
-              const finished = isExclusionRule(rule);
-              const leftOut = finished
-                ? rowsLeftOutByRule.get(rule.id)
-                : undefined;
-              // eslint-disable-next-line i18next/no-literal-string
-              const nameId = `exclusion-rule-${rule.id}-name`;
-              return (
-                <li
-                  key={rule.id}
-                  className="space-y-4 rounded-md border border-gray-200 bg-white p-4"
-                >
-                  <div className="flex items-end gap-3">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <label htmlFor={nameId} className={labelClassName}>
-                        {t("Rule name")}
-                      </label>
-                      <input
-                        id={nameId}
-                        type="text"
-                        value={rule.label || ""}
-                        onChange={(e) =>
-                          updateRule(ruleIdx, {
-                            ...rule,
-                            label: e.target.value,
-                          })
-                        }
-                        placeholder={t("Optional, for your own reference")}
-                        className={`${inputClassName} max-w-md`}
-                      />
-                    </div>
-                    {!finished && (
-                      <div className="flex h-[38px] items-center">
-                        <Badge variant="warning">
-                          {t("Not finished, so not applied yet")}
-                        </Badge>
-                      </div>
-                    )}
-                    {leftOut !== undefined && (
-                      <div className="flex h-[38px] items-center">
-                        <Badge variant={leftOut > 0 ? "primary" : "warning"}>
-                          {leftOut === 0
-                            ? t("Matches no rows")
-                            : leftOut === 1
-                            ? t("Leaves out 1 row")
-                            : t("Leaves out {{rows}} rows", {
-                                rows: formatCount(leftOut),
-                              })}
-                        </Badge>
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChange({
-                          exclusionRules: draft.exclusionRules.filter(
-                            (_, i) => i !== ruleIdx
-                          ),
-                        })
-                      }
-                      className={iconButtonClassName}
-                      aria-label={t("Remove rule")}
-                      title={t("Remove rule")}
-                    >
-                      <TrashIcon className="h-4 w-4" />
-                    </button>
-                  </div>
-
-                  <div className="space-y-3">
-                    {rule.conditions.map((condition, conditionIdx) => (
-                      <ExclusionConditionRow
-                        key={conditionIdx}
-                        condition={condition}
-                        columns={allColumns}
-                        showAnd={conditionIdx > 0}
-                        canRemove={rule.conditions.length > 1}
-                        onChange={(next) => {
-                          const conditions = [...rule.conditions];
-                          conditions[conditionIdx] = next;
-                          updateRule(ruleIdx, { ...rule, conditions });
-                        }}
-                        onRemove={() =>
-                          updateRule(ruleIdx, {
-                            ...rule,
-                            conditions: rule.conditions.filter(
-                              (_, i) => i !== conditionIdx
-                            ),
-                          })
-                        }
-                      />
-                    ))}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateRule(ruleIdx, {
-                          ...rule,
-                          conditions: [
-                            ...rule.conditions,
-                            {
-                              column: allColumns[0] || "",
-                              op: "in",
-                              values: [],
-                            },
-                          ],
-                        })
-                      }
-                      className={linkButtonClassName}
-                    >
-                      {t("Add another condition")}
-                    </button>
-                    {rule.conditions.length > 1 && (
-                      <span className={helpTextClassName}>
-                        {t(
-                          "A row is left out only when it meets every condition."
-                        )}
-                      </span>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-
-        {draft.exclusionRules.some((rule) => isExclusionRule(rule)) && (
-          <SettingsEffect status={previewStatus} hasResult={Boolean(preview)}>
-            {preview &&
-              (totalLeftOut === 0 ? (
-                <p>{t("These rules do not match any rows in the file.")}</p>
-              ) : (
-                <p>
-                  {t(
-                    "These rules leave out {{leftOut}} of the {{total}} rows in the file ({{share}}). {{remaining}} rows remain.",
-                    {
-                      leftOut: formatCount(totalLeftOut),
-                      total: formatCount(sourceRows),
-                      share: formatShare(
-                        sourceRows > 0 ? totalLeftOut / sourceRows : 0
-                      ),
-                      remaining: formatCount(sourceRows - totalLeftOut),
-                    }
-                  )}
-                </p>
-              ))}
-            {preview && sourceRows > 0 && totalLeftOut >= sourceRows && (
-              <Callout level="error">
-                {t(
-                  "Every row is left out, so the table would be empty. Loosen or remove a rule."
-                )}
-              </Callout>
-            )}
-          </SettingsEffect>
-        )}
-      </ConfigSection>
-
+    <div>
       <ConfigSection
         title={t("Null value codes")}
         description={
           <Trans ns="admin:data">
             Empty cells are already stored as null, along with{" "}
-            <span className="font-mono text-gray-700">N/A</span>,{" "}
-            <span className="font-mono text-gray-700">#N/A</span>,{" "}
-            <span className="font-mono text-gray-700">NULL</span>, and{" "}
-            <span className="font-mono text-gray-700">null</span>.{" "}
-            <span className="font-mono text-gray-700">NA</span> and{" "}
-            <span className="font-mono text-gray-700">NM</span> are also
-            converted to null unless recognized as a real code in a text column.
-            <br />
-            Add additional codes below to convert these placeholder values to
-            null.
+            <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-xs text-gray-700">
+              N/A
+            </code>
+            ,{" "}
+            <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-xs text-gray-700">
+              #N/A
+            </code>
+            ,{" "}
+            <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-xs text-gray-700">
+              NULL
+            </code>
+            , and{" "}
+            <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-xs text-gray-700">
+              null
+            </code>
+            .{" "}
+            <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-xs text-gray-700">
+              NA
+            </code>{" "}
+            and{" "}
+            <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-xs text-gray-700">
+              NM
+            </code>{" "}
+            are also converted to null unless recognized as a real code in a
+            text column. Add any additional placeholder codes below.
           </Trans>
         }
       >
-        <div className="max-w-xl space-y-1">
-          <label htmlFor="missing-value-codes" className={labelClassName}>
-            {/* {t("Additional codes")} */}
-          </label>
+        <div className="max-w-xl">
           <TokenInput
             id="missing-value-codes"
+            ariaLabel={t("Additional null value codes")}
             values={draft.nodataValues.map(String)}
             onChange={(values) =>
               onChange({ nodataValues: values.map(parseMissingValueCode) })
@@ -434,27 +280,27 @@ export default function DataCleaningSection({
 
       {draft.subjectColumn && (
         <ConfigSection
-          title={t("Sentinal codes for no observations")}
-          description={t(
-            "Some datasets use values like NO_ORG or NONE to record that a {{unit}} was surveyed and nothing was seen, or that a survey was not completed. List those codes so they are treated appropriately.",
-            { unit }
-          )}
-          action={
-            <button
-              type="button"
-              onClick={() => addCodeRule()}
-              className={secondaryButtonClassName}
-            >
-              <PlusIcon className="h-4 w-4" />
-              <span>{t("Add codes")}</span>
-            </button>
+          title={t("Sentinel codes for no observations")}
+          description={
+            <Trans ns="admin:data">
+              Some datasets use values like{" "}
+              <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-xs text-gray-700">
+                NO_ORG
+              </code>{" "}
+              or{" "}
+              <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-xs text-gray-700">
+                NONE
+              </code>{" "}
+              to record that a {{ unit }} was surveyed and nothing was seen, or
+              that a survey was not completed. List those codes so they are
+              treated appropriately.
+            </Trans>
           }
         >
           <NonSpeciesCodes
             rules={draft.sentinelRules}
             onChange={(sentinelRules) => onChange({ sentinelRules })}
             columns={codeColumns}
-            unit={unit}
             preview={preview}
             onAddRule={addCodeRule}
           />
@@ -471,6 +317,197 @@ export default function DataCleaningSection({
           )}
         </ConfigSection>
       )}
+
+      <ConfigSection
+        title={t("Rows to leave out")}
+        description={t(
+          "Rows that match any rule here are removed before anything is calculated. Use this for quality-control blanks, trial observations, or a method you do not want on the map."
+        )}
+      >
+        {draft.exclusionRules.length === 0 ? (
+          <div
+            className={`${emptyStateClassName} flex flex-wrap items-center justify-center gap-x-2 gap-y-1`}
+          >
+            <span>{t("No rules. Every row in the file is used.")}</span>
+            <button
+              type="button"
+              onClick={addRule}
+              className={linkButtonClassName}
+            >
+              {t("Add a rule")}
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <ul className="space-y-3">
+              {draft.exclusionRules.map((rule, ruleIdx) => {
+                const finished = isExclusionRule(rule);
+                const leftOut = finished
+                  ? rowsLeftOutByRule.get(rule.id)
+                  : undefined;
+                // eslint-disable-next-line i18next/no-literal-string
+                const nameId = `exclusion-rule-${rule.id}-name`;
+                return (
+                  <li
+                    key={rule.id}
+                    className="space-y-4 rounded-md border border-gray-200 bg-white p-4"
+                  >
+                    <div className="flex items-end gap-3">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <label htmlFor={nameId} className={labelClassName}>
+                          {t("Rule name")}
+                        </label>
+                        <input
+                          id={nameId}
+                          type="text"
+                          value={rule.label || ""}
+                          onChange={(e) =>
+                            updateRule(ruleIdx, {
+                              ...rule,
+                              label: e.target.value,
+                            })
+                          }
+                          placeholder={t("Optional, for your own reference")}
+                          className={`${inputClassName} max-w-md`}
+                        />
+                      </div>
+                      {!finished && (
+                        <div className="flex h-[38px] items-center">
+                          <Badge variant="warning">
+                            {t("Not finished, so not applied yet")}
+                          </Badge>
+                        </div>
+                      )}
+                      {leftOut !== undefined && (
+                        <div className="flex h-[38px] items-center">
+                          <Badge variant={leftOut > 0 ? "primary" : "warning"}>
+                            {leftOut === 0
+                              ? t("Matches no rows")
+                              : leftOut === 1
+                              ? t("Leaves out 1 row")
+                              : t("Leaves out {{rows}} rows", {
+                                  rows: formatCount(leftOut),
+                                })}
+                          </Badge>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            exclusionRules: draft.exclusionRules.filter(
+                              (_, i) => i !== ruleIdx
+                            ),
+                          })
+                        }
+                        className={iconButtonClassName}
+                        aria-label={t("Remove rule")}
+                        title={t("Remove rule")}
+                      >
+                        <TrashIcon className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-3">
+                      {rule.conditions.map((condition, conditionIdx) => (
+                        <ExclusionConditionRow
+                          key={conditionIdx}
+                          condition={condition}
+                          columns={allColumns}
+                          showAnd={conditionIdx > 0}
+                          canRemove={rule.conditions.length > 1}
+                          onChange={(next) => {
+                            const conditions = [...rule.conditions];
+                            conditions[conditionIdx] = next;
+                            updateRule(ruleIdx, { ...rule, conditions });
+                          }}
+                          onRemove={() =>
+                            updateRule(ruleIdx, {
+                              ...rule,
+                              conditions: rule.conditions.filter(
+                                (_, i) => i !== conditionIdx
+                              ),
+                            })
+                          }
+                        />
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateRule(ruleIdx, {
+                            ...rule,
+                            conditions: [
+                              ...rule.conditions,
+                              {
+                                column: allColumns[0] || "",
+                                op: "in",
+                                values: [],
+                              },
+                            ],
+                          })
+                        }
+                        className={linkButtonClassName}
+                      >
+                        {t("Add another condition")}
+                      </button>
+                      {rule.conditions.length > 1 && (
+                        <span className={helpTextClassName}>
+                          {t(
+                            "A row is left out only when it meets every condition."
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <div>
+              <button
+                type="button"
+                onClick={addRule}
+                className={`inline-flex items-center gap-1 ${linkButtonClassName}`}
+              >
+                <PlusIcon className="h-3.5 w-3.5" />
+                <span>{t("Add another rule")}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {draft.exclusionRules.some((rule) => isExclusionRule(rule)) && (
+          <SettingsEffect status={previewStatus} hasResult={Boolean(preview)}>
+            {preview &&
+              (totalLeftOut === 0 ? (
+                <p>{t("These rules do not match any rows in the file.")}</p>
+              ) : (
+                <p>
+                  {t(
+                    "These rules leave out {{leftOut}} of the {{total}} rows in the file ({{share}}). {{remaining}} rows remain.",
+                    {
+                      leftOut: formatCount(totalLeftOut),
+                      total: formatCount(sourceRows),
+                      share: formatShare(
+                        sourceRows > 0 ? totalLeftOut / sourceRows : 0
+                      ),
+                      remaining: formatCount(sourceRows - totalLeftOut),
+                    }
+                  )}
+                </p>
+              ))}
+            {preview && sourceRows > 0 && totalLeftOut >= sourceRows && (
+              <Callout level="error">
+                {t(
+                  "Every row is left out, so the table would be empty. Loosen or remove a rule."
+                )}
+              </Callout>
+            )}
+          </SettingsEffect>
+        )}
+      </ConfigSection>
     </div>
   );
 }

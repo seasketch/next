@@ -38,7 +38,7 @@ export default function TokenInput({
       {values.map((value) => (
         <span
           key={value}
-          className="inline-flex items-center gap-1 rounded bg-gray-100 py-0.5 pl-2 pr-1 font-mono text-gray-800"
+          className="inline-flex items-center gap-1 rounded border border-gray-200 bg-gray-100 py-0.5 pl-2 pr-1 font-mono text-xs text-gray-800"
         >
           <span className="break-all">{value}</span>
           <button
@@ -47,7 +47,7 @@ export default function TokenInput({
             aria-label={t("Remove {{value}}", { value })}
             className="rounded p-0.5 text-gray-500 hover:bg-gray-200 hover:text-red-600 focus:outline-none focus:ring-1 focus:ring-primary-500"
           >
-            <Cross2Icon className="h-3.5 w-3.5" />
+            <Cross2Icon className="h-3 w-3" />
           </button>
         </span>
       ))}

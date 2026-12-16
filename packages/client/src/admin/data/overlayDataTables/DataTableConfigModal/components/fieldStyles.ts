@@ -4,7 +4,7 @@
  * reads at the same size as the rest of the admin interface.
  */
 
-export const labelClassName = "block text-sm font-medium text-gray-900";
+export const labelClassName = "block text-sm font-medium text-gray-700";
 
 export const helpTextClassName = "text-sm text-gray-500";
 
@@ -45,4 +45,4 @@ export const tableHeaderCellClassName = "px-3 py-2 font-medium";
 export const tableCellClassName = "px-3 py-2 align-middle";
 
 export const emptyStateClassName =
-  "rounded-md border border-dashed border-gray-300 px-4 py-5 text-center text-sm text-gray-500";
+  "rounded-md border border-dashed border-gray-300 bg-gray-50/50 px-4 py-3.5 text-center text-sm text-gray-500";
