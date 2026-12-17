@@ -8,11 +8,20 @@ import {
   isAuthoringCoverageSummary,
   isDiagnosticsReport,
   isEventSurveyed,
+  isSourceRowPointer,
   parseSurveyedBinDirectory,
+  SOURCE_ROW_COLUMN,
   type DataTableV2Config,
 } from "@seasketch/data-tables";
 import { all, run, withDuckDb } from "../duckDb";
-import { handleAuthoringCoverage } from "./authoringCoverage";
+import {
+  computeColumnStatsFromParquet,
+  processCsvWithDuckDb,
+} from "../processWithDuckDb";
+import {
+  handleAuthoringCoverage,
+  handleReplicateSpotChecks,
+} from "./authoringCoverage";
 import { compileV2ToDirectory } from "./compileV2";
 import {
   buildV2SourcePipeline,
@@ -1102,6 +1111,290 @@ describe("Data Tables v2 DuckDB sourcePipeline, authoringCoverage & compileV2", 
           );
         }
       }
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("writes _source_row CSV line numbers and emits withinEventVaryingDetails with row pointers", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const csvPath = path.join(tmp.name, "input.csv");
+      const parquetPath = path.join(tmp.name, "source.parquet");
+      writeFileSync(
+        csvPath,
+        [
+          "site,year,transect,depth,site_name_old,classcode,count",
+          // Line 2 & 3: SITE_B clean transect
+          "SITE_B,2022,1,10.5,OLD_B,SP_A,4",
+          "SITE_B,2022,1,10.5,OLD_B,SP_B,2",
+          // Line 4 & 5: SITE_A transect where depth differs (12.0 vs 12.5) and site_name_old has blank vs value
+          "SITE_A,2022,1,12.0,OLD_A1,SP_A,5",
+          "SITE_A,2022,1,12.5,,SP_B,3",
+          // Line 6: SITE_A second clean transect
+          "SITE_A,2022,2,8.0,OLD_A1,SP_A,1",
+        ].join("\n"),
+      );
+
+      const processed = await processCsvWithDuckDb(csvPath, parquetPath, {
+        delimiter: ",",
+        hasHeaderRow: true,
+        joinColumn: "site",
+        overlayJoinColumn: "site",
+        name: "Test",
+      });
+      assert.equal(processed.rowCount, 5);
+      assert.ok(!processed.headers.includes(SOURCE_ROW_COLUMN));
+
+      const stats = await computeColumnStatsFromParquet(parquetPath, "Test", {
+        column: "site",
+        overlayColumn: "site",
+        distinctCount: 2,
+      });
+      assert.ok(!stats.columns.some((c) => c.attribute === SOURCE_ROW_COLUMN));
+
+      const config: DataTableV2Config = {
+        joinColumn: "site",
+        overlayJoinColumn: "site",
+        visualizationColumns: ["count"],
+        subjectColumn: "classcode",
+        additionalReplicateIdentifiers: ["transect"],
+        observationDetailColumns: [],
+        temporal: {
+          mode: "derived",
+          mapping: {
+            kind: "year",
+            yearColumn: "year",
+            startColumn: "_when_start",
+            endColumn: "_when_end",
+          },
+          precision: "year",
+          minYear: 2022,
+          maxYear: 2022,
+          parsedRows: 5,
+          unparsedRows: 0,
+        },
+        zeroPopulationMode: "any_missing_subjects",
+        withinReplicateOp: "sum",
+        exclusionRules: [],
+        nodataValues: [],
+        sentinelRules: [],
+        replicateLabel: "transect",
+        replicateLabelCustom: null,
+        derivedProductVersion: 2,
+      };
+
+      const summary = await withDuckDb(async (conn) => {
+        const ctx = await buildV2SourcePipeline(conn, {
+          sourceParquetPath: parquetPath,
+          config,
+          mode: "preview",
+        });
+        assert.equal(ctx.hasSourceRowColumn, true);
+        return computeAuthoringCoverageSummary(conn, ctx, { startTimeMs: 0 });
+      });
+
+      assert.deepEqual(
+        [...summary.replicates.withinEventVaryingSurveyColumns].sort(),
+        ["depth", "site_name_old"],
+      );
+      const details = summary.replicates.withinEventVaryingDetails ?? [];
+      assert.equal(details.length, 2);
+
+      const depthDetail = details.find((d) => d.column === "depth")!;
+      assert.equal(depthDetail.varyingReplicateCount, 1);
+      assert.equal(depthDetail.totalReplicateCount, 3);
+      assert.equal(depthDetail.varianceKind, "values_differ");
+      assert.equal(depthDetail.samplePointers.length, 1);
+      assert.ok(isSourceRowPointer(depthDetail.samplePointers[0]));
+      // Original CSV lines 4 and 5 are the conflicting SITE_A transect 1 rows!
+      assert.deepEqual(depthDetail.samplePointers[0].sourceRows, [4, 5]);
+      assert.equal(depthDetail.samplePointers[0].parquetRows.length, 2);
+
+      const oldSiteDetail = details.find((d) => d.column === "site_name_old")!;
+      assert.equal(oldSiteDetail.varyingReplicateCount, 1);
+      assert.equal(oldSiteDetail.varianceKind, "null_and_value");
+      assert.deepEqual(oldSiteDetail.samplePointers[0].sourceRows, [4, 5]);
+
+      const warn = summary.warnings.find(
+        (w) => w.code === "WITHIN_EVENT_VARYING_COLUMNS",
+      );
+      assert.ok(warn && (warn.samplePointers?.length ?? 0) >= 2);
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("spot-checks a species repeated on one replicate instead of every species on it", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const parquetPath = path.join(tmp.name, "repeat_subject.parquet");
+      const csv = [
+        "site,transect,species,count",
+        "S1,T1,SP_A,10",
+        "S1,T1,SP_A,20",
+        "S1,T1,SP_B,5",
+        "S2,T1,SP_C,1",
+        "S2,T1,SP_D,1",
+        "S2,T1,SP_E,1",
+        "S2,T1,SP_F,1",
+        "S2,T1,SP_G,1",
+      ].join("\n");
+      await writeParquetFromCsv(
+        csv,
+        path.join(tmp.name, "repeat_subject.csv"),
+        parquetPath,
+      );
+
+      const summary = await handleAuthoringCoverage({
+        action: "authoringCoverage",
+        sourceParquetRemote: `file://${parquetPath}`,
+        config: {
+          joinColumn: "site",
+          overlayJoinColumn: "site",
+          visualizationColumns: ["count"],
+          subjectColumn: "species",
+          observationDetailColumns: [],
+          additionalReplicateIdentifiers: ["transect"],
+          withinReplicateOp: "sum",
+          zeroPopulationMode: "filtered_subjects_only",
+          sentinelRules: [],
+          exclusionRules: [],
+          nodataValues: [],
+          temporal: null,
+        },
+      });
+
+      assert.equal(summary.replicates.spotChecksGroupedBySubject, true);
+      assert.equal(summary.replicates.multiRowReplicateCount, 1);
+      assert.equal(summary.replicates.multiRowGroupCount, 1);
+      assert.equal(summary.replicates.spotChecks.length, 1);
+      const example = summary.replicates.spotChecks[0];
+      assert.equal(example.subject, "SP_A");
+      assert.equal(example.joinKey, "S1");
+      assert.equal(example.replicateIdentifiers.transect, "T1");
+      assert.equal(example.observationCount, 2);
+      assert.equal(example.withinSum, 30);
+      assert.equal(example.withinMean, 15);
+      assert.equal(example.valueColumn, "count");
+      assert.ok(example.samplePointer, "expected samplePointer on spotCheck");
+      assert.deepEqual(example.samplePointer.parquetRows, [0, 1]);
+      assert.equal(example.samplePointer.totalMatchingRows, 2);
+      assert.deepEqual(example.samplePointer.highlightColumns, [
+        "count",
+        "site",
+        "transect",
+        "species",
+      ]);
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("diversifies inline spot-checks across replicates and pages all multi-row groups with search", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const csv = [
+        "site,transect,species,count",
+        // S1/T1 has 3 repeated species (would previously monopolize top 5)
+        "S1,T1,SP_A,10",
+        "S1,T1,SP_A,20",
+        "S1,T1,SP_B,5",
+        "S1,T1,SP_B,7",
+        "S1,T1,SP_C,2",
+        "S1,T1,SP_C,4",
+        // S2/T2 has 1 repeated species
+        "S2,T2,SP_D,3",
+        "S2,T2,SP_D,9",
+        "S2,T2,SP_D,6",
+        // S3/T3 has only single-row species (not multi-row)
+        "S3,T3,SP_E,11",
+      ].join("\n");
+      const csvPath = path.join(tmp.name, "source.csv");
+      const parquetPath = path.join(tmp.name, "source.parquet");
+      await writeParquetFromCsv(csv, csvPath, parquetPath);
+      const config: DataTableV2Config = {
+        joinColumn: "site",
+        overlayJoinColumn: "site",
+        visualizationColumns: ["count"],
+        subjectColumn: "species",
+        observationDetailColumns: [],
+        additionalReplicateIdentifiers: ["transect"],
+        withinReplicateOp: "sum",
+        zeroPopulationMode: "filtered_subjects_only",
+        sentinelRules: [],
+        exclusionRules: [],
+        nodataValues: [],
+        temporal: null,
+      };
+
+      const summary = await handleAuthoringCoverage({
+        action: "authoringCoverage",
+        sourceParquetRemote: `file://${parquetPath}`,
+        config,
+      });
+
+      assert.equal(summary.replicates.totalReplicates, 3);
+      assert.equal(summary.replicates.multiRowReplicateCount, 2);
+      assert.equal(summary.replicates.multiRowGroupCount, 4);
+      assert.equal(summary.replicates.multiRowJoinKeyCount, 2);
+      assert.deepEqual(summary.replicates.multiRowJoinKeys, [
+        { value: "S1", replicateCount: 1 },
+        { value: "S2", replicateCount: 1 },
+      ]);
+      // Diversified top-5 picks one from S2/T2 and one from S1/T1 before repeating S1/T1
+      assert.equal(summary.replicates.spotChecks.length, 4);
+      assert.equal(summary.replicates.spotChecks[0].joinKey, "S2");
+      assert.equal(summary.replicates.spotChecks[1].joinKey, "S1");
+
+      // Paged service: page 1 (limit 2, offset 0)
+      const page1 = await handleReplicateSpotChecks({
+        action: "replicateSpotChecks",
+        sourceParquetRemote: `file://${parquetPath}`,
+        config,
+        offset: 0,
+        limit: 2,
+      });
+      assert.equal(page1.totalGroups, 4);
+      assert.equal(page1.totalReplicates, 2);
+      assert.equal(page1.allReplicatesCount, 3);
+      assert.equal(page1.totalJoinKeys, 2);
+      assert.deepEqual(page1.joinKeys, [
+        { value: "S1", replicateCount: 1 },
+        { value: "S2", replicateCount: 1 },
+      ]);
+      assert.equal(page1.groupedBySubject, true);
+      assert.equal(page1.items.length, 2);
+      assert.equal(page1.hasMore, true);
+      assert.equal(page1.items[0].joinKey, "S2");
+      assert.equal(page1.items[0].observationCount, 3);
+      assert.ok(page1.items[0].samplePointer);
+
+      // Page 2 (limit 2, offset 2)
+      const page2 = await handleReplicateSpotChecks({
+        action: "replicateSpotChecks",
+        sourceParquetRemote: `file://${parquetPath}`,
+        config,
+        offset: 2,
+        limit: 2,
+      });
+      assert.equal(page2.items.length, 2);
+      assert.equal(page2.hasMore, false);
+
+      // Search filter narrows by species/site
+      const searched = await handleReplicateSpotChecks({
+        action: "replicateSpotChecks",
+        sourceParquetRemote: `file://${parquetPath}`,
+        config,
+        offset: 0,
+        limit: 25,
+        search: "sp_b",
+      });
+      assert.equal(searched.totalGroups, 1);
+      assert.equal(searched.totalReplicates, 1);
+      assert.equal(searched.totalJoinKeys, 1);
+      assert.deepEqual(searched.joinKeys, [{ value: "S1", replicateCount: 1 }]);
+      assert.equal(searched.items[0].subject, "SP_B");
     } finally {
       tmp.removeCallback();
     }

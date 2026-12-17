@@ -14,6 +14,176 @@ import {
   isZeroPopulationMode,
 } from "./config.js";
 
+/**
+ * Internal column written to `source.parquet` at upload time recording each
+ * row's 1-based line number in the original uploaded CSV (header = line 1,
+ * first data row = line 2). Excluded from user-facing column pickers and stats.
+ */
+export const SOURCE_ROW_COLUMN = "_source_row";
+
+/**
+ * Reusable pointer to specific raw rows in `source.parquet` (plus their
+ * 1-based original CSV line numbers when present).
+ *
+ * Diagnostics, preview warnings, and calculation audits emit these pointers;
+ * the Cloudflare Worker `/source-rows` endpoint resolves them in O(1) via
+ * `hyparquet` row-ordinal seeks.
+ */
+export interface SourceRowPointer {
+  /**
+   * 0-based physical row ordinals in `source.parquet` for O(1) `hyparquet`
+   * row-group seeks without full-table scans.
+   */
+  parquetRows: number[];
+  /**
+   * Optional 1-based original CSV line numbers (`_source_row`) corresponding
+   * to `parquetRows` when known at diagnostic time.
+   */
+  sourceRows?: number[];
+  /** Optional human-readable label for this group (e.g. site/date/transect key). */
+  label?: string;
+  /** Optional short summary describing what stands out (e.g. "values: 10.5, 11.2"). */
+  summary?: string;
+  /** Columns to visually emphasize in the row inspector. */
+  highlightColumns?: string[];
+  /** Total matching rows in the unit/warning if `parquetRows` is a capped sample. */
+  totalMatchingRows?: number;
+}
+
+/**
+ * Encode an array of non-negative integer row numbers into a compact
+ * comma/hyphen range string for URL query parameters (e.g. `[2, 3, 4, 10]` -> `"2-4,10"`).
+ * Preserves de-duplicated ascending order.
+ */
+export function encodeRowOrdinals(rows: readonly number[]): string {
+  const clean = Array.from(
+    new Set(
+      rows.filter((n) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
+    )
+  ).sort((a, b) => a - b);
+  if (clean.length === 0) return "";
+  const parts: string[] = [];
+  let start = clean[0];
+  let end = clean[0];
+  for (let i = 1; i < clean.length; i++) {
+    const n = clean[i];
+    if (n === end + 1) {
+      end = n;
+    } else {
+      parts.push(start === end ? `${start}` : `${start}-${end}`);
+      start = n;
+      end = n;
+    }
+  }
+  parts.push(start === end ? `${start}` : `${start}-${end}`);
+  return parts.join(",");
+}
+
+/**
+ * Decode a comma/hyphen range string (e.g. `"2-4,10"`) into an array of
+ * non-negative integer row numbers, enforcing `maxCount`. Throws on malformed input.
+ */
+export function decodeRowOrdinals(
+  raw: string,
+  options?: { min?: number; maxCount?: number }
+): number[] {
+  const minVal = options?.min ?? 0;
+  const maxCount = options?.maxCount ?? 500;
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const result: number[] = [];
+  const seen = new Set<number>();
+  for (const token of trimmed.split(",")) {
+    const part = token.trim();
+    if (!part) continue;
+    const dash = part.indexOf("-");
+    if (dash === -1) {
+      if (!/^\d+$/.test(part)) {
+        throw new Error(`Invalid row ordinal "${part}"`);
+      }
+      const n = Number(part);
+      if (!Number.isSafeInteger(n) || n < minVal) {
+        throw new Error(`Row ordinal out of range: "${part}"`);
+      }
+      if (!seen.has(n)) {
+        seen.add(n);
+        result.push(n);
+        if (result.length > maxCount) {
+          throw new Error(`Requested more than ${maxCount} rows`);
+        }
+      }
+    } else {
+      const left = part.slice(0, dash).trim();
+      const right = part.slice(dash + 1).trim();
+      if (!/^\d+$/.test(left) || !/^\d+$/.test(right)) {
+        throw new Error(`Invalid row range "${part}"`);
+      }
+      const start = Number(left);
+      const end = Number(right);
+      if (
+        !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(end) ||
+        start < minVal ||
+        end < start
+      ) {
+        throw new Error(`Invalid row range "${part}"`);
+      }
+      if (end - start + 1 > maxCount) {
+        throw new Error(`Requested more than ${maxCount} rows`);
+      }
+      for (let n = start; n <= end; n++) {
+        if (!seen.has(n)) {
+          seen.add(n);
+          result.push(n);
+          if (result.length > maxCount) {
+            throw new Error(`Requested more than ${maxCount} rows`);
+          }
+        }
+      }
+    }
+  }
+  return result;
+}
+
+export function isSourceRowPointer(value: unknown): value is SourceRowPointer {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const rec = value as Record<string, unknown>;
+  if (!Array.isArray(rec.parquetRows)) return false;
+  for (const r of rec.parquetRows) {
+    if (typeof r !== "number" || !Number.isSafeInteger(r) || r < 0) {
+      return false;
+    }
+  }
+  if (rec.sourceRows !== undefined) {
+    if (!Array.isArray(rec.sourceRows)) return false;
+    for (const r of rec.sourceRows) {
+      if (typeof r !== "number" || !Number.isSafeInteger(r) || r < 1) {
+        return false;
+      }
+    }
+  }
+  if (rec.label !== undefined && typeof rec.label !== "string") return false;
+  if (rec.summary !== undefined && typeof rec.summary !== "string") return false;
+  if (rec.highlightColumns !== undefined) {
+    if (
+      !Array.isArray(rec.highlightColumns) ||
+      rec.highlightColumns.some((c) => typeof c !== "string")
+    ) {
+      return false;
+    }
+  }
+  if (
+    rec.totalMatchingRows !== undefined &&
+    (typeof rec.totalMatchingRows !== "number" ||
+      !Number.isFinite(rec.totalMatchingRows))
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /** Uniform UTC calendar bucket resolution used for timelines and Site x Time matrices. */
 export type TimelineResolution = "day" | "week" | "month" | "quarter" | "year";
 
@@ -213,19 +383,33 @@ export interface AuthoringSiteMatrix {
 }
 
 /**
- * Concrete sample replicate shown in the admin UI so authors can verify their
- * replicate key and compare `withinReplicateOp: "sum"` vs `"mean"` on real rows.
+ * Concrete sample shown in the admin UI so authors can compare
+ * `withinReplicateOp: "sum"` vs `"mean"` on real rows.
+ *
+ * Without a subject column, each sample is one replicate. With a subject
+ * column, each sample is one species on one replicate, and only combinations
+ * with more than one row are included.
  */
 export interface ReplicateSpotCheck {
   joinKey: string;
   periodKey: string;
   /** Values of each column in `additionalReplicateIdentifiers` for this sample replicate. */
   replicateIdentifiers: Record<string, string | null>;
+  /**
+   * Subject value when this sample is one species on one replicate.
+   * Absent when the table has no subject column.
+   */
+  subject?: string | null;
   eventCount: number;
   observationCount: number;
   valueColumn: string;
   withinSum: number | null;
   withinMean: number | null;
+  /**
+   * Direct pointer into `source.parquet` for the raw rows contributing to this
+   * example (capped to a representative sample when a group has many rows).
+   */
+  samplePointer?: SourceRowPointer;
 }
 
 /** Diagnostics verifying whether `additionalReplicateIdentifiers` cleanly partitions sampling events. */
@@ -251,7 +435,106 @@ export interface AuthoringReplicateDiagnostics {
    * (candidates to either add to `observationDetailColumns` or to `additionalReplicateIdentifiers`).
    */
   withinEventVaryingSurveyColumns: string[];
+  /**
+   * Structured prevalence & sample row pointers for each column in
+   * `withinEventVaryingSurveyColumns` (how many sampling units vary, whether
+   * values differ vs blank/non-blank, and direct row pointers to offending units).
+   */
+  withinEventVaryingDetails?: WithinEventVaryingColumnDetail[];
   spotChecks: ReplicateSpotCheck[];
+  /**
+   * True when `spotChecks` are replicate-and-subject groups with more than one
+   * row. An empty `spotChecks` list then means no species is repeated on a
+   * replicate. Absent on summaries computed before this distinction.
+   */
+  spotChecksGroupedBySubject?: boolean;
+  /**
+   * Number of distinct replicates that have more than one observation row
+   * (when grouped by subject: replicates where at least one subject has >1 row;
+   * without a subject column: replicates with >1 row).
+   */
+  multiRowReplicateCount?: number;
+  /**
+   * Total number of multi-row groups matching the spot-check criteria
+   * (distinct `(replicate, subject)` pairs with >1 row when grouped by subject,
+   * or distinct replicates with >1 row otherwise).
+   */
+  multiRowGroupCount?: number;
+  /**
+   * Number of distinct spatial join-key values (`config.joinColumn`) across
+   * multi-row replicates.
+   */
+  multiRowJoinKeyCount?: number;
+  /**
+   * Top distinct spatial join-key values represented among multi-row replicates
+   * (ordered by multi-row replicate count descending, capped).
+   */
+  multiRowJoinKeys?: MultiRowJoinKeySummary[];
+}
+
+/** Distinct spatial join-key value represented among multi-row replicates. */
+export interface MultiRowJoinKeySummary {
+  /** Distinct value from the spatial join column (`config.joinColumn`). */
+  value: string;
+  /** Number of multi-row replicates (e.g. transects) at this location. */
+  replicateCount: number;
+}
+
+export function isMultiRowJoinKeySummary(
+  value: unknown
+): value is MultiRowJoinKeySummary {
+  if (!isPlainRecord(value)) return false;
+  return (
+    typeof value.value === "string" &&
+    isFiniteNumber(value.replicateCount) &&
+    value.replicateCount >= 0
+  );
+}
+
+/**
+ * Total number of multi-row groups matching the spot-check criteria
+ * (distinct `(replicate, subject)` pairs with >1 row when grouped by subject,
+ * or distinct replicates with >1 row otherwise).
+ */
+export interface ReplicateSpotChecksRequest {
+  sourceParquetRemote: string;
+  config: DataTableV2Config;
+  offset?: number;
+  limit?: number;
+  search?: string | null;
+}
+
+/** Paged response for inspecting all multi-row replicate spot-check examples. */
+export interface ReplicateSpotChecksPage {
+  items: ReplicateSpotCheck[];
+  totalGroups: number;
+  totalReplicates: number;
+  allReplicatesCount: number;
+  /** Number of distinct spatial join-key values across matching multi-row groups. */
+  totalJoinKeys?: number;
+  /**
+   * Top distinct spatial join-key values represented among matching multi-row
+   * replicates (ordered by multi-row replicate count descending, capped).
+   */
+  joinKeys?: MultiRowJoinKeySummary[];
+  groupedBySubject: boolean;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+  durationMs?: number;
+}
+
+export type WithinEventVarianceKind =
+  | "values_differ"
+  | "null_and_value"
+  | "both";
+
+export interface WithinEventVaryingColumnDetail {
+  column: string;
+  varyingReplicateCount: number;
+  totalReplicateCount: number;
+  varianceKind: WithinEventVarianceKind;
+  samplePointers: SourceRowPointer[];
 }
 
 /** Quantiles of a `0..1` fraction across subjects (e.g. share of events where each subject is marked surveyed). */
@@ -342,6 +625,8 @@ export interface SentinelCandidate {
   zeroOrNullShare: number;
   /** Sample values from notes/detail columns on matching rows to help the admin confirm intent. */
   sampleNotes: string[];
+  /** Optional direct row pointer to sample rows containing this candidate value. */
+  samplePointer?: SourceRowPointer;
 }
 
 /** Configured sentinel hits alongside auto-detected sentinel candidates. */
@@ -376,6 +661,8 @@ export interface AuthoringDiagnosticWarning {
   /** Plain-language explanation written in monitoring/science terminology (avoiding internal storage jargon). */
   message: string;
   details?: Record<string, unknown>;
+  /** Reusable pointers to sample rows in `source.parquet` illustrating this warning. */
+  samplePointers?: SourceRowPointer[];
 }
 
 /** One non-empty calendar bucket at the table's recorded date granularity. */
@@ -543,4 +830,45 @@ export function isDiagnosticsReport(
     isFiniteNumber(bytes.columnStatsJson) &&
     isFiniteNumber(bytes.diagnosticsJson)
   );
+}
+
+export function isReplicateSpotChecksPage(
+  value: unknown
+): value is ReplicateSpotChecksPage {
+  if (!isPlainRecord(value)) return false;
+  if (!Array.isArray(value.items)) return false;
+  if (
+    !isFiniteNumber(value.totalGroups) ||
+    value.totalGroups < 0 ||
+    !isFiniteNumber(value.totalReplicates) ||
+    value.totalReplicates < 0 ||
+    !isFiniteNumber(value.allReplicatesCount) ||
+    value.allReplicatesCount < 0 ||
+    !isFiniteNumber(value.offset) ||
+    value.offset < 0 ||
+    !isFiniteNumber(value.limit) ||
+    value.limit < 1
+  ) {
+    return false;
+  }
+  if (
+    typeof value.groupedBySubject !== "boolean" ||
+    typeof value.hasMore !== "boolean"
+  ) {
+    return false;
+  }
+  if (
+    value.totalJoinKeys !== undefined &&
+    (!isFiniteNumber(value.totalJoinKeys) || value.totalJoinKeys < 0)
+  ) {
+    return false;
+  }
+  if (
+    value.joinKeys !== undefined &&
+    (!Array.isArray(value.joinKeys) ||
+      !value.joinKeys.every((entry) => isMultiRowJoinKeySummary(entry)))
+  ) {
+    return false;
+  }
+  return true;
 }

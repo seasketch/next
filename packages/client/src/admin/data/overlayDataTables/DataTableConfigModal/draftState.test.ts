@@ -53,6 +53,7 @@ function baseTable(
     queryV2Url: null,
     orgQueryUrl: null,
     diagnosticsUrl: null,
+    sourceRowsUrl: null,
     deletedAt: null,
     replacedById: null,
     createdAt: "2026-01-01T00:00:00Z",

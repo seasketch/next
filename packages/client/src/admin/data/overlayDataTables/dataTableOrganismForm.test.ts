@@ -503,8 +503,54 @@ describe("computeTaxonTableMatchDiagnostics & includeExtraClassRows", () => {
       "MISS_A",
     ]);
     expect(diag?.extraInTaxonTable).toEqual(["DUP_BAD", "DUP_OK", "EXTRA1"]);
+    expect(diag?.joinColumn).toBe("classcode");
+    expect(diag?.usedConflictingDuplicateCount).toBe(0);
     expect(diag?.conflictingDuplicates).toEqual([
-      { code: "DUP_BAD", rowCount: 2 },
+      {
+        code: "DUP_BAD",
+        rowCount: 2,
+        csvLines: [6, 7],
+        conflictingColumns: ["Common_Name"],
+        usedInDataTable: false,
+      },
+    ]);
+    expect(diag?.conflictingColumnsSummary).toEqual([
+      { column: "Common_Name", codeCount: 1, usedCodeCount: 0 },
+    ]);
+  });
+
+  it("identifies conflicting columns, non-contiguous CSV lines, and sorts used codes first", () => {
+    const diag = computeTaxonTableMatchDiagnostics({
+      distinctValues: [{ value: "USED_DUP", occurrenceCount: 8 }],
+      classRows: [
+        { classcode: "UNUSED_A", Common_Name: "Alpha", Notes: "One" },
+        { classcode: "USED_DUP", Common_Name: "Beta", Notes: "Same" },
+        { classcode: "UNUSED_A", Common_Name: "Alpha", Notes: "Two" },
+        { classcode: "USED_DUP", Common_Name: "Beta 2", Notes: "Different" },
+      ],
+      joinColumn: "classcode",
+      roles: { Common_Name: "commonName", Notes: "description" },
+    });
+    expect(diag?.usedConflictingDuplicateCount).toBe(1);
+    expect(diag?.conflictingDuplicates).toEqual([
+      {
+        code: "USED_DUP",
+        rowCount: 2,
+        csvLines: [3, 5],
+        conflictingColumns: ["Common_Name", "Notes"],
+        usedInDataTable: true,
+      },
+      {
+        code: "UNUSED_A",
+        rowCount: 2,
+        csvLines: [2, 4],
+        conflictingColumns: ["Notes"],
+        usedInDataTable: false,
+      },
+    ]);
+    expect(diag?.conflictingColumnsSummary).toEqual([
+      { column: "Notes", codeCount: 2, usedCodeCount: 1 },
+      { column: "Common_Name", codeCount: 1, usedCodeCount: 1 },
     ]);
   });
 

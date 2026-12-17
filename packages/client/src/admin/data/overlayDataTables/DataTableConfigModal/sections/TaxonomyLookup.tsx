@@ -57,6 +57,7 @@ import {
 } from "../components/fieldStyles";
 import { DataTableV2Draft } from "../draftState";
 import { formatCount } from "../previewInsights";
+import TaxonConflictInspector from "./TaxonConflictInspector";
 
 export interface TaxonTableDraftState {
   form: OrganismEditorFormState;
@@ -1323,26 +1324,29 @@ export default function TaxonomyLookup({
                             )}
                       </span>
                     </span>
+                    <span className="shrink-0 text-xs font-normal text-amber-800">
+                      {matchDiagnostics.usedConflictingDuplicateCount === 0
+                        ? t("None used in this table")
+                        : t("{{n}} used in this table", {
+                            n: formatCount(
+                              matchDiagnostics.usedConflictingDuplicateCount
+                            ),
+                          })}
+                    </span>
                   </button>
                   {showConflictDetails && (
-                    <div className="mt-1.5 space-y-1 pl-5 text-amber-800">
-                      <p>
-                        {t(
-                          "Only the first non-empty row for each code is used during classification."
-                        )}
-                      </p>
-                      <p className="font-mono text-[11px]">
-                        {matchDiagnostics.conflictingDuplicates
-                          .slice(0, 20)
-                          .map((d) =>
-                            t("{{code}} ({{rows}} rows)", {
-                              code: d.code,
-                              rows: formatCount(d.rowCount),
-                            })
-                          )
-                          .join(", ")}
-                      </p>
-                    </div>
+                    <TaxonConflictInspector
+                      matchDiagnostics={matchDiagnostics}
+                      classHeaders={classHeaders}
+                      classRows={classRows}
+                      roles={form.roles}
+                      onOpenColumnRoles={() =>
+                        setTaxonState((prev) => ({
+                          ...prev,
+                          columnsOpen: true,
+                        }))
+                      }
+                    />
                   )}
                 </div>
               )}

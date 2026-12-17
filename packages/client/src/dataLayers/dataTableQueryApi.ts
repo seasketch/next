@@ -1,5 +1,6 @@
 /* eslint-disable i18next/no-literal-string -- query URL serialization, not UI copy */
 
+import { SOURCE_ROW_COLUMN } from "@seasketch/data-tables";
 import {
   expandTemporalClock,
   expandTemporalIso,
@@ -377,7 +378,7 @@ export function isAlwaysHiddenFilterColumn(
   temporal?: unknown,
   joinColumn?: string | null
 ): boolean {
-  if (!column || isInternalWhenColumn(column)) {
+  if (!column || column === SOURCE_ROW_COLUMN || isInternalWhenColumn(column)) {
     return true;
   }
   if (joinColumn && column === joinColumn) {

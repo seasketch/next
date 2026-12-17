@@ -28,6 +28,7 @@ import {
 } from "./dataTables/coverageCache";
 import { parseV2QueryPath } from "./dataTablesV2/params";
 import { handleV2DataTableQuery } from "./dataTablesV2/handlerV2";
+import { handleSourceRows } from "./dataTablesV2/sourceRows";
 
 /** Browser cache lifetime for query JSON responses. */
 const BROWSER_MAX_AGE = 86400;
@@ -74,17 +75,26 @@ export async function handleDataTableQuery(
   if (v2Route) {
     return handleV2DataTableQuery(request, env, v2Route);
   }
+  const isSourceRows = pathname.endsWith("/source-rows");
   const isTemporalPreview = pathname.endsWith("/temporal-preview");
   const isNodataPreview = pathname.endsWith("/nodata-preview");
   const isCoveragePreview = pathname.endsWith("/coverage-preview");
   const isQuery = pathname.endsWith("/query");
-  if (!isTemporalPreview && !isNodataPreview && !isCoveragePreview && !isQuery) {
+  if (
+    !isSourceRows &&
+    !isTemporalPreview &&
+    !isNodataPreview &&
+    !isCoveragePreview &&
+    !isQuery
+  ) {
     return jsonError(
-      "Not found. Endpoints are {tablePath}/query, {tablePath}/temporal-preview, {tablePath}/nodata-preview, and {tablePath}/coverage-preview",
+      "Not found. Endpoints are {tablePath}/query, {tablePath}/source-rows, {tablePath}/temporal-preview, {tablePath}/nodata-preview, and {tablePath}/coverage-preview",
       404
     );
   }
-  const suffix = isTemporalPreview
+  const suffix = isSourceRows
+    ? "/source-rows"
+    : isTemporalPreview
     ? "/temporal-preview"
     : isNodataPreview
     ? "/nodata-preview"
@@ -94,6 +104,10 @@ export async function handleDataTableQuery(
   const tablePath = pathname.replace(/^\/+/, "").slice(0, -suffix.length);
   if (!tablePath) {
     return jsonError("Missing table path", 404);
+  }
+
+  if (isSourceRows) {
+    return handleSourceRows(request, env, url, tablePath);
   }
 
   if (isTemporalPreview) {

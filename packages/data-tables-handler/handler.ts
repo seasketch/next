@@ -1,8 +1,12 @@
 import handleDataTableUpload from "./src/handleDataTableUpload";
-import { handleAuthoringCoverage } from "./src/v2/authoringCoverage";
+import {
+  handleAuthoringCoverage,
+  handleReplicateSpotChecks,
+} from "./src/v2/authoringCoverage";
 import type {
   AuthoringCoverageLambdaEvent,
   DataTablesLambdaEvent,
+  ReplicateSpotChecksLambdaEvent,
 } from "./src/types";
 
 export type {
@@ -10,6 +14,7 @@ export type {
   DataTablesHandlerRequest,
   DataTablesHandlerResponse,
   DataTablesLambdaEvent,
+  ReplicateSpotChecksLambdaEvent,
 } from "./src/types";
 
 function isAuthoringCoverageEvent(
@@ -23,10 +28,24 @@ function isAuthoringCoverageEvent(
   );
 }
 
+function isReplicateSpotChecksEvent(
+  event: DataTablesLambdaEvent,
+): event is ReplicateSpotChecksLambdaEvent {
+  return (
+    event !== null &&
+    typeof event === "object" &&
+    "action" in event &&
+    event.action === "replicateSpotChecks"
+  );
+}
+
 export const processDataTableUpload = async (event: DataTablesLambdaEvent) => {
   try {
     if (isAuthoringCoverageEvent(event)) {
       return await handleAuthoringCoverage(event);
+    }
+    if (isReplicateSpotChecksEvent(event)) {
+      return await handleReplicateSpotChecks(event);
     }
     return await handleDataTableUpload(event);
   } catch (e) {

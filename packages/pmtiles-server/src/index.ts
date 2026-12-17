@@ -238,11 +238,13 @@ export default class extends WorkerEntrypoint<Env> {
         enforce: resourceAclEnabled(this.env, resource),
         includeQueryInCacheKey: true,
         // Aggregations (v1 `op=` or v2 non-raw) are cacheable and immutable.
-        // Raw-row QA queries (v1 no `op`, or v2 `raw=1`/`explain=1`) bypass
-        // Workers Caching so large per-site payloads don't 503 on cache-fill.
-        bypassWorkersCache: isV2DataTableQueryPath(url.pathname)
-          ? isV2RawRequest(url.searchParams)
-          : !url.searchParams.get("op"),
+        // Raw-row QA queries (v1 no `op`, v2 `raw=1`/`explain=1`, or `/source-rows`)
+        // bypass Workers Caching so large per-site payloads don't 503 on cache-fill.
+        bypassWorkersCache: url.pathname.endsWith("/source-rows")
+          ? true
+          : isV2DataTableQueryPath(url.pathname)
+            ? isV2RawRequest(url.searchParams)
+            : !url.searchParams.get("op"),
         waitUntil: (p) => this.ctx.waitUntil(p),
       },
     );
@@ -307,6 +309,7 @@ function isDataTableQueryPath(pathname: string): boolean {
   return (
     pathname.includes("/dataTables/") &&
     (pathname.endsWith("/query") ||
+      pathname.endsWith("/source-rows") ||
       pathname.endsWith("/temporal-preview") ||
       pathname.endsWith("/nodata-preview"))
   );

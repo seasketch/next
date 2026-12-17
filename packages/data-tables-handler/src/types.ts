@@ -1,4 +1,7 @@
-import type { AuthoringCoverageRequest } from "@seasketch/data-tables";
+import type {
+  AuthoringCoverageRequest,
+  ReplicateSpotChecksRequest,
+} from "@seasketch/data-tables";
 
 export interface DataTableUploadProcessingOptions {
   delimiter?: "," | "\t" | ";" | "|";
@@ -55,9 +58,18 @@ export interface AuthoringCoverageLambdaEvent extends AuthoringCoverageRequest {
   stableId?: string;
 }
 
+/** Synchronous, read-only paged multi-row replicate spot-checks request. */
+export interface ReplicateSpotChecksLambdaEvent
+  extends ReplicateSpotChecksRequest {
+  action: "replicateSpotChecks";
+  tableId?: number;
+  stableId?: string;
+}
+
 export type DataTablesLambdaEvent =
   | DataTablesHandlerRequest
-  | AuthoringCoverageLambdaEvent;
+  | AuthoringCoverageLambdaEvent
+  | ReplicateSpotChecksLambdaEvent;
 
 export interface DataTablesHandlerSuccess {
   uploadId: string;

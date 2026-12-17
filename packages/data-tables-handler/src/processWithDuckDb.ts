@@ -4,6 +4,7 @@ import {
   DataTablesColumnStats,
   GeostatsAttribute,
 } from "@seasketch/geostats-types";
+import { SOURCE_ROW_COLUMN } from "@seasketch/data-tables";
 import { inferGeostatsType } from "./validateJoinColumn";
 import type { DataTableUploadProcessingOptions } from "./types";
 import { normalizeCsvEncodingIfNeeded } from "./normalizeCsvEncoding";
@@ -79,14 +80,24 @@ export async function processCsvWithDuckDb(
       readCsvOptionsSuffix,
     );
     const baseNullstr = nullstrOption(CSV_NULL_STRINGS_BASE);
+    const hasExistingSourceRow = columnPlans.some(
+      (p) => p.name === SOURCE_ROW_COLUMN,
+    );
+    const rowOffset = hasHeader ? 1 : 0;
+    const sourceRowSelect = hasExistingSourceRow
+      ? ""
+      : `, (row_number() OVER () + ${rowOffset})::BIGINT AS ${quoteIdent(SOURCE_ROW_COLUMN)}`;
 
     await run(
       conn,
-      `CREATE OR REPLACE TEMP TABLE _csv_raw AS SELECT * FROM read_csv('${escapePath(duckDbCsvPath)}', ${readCsvOptionsSuffix}, ${baseNullstr}, all_varchar=true${forceNotNullSql})`,
+      `CREATE OR REPLACE TEMP TABLE _csv_raw AS SELECT *${sourceRowSelect} FROM read_csv('${escapePath(duckDbCsvPath)}', ${readCsvOptionsSuffix}, ${baseNullstr}, all_varchar=true${forceNotNullSql})`,
     );
+    const sourceRowPassThrough = hasExistingSourceRow
+      ? ""
+      : `, ${quoteIdent(SOURCE_ROW_COLUMN)}`;
     await run(
       conn,
-      `CREATE OR REPLACE TABLE observations AS SELECT ${buildTypedSelectSql(columnPlans)} FROM _csv_raw`,
+      `CREATE OR REPLACE TABLE observations AS SELECT ${buildTypedSelectSql(columnPlans)}${sourceRowPassThrough} FROM _csv_raw`,
     );
     await run(conn, "DROP TABLE IF EXISTS _csv_raw");
 
@@ -100,7 +111,9 @@ export async function processCsvWithDuckDb(
       conn,
       `SELECT column_name FROM information_schema.columns WHERE table_name = 'observations' ORDER BY ordinal_position`,
     );
-    const headers = columns.map((c) => c.column_name);
+    const headers = columns
+      .map((c) => c.column_name)
+      .filter((name) => name !== SOURCE_ROW_COLUMN);
 
     const clusterHints = {
       columns: headers,
@@ -283,7 +296,8 @@ export async function computeColumnStatsFromParquet(
     for (const col of schema) {
       if (
         col.column_name === "_when_start" ||
-        col.column_name === "_when_end"
+        col.column_name === "_when_end" ||
+        col.column_name === SOURCE_ROW_COLUMN
       ) {
         continue;
       }

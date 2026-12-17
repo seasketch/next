@@ -52,8 +52,99 @@ interface ModalProps {
   bodyClassName?: string;
 }
 
+const PORTALED_OVERLAY_SELECTOR = [
+  '[data-radix-popper-content-wrapper] [role="listbox"]',
+  '[data-radix-popper-content-wrapper] [role="menu"]',
+  '[data-radix-popper-content-wrapper] [role="dialog"]',
+  "[data-radix-select-viewport]",
+  "[data-radix-menu-content]",
+].join(", ");
+
+function hasOpenPortaledOverlay(): boolean {
+  if (typeof document === "undefined") return false;
+  if (document.body.style.pointerEvents === "none") return true;
+  return Boolean(document.querySelector(PORTALED_OVERLAY_SELECTOR));
+}
+
 export default function Modal(props: ModalProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const isOpen = props.open === undefined ? true : props.open;
+  const suppressCloseRef = useRef(false);
+  const clearTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const scheduleClear = (delayMs: number) => {
+      if (clearTimerRef.current !== null) {
+        window.clearTimeout(clearTimerRef.current);
+      }
+      clearTimerRef.current = window.setTimeout(() => {
+        suppressCloseRef.current = false;
+        clearTimerRef.current = null;
+      }, delayMs);
+    };
+
+    const handleOverlayInteractionStart = () => {
+      if (hasOpenPortaledOverlay()) {
+        suppressCloseRef.current = true;
+      }
+    };
+
+    const handlePointerUp = () => {
+      if (suppressCloseRef.current) {
+        scheduleClear(100);
+      }
+    };
+
+    const handleClick = () => {
+      if (suppressCloseRef.current) {
+        scheduleClear(0);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && hasOpenPortaledOverlay()) {
+        suppressCloseRef.current = true;
+        scheduleClear(0);
+      }
+    };
+
+    document.addEventListener("pointerdown", handleOverlayInteractionStart, true);
+    document.addEventListener("mousedown", handleOverlayInteractionStart, true);
+    document.addEventListener("touchstart", handleOverlayInteractionStart, true);
+    document.addEventListener("pointerup", handlePointerUp, true);
+    document.addEventListener("touchend", handlePointerUp, true);
+    document.addEventListener("click", handleClick, true);
+    document.addEventListener("keydown", handleKeyDown, true);
+
+    return () => {
+      if (clearTimerRef.current !== null) {
+        window.clearTimeout(clearTimerRef.current);
+        clearTimerRef.current = null;
+      }
+      suppressCloseRef.current = false;
+      document.removeEventListener(
+        "pointerdown",
+        handleOverlayInteractionStart,
+        true
+      );
+      document.removeEventListener(
+        "mousedown",
+        handleOverlayInteractionStart,
+        true
+      );
+      document.removeEventListener(
+        "touchstart",
+        handleOverlayInteractionStart,
+        true
+      );
+      document.removeEventListener("pointerup", handlePointerUp, true);
+      document.removeEventListener("touchend", handlePointerUp, true);
+      document.removeEventListener("click", handleClick, true);
+      document.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [isOpen]);
 
   if (props.scrollable && props.icon) {
     throw new Error("Cannot combine scrollable and icon settings in Modal");
@@ -82,10 +173,13 @@ export default function Modal(props: ModalProps) {
 
   return (
     <Dialog
-      open={props.open === undefined ? true : props.open}
+      open={isOpen}
       as={motion.div}
       className={`relative ${props.tipyTop ? "z-50" : "z-30"}`}
-      onClose={(e) => {
+      onClose={() => {
+        if (suppressCloseRef.current || hasOpenPortaledOverlay()) {
+          return;
+        }
         if (!props.disableBackdropClick) {
           props.onRequestClose();
         }

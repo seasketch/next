@@ -4,6 +4,7 @@ import { isOrganismInfo } from "@seasketch/geostats-types";
 import {
   AuthoringCoverageRequest,
   isDataTableV2Config,
+  ReplicateSpotChecksRequest,
   TimelineResolution,
 } from "@seasketch/data-tables";
 import { storageClientV2 } from "../storage/client";
@@ -152,6 +153,17 @@ function originalCsvUrl(table: {
   return url.toString();
 }
 
+function sourceRowsUrl(table: {
+  sourceParquetRemote?: string | null;
+  parquetUrl?: string | null;
+}): string | null {
+  const key = extractRemoteKey(table.sourceParquetRemote);
+  if (!key || !key.endsWith("/source.parquet")) return null;
+  const origin = uploadsOrigin(table.parquetUrl);
+  const endpointKey = key.replace(/\/source\.parquet$/, "/source-rows");
+  return `${origin}/${endpointKey}`;
+}
+
 function taxonProductPrefix(table: {
   taxonProductRemote?: string | null;
   parquetUrl?: string | null;
@@ -189,12 +201,18 @@ function tableHasOrganism(table: { organism?: unknown }): boolean {
   return isOrganismInfo(value);
 }
 
-async function invokeAuthoringCoverageLambda(
-  payload: AuthoringCoverageRequest & {
-    action: "authoringCoverage";
-    tableId: number;
-    stableId: string;
-  }
+async function invokeDataTablesSyncLambda(
+  payload:
+    | (AuthoringCoverageRequest & {
+        action: "authoringCoverage";
+        tableId: number;
+        stableId: string;
+      })
+    | (ReplicateSpotChecksRequest & {
+        action: "replicateSpotChecks";
+        tableId: number;
+        stableId: string;
+      })
 ): Promise<unknown> {
   if (process.env.DATA_TABLES_LAMBDA_DEV_HANDLER) {
     const response = await fetch(process.env.DATA_TABLES_LAMBDA_DEV_HANDLER, {
@@ -231,7 +249,7 @@ async function invokeAuthoringCoverageLambda(
         : "";
     if (res.FunctionError) {
       throw new Error(
-        `DataTablesHandler authoringCoverage error: ${raw.slice(0, 500)}`
+        `DataTablesHandler ${payload.action} error: ${raw.slice(0, 500)}`
       );
     }
     if (!raw) {
@@ -348,6 +366,10 @@ export const overlayDataTableUrlResolvers = {
     sourceCsvFilename?: string | null;
     parquetUrl?: string | null;
   }) => originalCsvUrl(table),
+  sourceRowsUrl: (table: {
+    sourceParquetRemote?: string | null;
+    parquetUrl?: string | null;
+  }) => sourceRowsUrl(table),
 };
 
 const OverlayDataTablePlugin = makeExtendSchemaPlugin(() => ({
@@ -426,6 +448,13 @@ const OverlayDataTablePlugin = makeExtendSchemaPlugin(() => ({
             "parquet_url"
           ]
         )
+      sourceRowsUrl: String
+        @requires(
+          columns: [
+            "source_parquet_remote"
+            "parquet_url"
+          ]
+        )
     }
 
     extend type OverlayDataTableUpload {
@@ -445,6 +474,18 @@ const OverlayDataTablePlugin = makeExtendSchemaPlugin(() => ({
         preferredResolution: String
         maxTimelineColumns: Int
         siteMatrixDimensionColumn: String
+      ): JSON
+      """
+      Admin-only paged lookup of all multi-row replicate groups (transects with
+      >1 row per subject, or >1 row overall when no subject column is set)
+      against the draft table's source.parquet for a proposed v2 configuration.
+      """
+      overlayDataTableReplicateSpotChecks(
+        tableId: Int!
+        config: JSON!
+        offset: Int
+        limit: Int
+        search: String
       ): JSON
     }
   `,
@@ -564,7 +605,7 @@ const OverlayDataTablePlugin = makeExtendSchemaPlugin(() => ({
           );
         }
 
-        return invokeAuthoringCoverageLambda({
+        return invokeDataTablesSyncLambda({
           action: "authoringCoverage",
           tableId: row.id,
           stableId: row.stable_id,
@@ -583,6 +624,78 @@ const OverlayDataTablePlugin = makeExtendSchemaPlugin(() => ({
           ...(siteMatrixDimensionColumn
             ? { siteMatrixDimensionColumn }
             : {}),
+        });
+      },
+      overlayDataTableReplicateSpotChecks: async (_query, args, context) => {
+        const { pgClient } = context;
+        const tableId = Number(args.tableId);
+        if (!Number.isInteger(tableId) || tableId <= 0) {
+          throw new Error("tableId must be a positive integer");
+        }
+        if (!isDataTableV2Config(args.config)) {
+          throw new Error("config is not a valid DataTableV2Config");
+        }
+        const offset = args.offset != null ? Number(args.offset) : 0;
+        if (!Number.isInteger(offset) || offset < 0) {
+          throw new Error("offset must be a non-negative integer");
+        }
+        const limit = args.limit != null ? Number(args.limit) : 25;
+        if (!Number.isInteger(limit) || limit <= 0 || limit > 100) {
+          throw new Error("limit must be an integer between 1 and 100");
+        }
+        const search =
+          typeof args.search === "string" && args.search.trim().length > 0
+            ? args.search.trim().slice(0, 200)
+            : undefined;
+
+        const queryResult = await pgClient.query(
+          `select
+             odt.id,
+             odt.stable_id,
+             toc.is_draft,
+             session_is_admin(odt.project_id) as is_admin,
+             odt.source_parquet_remote
+           from overlay_data_tables odt
+           join table_of_contents_items toc on toc.id = odt.table_of_contents_item_id
+           where odt.id = $1
+             and odt.deleted_at is null`,
+          [tableId]
+        );
+        const row = queryResult.rows[0] as
+          | {
+              id: number;
+              stable_id: string;
+              is_draft: boolean;
+              is_admin: boolean;
+              source_parquet_remote: string | null;
+            }
+          | undefined;
+        if (!row) {
+          throw new Error("Active data table not found");
+        }
+        if (!row.is_admin) {
+          throw new Error("Permission denied");
+        }
+        if (!row.is_draft) {
+          throw new Error(
+            "Replicate spot checks are only available on draft tables"
+          );
+        }
+        if (!row.source_parquet_remote) {
+          throw new Error(
+            "Data table has no source_parquet_remote to inspect"
+          );
+        }
+
+        return invokeDataTablesSyncLambda({
+          action: "replicateSpotChecks",
+          tableId: row.id,
+          stableId: row.stable_id,
+          sourceParquetRemote: row.source_parquet_remote,
+          config: args.config,
+          offset,
+          limit,
+          ...(search ? { search } : {}),
         });
       },
     },

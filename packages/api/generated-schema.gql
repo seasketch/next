@@ -11872,6 +11872,7 @@ type OverlayDataTable implements Node {
   Immutable pre-nodata parquet used as the reprocess source so sentinels can be added or removed. @omit
   """
   sourceParquetRemote: String
+  sourceRowsUrl: String
 
   """
   Stable logical identity for a data table across version replace and TOC publish. Draft and published copies share the same UUID.
@@ -14766,6 +14767,13 @@ type Query implements Node {
   ): OverlayDataTable
   overlayDataTableLinkedTocIsDraft(pid: Int, tocItemId: Int): Boolean
   overlayDataTableParquetPublicUrl(pRemote: String): String
+
+  """
+  Admin-only paged lookup of all multi-row replicate groups (transects with
+  >1 row per subject, or >1 row overall when no subject column is set)
+  against the draft table's source.parquet for a proposed v2 configuration.
+  """
+  overlayDataTableReplicateSpotChecks(config: JSON!, limit: Int, offset: Int, search: String, tableId: Int!): JSON
   overlayDataTableUpload(id: UUID!): OverlayDataTableUpload
 
   """

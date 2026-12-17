@@ -3,7 +3,9 @@ import { useTranslation } from "react-i18next";
 import {
   AuthoringCoverageSummary,
   AuthoringDiagnosticWarning,
+  SourceRowPointer,
 } from "@seasketch/data-tables";
+import { TableIcon } from "@radix-ui/react-icons";
 import Callout, { CalloutLevel } from "../components/Callout";
 import { secondaryButtonClassName } from "../components/fieldStyles";
 import {
@@ -32,12 +34,18 @@ export default function PreviewIssues({
   units,
   tabLabels,
   onGoToTab,
+  onInspectRows,
 }: {
   summary: AuthoringCoverageSummary;
   unit: string;
   units: string;
   tabLabels: Record<ConfigTab, string>;
   onGoToTab: (tab: ConfigTab) => void;
+  onInspectRows?: (opts: {
+    title: string;
+    description?: string;
+    pointers: SourceRowPointer[];
+  }) => void;
 }) {
   const { t } = useTranslation("admin:data");
   const { funnel, coverage, replicates, sentinels } = summary;
@@ -294,20 +302,42 @@ export default function PreviewIssues({
               : warning.severity === "warning"
                 ? "warning"
                 : "info";
+          const samplePointers = warning.samplePointers ?? [];
+          const hasSamples = Boolean(onInspectRows && samplePointers.length > 0);
           return (
             <Callout
               key={`${warning.code}-${idx}`}
               level={level}
               title={title}
               action={
-                tab ? (
-                  <button
-                    type="button"
-                    onClick={() => onGoToTab(tab)}
-                    className={secondaryButtonClassName}
-                  >
-                    {t("Open {{tab}}", { tab: tabLabels[tab] })}
-                  </button>
+                hasSamples || tab ? (
+                  <>
+                    {hasSamples && onInspectRows && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspectRows({
+                            title: title || t("Sample source rows"),
+                            description: warning.message,
+                            pointers: samplePointers,
+                          })
+                        }
+                        className={secondaryButtonClassName}
+                      >
+                        <TableIcon className="h-3.5 w-3.5" />
+                        <span>{t("Show sample rows")}</span>
+                      </button>
+                    )}
+                    {tab && (
+                      <button
+                        type="button"
+                        onClick={() => onGoToTab(tab)}
+                        className={secondaryButtonClassName}
+                      >
+                        {t("Open {{tab}}", { tab: tabLabels[tab] })}
+                      </button>
+                    )}
+                  </>
                 ) : undefined
               }
             >

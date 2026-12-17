@@ -23,9 +23,9 @@ export default function ConfigSection({
             {title}
           </h4>
           {description && (
-            <p className="mt-1 text-sm leading-5 text-gray-500">
+            <div className="mt-1 text-sm leading-5 text-gray-500">
               {description}
-            </p>
+            </div>
           )}
         </div>
         {action && <div className="shrink-0">{action}</div>}

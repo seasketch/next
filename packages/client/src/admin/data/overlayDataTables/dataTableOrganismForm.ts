@@ -47,18 +47,36 @@ export type OrganismPreviewFilter =
   | "missingFromTaxonTable"
   | "notInDataTable";
 
+export interface TaxonConflictingDuplicate {
+  code: string;
+  rowCount: number;
+  /** 1-based original CSV line numbers (header = line 1, first data row = line 2). */
+  csvLines: number[];
+  /** Assigned role columns (or non-join columns if no roles assigned) whose values differ across rows for this code. */
+  conflictingColumns: string[];
+  /** True when this code appears in the Data Table's subject column. */
+  usedInDataTable: boolean;
+}
+
+export interface TaxonConflictingColumnSummary {
+  column: string;
+  codeCount: number;
+  usedCodeCount: number;
+}
+
 export interface TaxonTableMatchDiagnostics {
   dataTableDistinctCount: number;
   taxonTableDistinctCount: number;
   taxonTableRowCount: number;
   matchedCount: number;
+  /** Resolved header name in the Taxonomic Table matching the configured join column. */
+  joinColumn: string;
   missingFromTaxonTable: Array<{ value: string; occurrenceCount: number }>;
   missingRowCount: number;
   extraInTaxonTable: string[];
-  conflictingDuplicates: Array<{
-    code: string;
-    rowCount: number;
-  }>;
+  conflictingDuplicates: TaxonConflictingDuplicate[];
+  conflictingColumnsSummary: TaxonConflictingColumnSummary[];
+  usedConflictingDuplicateCount: number;
 }
 
 export function emptyOrganismForm(): OrganismEditorFormState {
@@ -579,21 +597,35 @@ export function computeTaxonTableMatchDiagnostics(options: {
 
   const byKey = new Map<
     string,
-    { code: string; count: number; signatures: Set<string> }
+    {
+      code: string;
+      count: number;
+      csvLines: number[];
+      valueSets: Map<string, Set<string>>;
+    }
   >();
-  for (const row of classRows) {
+  for (let i = 0; i < classRows.length; i++) {
+    const row = classRows[i];
     const code = cellText(cellFromRow(row, actualJoin));
     if (!code) continue;
     const key = code.toLowerCase();
-    const sig = sigCols
-      .map((col) => (cellText(cellFromRow(row, col)) || "").toLowerCase())
-      .join("\u0000");
-    const entry = byKey.get(key);
+    const csvLine = i + 2;
+    let entry = byKey.get(key);
     if (!entry) {
-      byKey.set(key, { code, count: 1, signatures: new Set([sig]) });
+      const valueSets = new Map<string, Set<string>>();
+      for (const col of sigCols) {
+        const norm = (cellText(cellFromRow(row, col)) || "").toLowerCase();
+        valueSets.set(col, new Set([norm]));
+      }
+      entry = { code, count: 1, csvLines: [csvLine], valueSets };
+      byKey.set(key, entry);
     } else {
       entry.count += 1;
-      entry.signatures.add(sig);
+      entry.csvLines.push(csvLine);
+      for (const col of sigCols) {
+        const norm = (cellText(cellFromRow(row, col)) || "").toLowerCase();
+        entry.valueSets.get(col)!.add(norm);
+      }
     }
   }
 
@@ -621,31 +653,83 @@ export function computeTaxonTableMatchDiagnostics(options: {
   );
 
   const extraInTaxonTable: string[] = [];
-  const conflictingDuplicates: Array<{ code: string; rowCount: number }> = [];
+  const conflictingDuplicates: TaxonConflictingDuplicate[] = [];
+  const columnCounts = new Map<
+    string,
+    { codeCount: number; usedCodeCount: number }
+  >();
+  let usedConflictingDuplicateCount = 0;
+
   for (const [key, entry] of byKey.entries()) {
-    if (!dataKeys.has(key)) {
+    const usedInDataTable = dataKeys.has(key);
+    if (!usedInDataTable) {
       extraInTaxonTable.push(entry.code);
     }
-    if (entry.count > 1 && entry.signatures.size > 1) {
-      conflictingDuplicates.push({ code: entry.code, rowCount: entry.count });
+    if (entry.count > 1) {
+      const conflictingColumns: string[] = [];
+      for (const col of sigCols) {
+        const values = entry.valueSets.get(col);
+        if (values && values.size > 1) {
+          conflictingColumns.push(col);
+          const colStat = columnCounts.get(col);
+          if (colStat) {
+            colStat.codeCount += 1;
+            if (usedInDataTable) colStat.usedCodeCount += 1;
+          } else {
+            columnCounts.set(col, {
+              codeCount: 1,
+              usedCodeCount: usedInDataTable ? 1 : 0,
+            });
+          }
+        }
+      }
+      if (conflictingColumns.length > 0) {
+        if (usedInDataTable) usedConflictingDuplicateCount += 1;
+        conflictingDuplicates.push({
+          code: entry.code,
+          rowCount: entry.count,
+          csvLines: entry.csvLines,
+          conflictingColumns,
+          usedInDataTable,
+        });
+      }
     }
   }
   extraInTaxonTable.sort((a, b) =>
     a.localeCompare(b, undefined, { numeric: true })
   );
-  conflictingDuplicates.sort((a, b) =>
-    a.code.localeCompare(b.code, undefined, { numeric: true })
+  conflictingDuplicates.sort(
+    (a, b) =>
+      Number(b.usedInDataTable) - Number(a.usedInDataTable) ||
+      a.code.localeCompare(b.code, undefined, { numeric: true })
   );
+
+  const conflictingColumnsSummary: TaxonConflictingColumnSummary[] = Array.from(
+    columnCounts.entries()
+  )
+    .map(([column, counts]) => ({
+      column,
+      codeCount: counts.codeCount,
+      usedCodeCount: counts.usedCodeCount,
+    }))
+    .sort(
+      (a, b) =>
+        b.codeCount - a.codeCount ||
+        a.column.localeCompare(b.column, undefined, { numeric: true })
+    );
 
   return {
     dataTableDistinctCount: dataKeys.size,
     taxonTableDistinctCount: byKey.size,
     taxonTableRowCount: classRows.length,
     matchedCount,
+    joinColumn: actualJoin,
     missingFromTaxonTable,
     missingRowCount,
     extraInTaxonTable,
     conflictingDuplicates,
+    conflictingColumnsSummary,
+    usedConflictingDuplicateCount,
   };
 }
 

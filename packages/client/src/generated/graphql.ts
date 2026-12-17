@@ -10431,6 +10431,7 @@ export type OverlayDataTable = Node & {
   sourceCsvFilename?: Maybe<Scalars['String']>;
   /** Immutable pre-nodata parquet used as the reprocess source so sentinels can be added or removed. @omit */
   sourceParquetRemote?: Maybe<Scalars['String']>;
+  sourceRowsUrl?: Maybe<Scalars['String']>;
   /** Stable logical identity for a data table across version replace and TOC publish. Draft and published copies share the same UUID. */
   stableId: Scalars['UUID'];
   /** Subject column. Code name: subject_column. Names what each row is an observation of. organism.column must equal this when organism enrichment is set. */
@@ -12432,6 +12433,12 @@ export type Query = Node & {
   overlayDataTableByNodeId?: Maybe<OverlayDataTable>;
   overlayDataTableLinkedTocIsDraft?: Maybe<Scalars['Boolean']>;
   overlayDataTableParquetPublicUrl?: Maybe<Scalars['String']>;
+  /**
+   * Admin-only paged lookup of all multi-row replicate groups (transects with
+   * >1 row per subject, or >1 row overall when no subject column is set)
+   * against the draft table's source.parquet for a proposed v2 configuration.
+   */
+  overlayDataTableReplicateSpotChecks?: Maybe<Scalars['JSON']>;
   overlayDataTableUpload?: Maybe<OverlayDataTableUpload>;
   /** Reads a single `OverlayDataTableUpload` using its globally unique `ID`. */
   overlayDataTableUploadByNodeId?: Maybe<OverlayDataTableUpload>;
@@ -13348,6 +13355,16 @@ export type QueryOverlayDataTableLinkedTocIsDraftArgs = {
 /** The root query type which gives access points into the data universe. */
 export type QueryOverlayDataTableParquetPublicUrlArgs = {
   pRemote?: Maybe<Scalars['String']>;
+};
+
+
+/** The root query type which gives access points into the data universe. */
+export type QueryOverlayDataTableReplicateSpotChecksArgs = {
+  config: Scalars['JSON'];
+  limit?: Maybe<Scalars['Int']>;
+  offset?: Maybe<Scalars['Int']>;
+  search?: Maybe<Scalars['String']>;
+  tableId: Scalars['Int'];
 };
 
 
@@ -23476,12 +23493,12 @@ export type GetTilePackageQuery = (
 
 export type ClientOverlayDataTableFragment = (
   { __typename?: 'OverlayDataTable' }
-  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'rowCount' | 'joinColumn' | 'overlayJoinColumn' | 'derivedProductVersion' | 'derivedProductRevision' | 'withinReplicateOp' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism'>
+  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'rowCount' | 'joinColumn' | 'overlayJoinColumn' | 'derivedProductVersion' | 'derivedProductRevision' | 'withinReplicateOp' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'sourceRowsUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism'>
 );
 
 export type OverlayDataTableDetailsFragment = (
   { __typename?: 'OverlayDataTable' }
-  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'originalCsvUrl' | 'derivedProductVersion' | 'derivedProductRevision' | 'derivedProductRemote' | 'taxonSourceRemote' | 'taxonSourceFilename' | 'taxonSourceCsvUrl' | 'taxonProductRevision' | 'taxonProductRemote' | 'withinReplicateOp' | 'zeroPopulationMode' | 'sentinelRules' | 'exclusionRules' | 'columnStatsUrl' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'diagnosticsUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
+  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'originalCsvUrl' | 'sourceRowsUrl' | 'derivedProductVersion' | 'derivedProductRevision' | 'derivedProductRemote' | 'taxonSourceRemote' | 'taxonSourceFilename' | 'taxonSourceCsvUrl' | 'taxonProductRevision' | 'taxonProductRemote' | 'withinReplicateOp' | 'zeroPopulationMode' | 'sentinelRules' | 'exclusionRules' | 'columnStatsUrl' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'diagnosticsUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
 );
 
 export type OverlayDataTableVisualizationMetadataQueryVariables = Exact<{
@@ -23758,6 +23775,20 @@ export type PreviewOverlayDataTableCoverageQueryVariables = Exact<{
 export type PreviewOverlayDataTableCoverageQuery = (
   { __typename?: 'Query' }
   & Pick<Query, 'previewOverlayDataTableCoverage'>
+);
+
+export type OverlayDataTableReplicateSpotChecksQueryVariables = Exact<{
+  tableId: Scalars['Int'];
+  config: Scalars['JSON'];
+  offset?: Maybe<Scalars['Int']>;
+  limit?: Maybe<Scalars['Int']>;
+  search?: Maybe<Scalars['String']>;
+}>;
+
+
+export type OverlayDataTableReplicateSpotChecksQuery = (
+  { __typename?: 'Query' }
+  & Pick<Query, 'overlayDataTableReplicateSpotChecks'>
 );
 
 export type SaveOverlayDataTableV2ConfigMutationVariables = Exact<{
@@ -28284,6 +28315,7 @@ export const ClientOverlayDataTableFragmentDoc = gql`
   queryUrl
   queryV2Url
   orgQueryUrl
+  sourceRowsUrl
   columnStatsUrl
   visualizationColumns
   visualizationOps
@@ -28576,6 +28608,7 @@ export const OverlayDataTableDetailsFragmentDoc = gql`
   parquetUrl
   sourceCsvFilename
   originalCsvUrl
+  sourceRowsUrl
   derivedProductVersion
   derivedProductRevision
   derivedProductRemote
@@ -38459,6 +38492,49 @@ export function usePreviewOverlayDataTableCoverageLazyQuery(baseOptions?: Apollo
 export type PreviewOverlayDataTableCoverageQueryHookResult = ReturnType<typeof usePreviewOverlayDataTableCoverageQuery>;
 export type PreviewOverlayDataTableCoverageLazyQueryHookResult = ReturnType<typeof usePreviewOverlayDataTableCoverageLazyQuery>;
 export type PreviewOverlayDataTableCoverageQueryResult = Apollo.QueryResult<PreviewOverlayDataTableCoverageQuery, PreviewOverlayDataTableCoverageQueryVariables>;
+export const OverlayDataTableReplicateSpotChecksDocument = gql`
+    query OverlayDataTableReplicateSpotChecks($tableId: Int!, $config: JSON!, $offset: Int, $limit: Int, $search: String) {
+  overlayDataTableReplicateSpotChecks(
+    tableId: $tableId
+    config: $config
+    offset: $offset
+    limit: $limit
+    search: $search
+  )
+}
+    `;
+
+/**
+ * __useOverlayDataTableReplicateSpotChecksQuery__
+ *
+ * To run a query within a React component, call `useOverlayDataTableReplicateSpotChecksQuery` and pass it any options that fit your needs.
+ * When your component renders, `useOverlayDataTableReplicateSpotChecksQuery` returns an object from Apollo Client that contains loading, error, and data properties
+ * you can use to render your UI.
+ *
+ * @param baseOptions options that will be passed into the query, supported options are listed on: https://www.apollographql.com/docs/react/api/react-hooks/#options;
+ *
+ * @example
+ * const { data, loading, error } = useOverlayDataTableReplicateSpotChecksQuery({
+ *   variables: {
+ *      tableId: // value for 'tableId'
+ *      config: // value for 'config'
+ *      offset: // value for 'offset'
+ *      limit: // value for 'limit'
+ *      search: // value for 'search'
+ *   },
+ * });
+ */
+export function useOverlayDataTableReplicateSpotChecksQuery(baseOptions: Apollo.QueryHookOptions<OverlayDataTableReplicateSpotChecksQuery, OverlayDataTableReplicateSpotChecksQueryVariables>) {
+        const options = {...defaultOptions, ...baseOptions}
+        return Apollo.useQuery<OverlayDataTableReplicateSpotChecksQuery, OverlayDataTableReplicateSpotChecksQueryVariables>(OverlayDataTableReplicateSpotChecksDocument, options);
+      }
+export function useOverlayDataTableReplicateSpotChecksLazyQuery(baseOptions?: Apollo.LazyQueryHookOptions<OverlayDataTableReplicateSpotChecksQuery, OverlayDataTableReplicateSpotChecksQueryVariables>) {
+          const options = {...defaultOptions, ...baseOptions}
+          return Apollo.useLazyQuery<OverlayDataTableReplicateSpotChecksQuery, OverlayDataTableReplicateSpotChecksQueryVariables>(OverlayDataTableReplicateSpotChecksDocument, options);
+        }
+export type OverlayDataTableReplicateSpotChecksQueryHookResult = ReturnType<typeof useOverlayDataTableReplicateSpotChecksQuery>;
+export type OverlayDataTableReplicateSpotChecksLazyQueryHookResult = ReturnType<typeof useOverlayDataTableReplicateSpotChecksLazyQuery>;
+export type OverlayDataTableReplicateSpotChecksQueryResult = Apollo.QueryResult<OverlayDataTableReplicateSpotChecksQuery, OverlayDataTableReplicateSpotChecksQueryVariables>;
 export const SaveOverlayDataTableV2ConfigDocument = gql`
     mutation SaveOverlayDataTableV2Config($input: SaveOverlayDataTableV2ConfigInput!) {
   saveOverlayDataTableV2Config(input: $input) {
@@ -45926,6 +46002,7 @@ export const namedOperations = {
     OverlayDataTableVisualizationMetadata: 'OverlayDataTableVisualizationMetadata',
     OverlayDataTableVisualizationMetadataForLayer: 'OverlayDataTableVisualizationMetadataForLayer',
     PreviewOverlayDataTableCoverage: 'PreviewOverlayDataTableCoverage',
+    OverlayDataTableReplicateSpotChecks: 'OverlayDataTableReplicateSpotChecks',
     ProjectAccessControlSettings: 'ProjectAccessControlSettings',
     ProjectChangeLogHistory: 'ProjectChangeLogHistory',
     ChangeLogEntityLookups: 'ChangeLogEntityLookups',

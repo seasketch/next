@@ -18,12 +18,18 @@ import {
   type FunnelExclusionRuleImpact,
   type FunnelNodataColumnImpact,
   type FunnelUnmatchedKeySample,
+  type MultiRowJoinKeySummary,
   type ReplicateSpotCheck,
+  type ReplicateSpotChecksPage,
   type SentinelCandidate,
   type SentinelRule,
   type SentinelRuleHit,
   type SiteMatrixCell,
+  SOURCE_ROW_COLUMN,
+  type SourceRowPointer,
   type TimelineResolution,
+  type WithinEventVarianceKind,
+  type WithinEventVaryingColumnDetail,
   TIMELINE_RESOLUTIONS,
   chooseTimelineResolution,
   computeSiteOrientation,
@@ -59,6 +65,7 @@ interface Stage5ClassificationCacheEntry {
   surveyContextCols: string[];
   promotedObsCols: string[];
   withinEventVaryingSurveyColumns: string[];
+  withinEventVaryingDetails: WithinEventVaryingColumnDetail[];
   minimalEventJoinCols?: string[];
 }
 
@@ -347,6 +354,10 @@ export interface V2PipelineContext {
   observationColumns: string[];
   /** Non-detail candidate survey columns that vary within a single replicate. */
   withinEventVaryingSurveyColumns: string[];
+  /** Structured prevalence & sample row pointers for each varying survey column. */
+  withinEventVaryingDetails: WithinEventVaryingColumnDetail[];
+  /** Whether `source.parquet` contains the 1-based original CSV line number column `_source_row`. */
+  hasSourceRowColumn: boolean;
   /** Configured columns referenced in `config` that do not exist in `source.parquet`. */
   missingConfiguredColumns: MissingConfiguredColumnEntry[];
   /** Exclusion conditions whose values do not match a numeric column type. */
@@ -381,6 +392,176 @@ export interface V2PipelineContext {
     distinctSubjects: number;
     isRowPerEventSummary: boolean;
   };
+}
+
+function buildSourceRowPointerFromRows(
+  rows: Array<{ parquet_row: unknown; source_row: unknown }>,
+  options: {
+    hasSourceRowColumn: boolean;
+    label?: string;
+    summary?: string;
+    highlightColumns?: string[];
+    totalMatchingRows?: number;
+  },
+): SourceRowPointer | null {
+  const parquetRows: number[] = [];
+  const sourceRows: number[] = [];
+  const seen = new Set<number>();
+  for (const r of rows) {
+    const pr = Number(r.parquet_row);
+    if (!Number.isSafeInteger(pr) || pr < 0 || seen.has(pr)) continue;
+    seen.add(pr);
+    parquetRows.push(pr);
+    if (options.hasSourceRowColumn) {
+      const sr = Number(r.source_row);
+      if (Number.isSafeInteger(sr) && sr >= 1) {
+        sourceRows.push(sr);
+      }
+    }
+  }
+  if (parquetRows.length === 0) return null;
+  const pointer: SourceRowPointer = {
+    parquetRows,
+    ...(options.hasSourceRowColumn && sourceRows.length === parquetRows.length
+      ? { sourceRows }
+      : {}),
+    ...(options.label ? { label: options.label } : {}),
+    ...(options.summary ? { summary: options.summary } : {}),
+    ...(options.highlightColumns && options.highlightColumns.length > 0
+      ? { highlightColumns: options.highlightColumns }
+      : {}),
+    ...(typeof options.totalMatchingRows === "number" &&
+    Number.isFinite(options.totalMatchingRows)
+      ? { totalMatchingRows: options.totalMatchingRows }
+      : {}),
+  };
+  return pointer;
+}
+
+async function sampleVaryingColumnPointers(
+  conn: DuckDBConnection,
+  options: {
+    column: string;
+    repKeyCols: string[];
+    hasSourceRowColumn: boolean;
+    maxReplicates?: number;
+    maxRowsPerReplicate?: number;
+  },
+): Promise<SourceRowPointer[]> {
+  const {
+    column,
+    repKeyCols,
+    hasSourceRowColumn,
+    maxReplicates = 3,
+    maxRowsPerReplicate = 25,
+  } = options;
+  const qCol = quoteIdent(column);
+  const qSourceRow = quoteIdent(SOURCE_ROW_COLUMN);
+  const keySelectAliases = repKeyCols
+    .map((c, idx) => `${quoteIdent(c)} AS __rk_${idx}`)
+    .join(", ");
+  const keyGroupBy = repKeyCols.map(quoteIdent).join(", ");
+  const keyOrderBy = repKeyCols.map((_, idx) => `__rk_${idx}`).join(", ");
+
+  const offending = await all<Record<string, unknown>>(
+    conn,
+    `SELECT
+       ${keySelectAliases},
+       COUNT(*)::BIGINT AS __rep_rows
+     FROM _v2_cleaned
+     WHERE NOT __is_null_sentinel
+     GROUP BY ${keyGroupBy}
+     HAVING (MIN(${qCol}) IS DISTINCT FROM MAX(${qCol}) OR (COUNT(${qCol}) > 0 AND COUNT(${qCol}) < COUNT(*)))
+     ORDER BY (CASE WHEN COUNT(*) <= ${maxRowsPerReplicate} THEN 0 ELSE 1 END), COUNT(*) ASC, ${keyOrderBy}
+     LIMIT ${maxReplicates}`,
+  );
+  if (offending.length === 0) return [];
+
+  // Pull representative rows for each offending replicate, ensuring every
+  // distinct value (including NULL) of `column` appears in the sample.
+  const pointers: SourceRowPointer[] = [];
+  for (let repIdx = 0; repIdx < offending.length; repIdx++) {
+    const off = offending[repIdx];
+    const totalMatchingRows = toInt(off.__rep_rows);
+    const labelParts: string[] = [];
+    const whereClauses: string[] = ["NOT __is_null_sentinel"];
+    for (let k = 0; k < repKeyCols.length; k++) {
+      const keyCol = repKeyCols[k];
+      const val = off[`__rk_${k}`];
+      if (val === null || val === undefined) {
+        labelParts.push(`${keyCol} = (blank)`);
+        whereClauses.push(`${quoteIdent(keyCol)} IS NULL`);
+      } else {
+        const s = String(val);
+        labelParts.push(`${keyCol} = ${s}`);
+        whereClauses.push(`CAST(${quoteIdent(keyCol)} AS VARCHAR) = ${sqlString(s)}`);
+      }
+    }
+
+    const rowSample = await all<{
+      parquet_row: unknown;
+      source_row: unknown;
+      col_val: unknown;
+    }>(
+      conn,
+      `WITH rep_rows AS (
+         SELECT
+           __parquet_row AS parquet_row,
+           ${qSourceRow} AS source_row,
+           CAST(${qCol} AS VARCHAR) AS col_val,
+           row_number() OVER (
+             PARTITION BY CAST(${qCol} AS VARCHAR)
+             ORDER BY COALESCE(${qSourceRow}, __parquet_row) ASC
+           ) AS __val_rn
+         FROM _v2_cleaned
+         WHERE ${whereClauses.join(" AND ")}
+       ),
+       picked AS (
+         SELECT parquet_row, source_row, col_val
+         FROM rep_rows
+         ORDER BY __val_rn ASC, COALESCE(source_row, parquet_row) ASC
+         LIMIT ${maxRowsPerReplicate}
+       )
+       SELECT parquet_row, source_row, col_val
+       FROM picked
+       ORDER BY COALESCE(source_row, parquet_row) ASC`,
+    );
+
+    const distinctVals: string[] = [];
+    let sawNull = false;
+    for (const r of rowSample) {
+      if (r.col_val === null || r.col_val === undefined) {
+        sawNull = true;
+      } else {
+        const sv = String(r.col_val);
+        if (!distinctVals.includes(sv)) distinctVals.push(sv);
+      }
+    }
+    const summaryTokens = distinctVals.slice(0, 4);
+    if (sawNull) summaryTokens.push("(blank)");
+    const summary =
+      distinctVals.length > 4
+        ? `${summaryTokens.join(", ")}, …`
+        : summaryTokens.join(", ");
+
+    const highlightColumns = Array.from(
+      new Set([
+        column,
+        ...repKeyCols.filter(
+          (c) => c !== WHEN_START_COLUMN && c !== WHEN_END_COLUMN,
+        ),
+      ]),
+    );
+    const pointer = buildSourceRowPointerFromRows(rowSample, {
+      hasSourceRowColumn,
+      label: labelParts.join(" · "),
+      summary: summary || undefined,
+      highlightColumns,
+      totalMatchingRows,
+    });
+    if (pointer) pointers.push(pointer);
+  }
+  return pointers;
 }
 
 /**
@@ -418,20 +599,28 @@ export async function buildV2SourcePipeline(
 
   await run(
     conn,
-    `CREATE OR REPLACE TEMP VIEW _v2_src_raw AS SELECT * FROM read_parquet('${escapedSource}')`,
+    `CREATE OR REPLACE TEMP VIEW _v2_src_raw AS SELECT * EXCLUDE (file_row_number), file_row_number::BIGINT AS __parquet_row FROM read_parquet('${escapedSource}', file_row_number=true)`,
   );
 
   const described = await all<{ column_name: string; column_type: string }>(
     conn,
     `DESCRIBE SELECT * FROM _v2_src_raw`,
   );
+  const hasSourceRowColumn = described.some(
+    (r) => String(r.column_name) === SOURCE_ROW_COLUMN,
+  );
+  const isInternalPipelineColumn = (name: string): boolean =>
+    name === WHEN_START_COLUMN ||
+    name === WHEN_END_COLUMN ||
+    name === SOURCE_ROW_COLUMN ||
+    name === "__parquet_row";
   const allColumns = described
     .map((r) => String(r.column_name))
-    .filter((c) => c !== WHEN_START_COLUMN && c !== WHEN_END_COLUMN);
+    .filter((c) => !isInternalPipelineColumn(c));
   const columnTypes = new Map<string, string>();
   for (const r of described) {
     const name = String(r.column_name);
-    if (name !== WHEN_START_COLUMN && name !== WHEN_END_COLUMN) {
+    if (!isInternalPipelineColumn(name)) {
       columnTypes.set(name, String(r.column_type));
     }
   }
@@ -727,10 +916,14 @@ export async function buildV2SourcePipeline(
     return `CASE WHEN ${qCol} IS NULL THEN NULL WHEN (${pred}) THEN NULL ELSE ${qCol} END AS ${qCol}`;
   });
 
+  const sourceRowExpr = hasSourceRowColumn
+    ? quoteIdent(SOURCE_ROW_COLUMN)
+    : `NULL::BIGINT AS ${quoteIdent(SOURCE_ROW_COLUMN)}`;
+
   await run(
     conn,
     `CREATE OR REPLACE TEMP VIEW _v2_nodata_applied AS
-     SELECT ${cleanedSelectCols.join(", ")} FROM _v2_unexcluded`,
+     SELECT __parquet_row, ${sourceRowExpr}, ${cleanedSelectCols.join(", ")} FROM _v2_unexcluded`,
   );
 
   let whenStartExpr = "NULL::BIGINT";
@@ -872,6 +1065,7 @@ export async function buildV2SourcePipeline(
     subjectColumn === null && replicateColumns.length === 0;
 
   let withinEventVaryingSurveyColumns: string[] = [];
+  let withinEventVaryingDetails: WithinEventVaryingColumnDetail[] = [];
   const promotedObsCols: string[] = [];
   const surveyContextCols: string[] = [];
 
@@ -902,6 +1096,7 @@ export async function buildV2SourcePipeline(
     withinEventVaryingSurveyColumns = [
       ...cachedStage5.withinEventVaryingSurveyColumns,
     ];
+    withinEventVaryingDetails = [...cachedStage5.withinEventVaryingDetails];
   } else if (candidateSurveyCols.length > 0) {
     // When raw temporal columns map 1:1 injectively to `(_when_start, _when_end)`
     // (verified on `_v2_when_map`), grouping by the raw temporal columns is
@@ -915,17 +1110,22 @@ export async function buildV2SourcePipeline(
     );
     const repKeySql = repKeyCols.map(quoteIdent).join(", ");
 
-    // Single pass: determine which candidate survey columns vary within a replicate.
-    // Using `MIN(x) IS DISTINCT FROM MAX(x) OR (COUNT(x) > 0 AND COUNT(x) < COUNT(*))`
+    // Single pass: determine which candidate survey columns vary within a replicate,
+    // how many replicates vary, and whether non-null values differ vs NULL/non-NULL mix.
+    // Using `MIN(x) IS DISTINCT FROM MAX(x)` and `COUNT(x) > 0 AND COUNT(x) < COUNT(*)`
     // is mathematically identical to checking >1 distinct value (including NULL) with
     // zero per-group hash tables (~15–20× faster than COUNT(DISTINCT) on 15M rows).
     const varSelects = candidateSurveyCols.map((col, idx) => {
       const q = quoteIdent(col);
-      return `(MIN(${q}) IS DISTINCT FROM MAX(${q}) OR (COUNT(${q}) > 0 AND COUNT(${q}) < COUNT(*))) AS v_${idx}`;
+      return `(MIN(${q}) IS DISTINCT FROM MAX(${q})) AS vd_${idx}, (COUNT(${q}) > 0 AND COUNT(${q}) < COUNT(*)) AS vn_${idx}`;
     });
-    const varOuter = candidateSurveyCols.map(
-      (_, idx) => `COALESCE(BOOL_OR(v_${idx}), FALSE) AS v_${idx}`,
-    );
+    const varOuter = [
+      `COUNT(*)::BIGINT AS total_reps`,
+      ...candidateSurveyCols.map(
+        (_, idx) =>
+          `COUNT(*) FILTER (WHERE vd_${idx} OR vn_${idx})::BIGINT AS vc_${idx}, COALESCE(BOOL_OR(vd_${idx}), FALSE) AS has_vd_${idx}, COALESCE(BOOL_OR(vn_${idx}), FALSE) AS has_vn_${idx}`,
+      ),
+    ];
 
     const varRows = await all<Record<string, unknown>>(
       conn,
@@ -938,12 +1138,27 @@ export async function buildV2SourcePipeline(
        )`,
     );
     const varRow = varRows[0] || {};
+    const totalStage5Reps = toInt(varRow.total_reps);
 
     const varyingCandidates: string[] = [];
+    const varyingStatsByCol = new Map<
+      string,
+      { count: number; varianceKind: WithinEventVarianceKind }
+    >();
     for (let i = 0; i < candidateSurveyCols.length; i++) {
       const col = candidateSurveyCols[i];
-      if (Boolean(varRow[`v_${i}`])) {
+      const varyingCount = toInt(varRow[`vc_${i}`]);
+      if (varyingCount > 0) {
+        const hasVd = Boolean(varRow[`has_vd_${i}`]);
+        const hasVn = Boolean(varRow[`has_vn_${i}`]);
+        const varianceKind: WithinEventVarianceKind =
+          hasVd && hasVn
+            ? "both"
+            : hasVn
+              ? "null_and_value"
+              : "values_differ";
         varyingCandidates.push(col);
+        varyingStatsByCol.set(col, { count: varyingCount, varianceKind });
       } else {
         surveyContextCols.push(col);
       }
@@ -1185,12 +1400,32 @@ export async function buildV2SourcePipeline(
           withinEventVaryingSurveyColumns.push(col);
         }
       }
+
+      for (const col of withinEventVaryingSurveyColumns) {
+        const stat = varyingStatsByCol.get(col);
+        if (!stat) continue;
+        const samplePointers = await sampleVaryingColumnPointers(conn, {
+          column: col,
+          repKeyCols,
+          hasSourceRowColumn,
+          maxReplicates: 3,
+          maxRowsPerReplicate: 25,
+        });
+        withinEventVaryingDetails.push({
+          column: col,
+          varyingReplicateCount: stat.count,
+          totalReplicateCount: totalStage5Reps,
+          varianceKind: stat.varianceKind,
+          samplePointers,
+        });
+      }
     }
 
     setStage5Cached(stage5CacheKey, {
       surveyContextCols: [...surveyContextCols],
       promotedObsCols: [...promotedObsCols],
       withinEventVaryingSurveyColumns: [...withinEventVaryingSurveyColumns],
+      withinEventVaryingDetails: [...withinEventVaryingDetails],
     });
   }
 
@@ -1790,6 +2025,8 @@ export async function buildV2SourcePipeline(
     eventColumns,
     observationColumns,
     withinEventVaryingSurveyColumns,
+    withinEventVaryingDetails,
+    hasSourceRowColumn,
     missingConfiguredColumns,
     exclusionTypeMismatches,
     minimalEventJoinCols,
@@ -2005,6 +2242,498 @@ function computeFractionQuantiles(
     p50: at(0.5),
     p75: at(0.75),
     max: at(1),
+  };
+}
+
+function formatEpochPeriodKey(
+  epochSec: unknown,
+  resolution: TimelineResolution,
+): string {
+  const n = Number(epochSec);
+  if (!Number.isFinite(n)) return "all";
+  const d = new Date(n * 1000);
+  if (Number.isNaN(d.getTime())) return "all";
+  const y = d.getUTCFullYear();
+  if (resolution === "year") return String(y);
+  if (resolution === "quarter") {
+    return `${y}-Q${Math.floor(d.getUTCMonth() / 3) + 1}`;
+  }
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  if (resolution === "month") return `${y}-${m}`;
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+const MAX_MULTI_ROW_JOIN_KEYS = 25;
+
+interface QueryReplicateSpotChecksResult {
+  items: ReplicateSpotCheck[];
+  totalGroups: number;
+  totalReplicates: number;
+  multiRowReplicateCount: number;
+  multiRowGroupCount: number;
+  multiRowJoinKeyCount: number;
+  multiRowJoinKeys: MultiRowJoinKeySummary[];
+  groupedBySubject: boolean;
+  hasMore: boolean;
+}
+
+/**
+ * Shared spot-check query engine powering both the compact 5-row inline preview
+ * in `computeAuthoringCoverageSummary` and the on-demand paged explorer
+ * (`action: "replicateSpotChecks"`).
+ */
+async function queryReplicateSpotChecks(
+  conn: DuckDBConnection,
+  ctx: V2PipelineContext,
+  options: {
+    offset: number;
+    limit: number;
+    diversifyReplicates?: boolean;
+    multiRowOnly?: boolean;
+    search?: string | null;
+    periodLookup?: { periods: Array<{ key: string }> };
+  },
+): Promise<QueryReplicateSpotChecksResult> {
+  const primaryValueCol = ctx.valueColumns[0] ?? null;
+  const subjectColumn =
+    ctx.subjectColumn && ctx.observationColumns.includes(ctx.subjectColumn)
+      ? ctx.subjectColumn
+      : null;
+  const groupedBySubject = subjectColumn !== null;
+
+  if (!primaryValueCol || ctx.stats.replicateCount === 0) {
+    return {
+      items: [],
+      totalGroups: 0,
+      totalReplicates: 0,
+      multiRowReplicateCount: 0,
+      multiRowGroupCount: 0,
+      multiRowJoinKeyCount: 0,
+      multiRowJoinKeys: [],
+      groupedBySubject,
+      hasMore: false,
+    };
+  }
+
+  const qJoin = quoteIdent(ctx.joinColumn);
+  const qVal = quoteIdent(primaryValueCol);
+  const qSubj = subjectColumn ? quoteIdent(subjectColumn) : null;
+  const subjectExpr = qSubj ? `CAST(o.${qSubj} AS VARCHAR)` : null;
+  const idSelects = ctx.replicateColumns
+    .map((c, i) => `ANY_VALUE(CAST(e.${quoteIdent(c)} AS VARCHAR)) AS rid_${i}`)
+    .join(", ");
+
+  const useEventPeriods = Boolean(options.periodLookup);
+  const periodJoinSql = useEventPeriods
+    ? `LEFT JOIN _v2_event_periods ep ON e.event_id = ep.event_id`
+    : "";
+  const periodSelectSql = useEventPeriods
+    ? `, ANY_VALUE(ep.period_idx) AS period_idx`
+    : ctx.hasTemporal
+      ? `, ANY_VALUE(e.${quoteIdent(WHEN_START_COLUMN)}) AS when_start`
+      : "";
+
+  const baseCteSql = subjectExpr
+    ? `grouped AS (
+         SELECT
+           e.replicate_id,
+           ${subjectExpr} AS subject,
+           COUNT(DISTINCT e.event_id)::BIGINT AS event_cnt,
+           COUNT(o.event_id)::BIGINT AS obs_cnt,
+           SUM(TRY_CAST(o.${qVal} AS DOUBLE)) AS within_sum,
+           AVG(TRY_CAST(o.${qVal} AS DOUBLE)) AS within_mean,
+           ANY_VALUE(CAST(e.${qJoin} AS VARCHAR)) AS join_key
+           ${periodSelectSql}
+           ${idSelects ? `, ${idSelects}` : ""}
+         FROM _v2_events e
+         INNER JOIN _v2_observations o ON e.event_id = o.event_id
+         ${periodJoinSql}
+         WHERE o.${qSubj} IS NOT NULL
+           AND TRIM(${subjectExpr}) <> ''
+         GROUP BY e.replicate_id, ${subjectExpr}
+         HAVING COUNT(o.event_id) > 1
+       )`
+    : `grouped AS (
+         SELECT
+           e.replicate_id,
+           COUNT(DISTINCT e.event_id)::BIGINT AS event_cnt,
+           COUNT(o.event_id)::BIGINT AS obs_cnt,
+           SUM(TRY_CAST(o.${qVal} AS DOUBLE)) AS within_sum,
+           AVG(TRY_CAST(o.${qVal} AS DOUBLE)) AS within_mean,
+           ANY_VALUE(CAST(e.${qJoin} AS VARCHAR)) AS join_key
+           ${periodSelectSql}
+           ${idSelects ? `, ${idSelects}` : ""}
+         FROM _v2_events e
+         ${periodJoinSql}
+         LEFT JOIN _v2_observations o ON e.event_id = o.event_id
+         GROUP BY e.replicate_id
+         HAVING COUNT(o.event_id) > ${options.multiRowOnly ? 1 : 0}
+       )`;
+
+  const trimmedSearch =
+    typeof options.search === "string"
+      ? options.search.trim().slice(0, 120)
+      : "";
+  let filteredWhereSql = "";
+  if (trimmedSearch.length > 0) {
+    const escaped = trimmedSearch
+      .replace(/\\/g, "\\\\")
+      .replace(/%/g, "\\%")
+      .replace(/_/g, "\\_");
+    const likeSql = sqlString(`%${escaped}%`);
+    const searchPreds: string[] = [
+      `COALESCE(join_key, '') ILIKE ${likeSql} ESCAPE '\\'`,
+    ];
+    for (let i = 0; i < ctx.replicateColumns.length; i++) {
+      searchPreds.push(`COALESCE(rid_${i}, '') ILIKE ${likeSql} ESCAPE '\\'`);
+    }
+    if (groupedBySubject) {
+      searchPreds.push(`COALESCE(subject, '') ILIKE ${likeSql} ESCAPE '\\'`);
+    }
+    if (!useEventPeriods && ctx.hasTemporal) {
+      searchPreds.push(
+        `COALESCE(CAST(EXTRACT(YEAR FROM to_timestamp(when_start)) AS VARCHAR), '') ILIKE ${likeSql} ESCAPE '\\'`,
+      );
+    }
+    filteredWhereSql = `WHERE ${searchPreds.join(" OR ")}`;
+  }
+
+  const countRows = await all<{
+    total_groups: number;
+    total_replicates: number;
+    multi_groups: number;
+    multi_replicates: number;
+    multi_join_keys: number;
+  }>(
+    conn,
+    `WITH ${baseCteSql},
+     filtered AS (
+       SELECT * FROM grouped ${filteredWhereSql}
+     )
+     SELECT
+       COUNT(*)::BIGINT AS total_groups,
+       COUNT(DISTINCT replicate_id)::BIGINT AS total_replicates,
+       COUNT(*) FILTER (WHERE obs_cnt > 1)::BIGINT AS multi_groups,
+       COUNT(DISTINCT replicate_id) FILTER (WHERE obs_cnt > 1)::BIGINT AS multi_replicates,
+       COUNT(DISTINCT join_key) FILTER (WHERE obs_cnt > 1)::BIGINT AS multi_join_keys
+     FROM filtered`,
+  );
+  const counts = countRows[0] || {};
+  const totalGroups = toInt(counts.total_groups);
+  const totalReplicates = toInt(counts.total_replicates);
+  const multiRowGroupCount = toInt(counts.multi_groups);
+  const multiRowReplicateCount = toInt(counts.multi_replicates);
+  const multiRowJoinKeyCount = toInt(counts.multi_join_keys);
+
+  if (totalGroups === 0) {
+    return {
+      items: [],
+      totalGroups: 0,
+      totalReplicates: 0,
+      multiRowReplicateCount,
+      multiRowGroupCount,
+      multiRowJoinKeyCount,
+      multiRowJoinKeys: [],
+      groupedBySubject,
+      hasMore: false,
+    };
+  }
+
+  let multiRowJoinKeys: MultiRowJoinKeySummary[] = [];
+  if (
+    multiRowJoinKeyCount > 0 &&
+    multiRowJoinKeyCount <= MAX_MULTI_ROW_JOIN_KEYS
+  ) {
+    const jkRows = await all<{ join_key: string | null; rep_cnt: number }>(
+      conn,
+      `WITH ${baseCteSql},
+       filtered AS (
+         SELECT * FROM grouped ${filteredWhereSql}
+       )
+       SELECT
+         CAST(join_key AS VARCHAR) AS join_key,
+         COUNT(DISTINCT replicate_id)::BIGINT AS rep_cnt
+       FROM filtered
+       WHERE obs_cnt > 1
+       GROUP BY join_key
+       ORDER BY rep_cnt DESC, join_key ASC
+       LIMIT ${MAX_MULTI_ROW_JOIN_KEYS}`,
+    );
+    multiRowJoinKeys = jkRows.map((row) => ({
+      value: row.join_key === null || row.join_key === undefined ? "" : String(row.join_key),
+      replicateCount: toInt(row.rep_cnt),
+    }));
+  }
+
+  const safeOffset = Math.max(0, Math.floor(options.offset));
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(options.limit)));
+
+  const pageSql =
+    options.diversifyReplicates && groupedBySubject
+      ? `WITH ${baseCteSql},
+         filtered AS (
+           SELECT * FROM grouped ${filteredWhereSql}
+         ),
+         ranked AS (
+           SELECT
+             *,
+             row_number() OVER (
+               PARTITION BY replicate_id
+               ORDER BY obs_cnt DESC, subject ASC
+             ) AS __rep_rn
+           FROM filtered
+         )
+         SELECT * EXCLUDE (__rep_rn)
+         FROM ranked
+         ORDER BY __rep_rn ASC, obs_cnt DESC, replicate_id ASC, subject ASC
+         LIMIT ${safeLimit} OFFSET ${safeOffset}`
+      : `WITH ${baseCteSql},
+         filtered AS (
+           SELECT * FROM grouped ${filteredWhereSql}
+         )
+         SELECT *
+         FROM filtered
+         ORDER BY (obs_cnt > 1) DESC, obs_cnt DESC, replicate_id ASC${groupedBySubject ? ", subject ASC" : ""}
+         LIMIT ${safeLimit} OFFSET ${safeOffset}`;
+
+  const spotRows = await all<Record<string, unknown>>(conn, pageSql);
+
+  // Pull source-row pointers for the returned page in a single DuckDB pass.
+  const MAX_SPOT_CHECK_ROWS = 50;
+  const spotSourceRowsByKey = new Map<
+    string,
+    Array<{ parquet_row: unknown; source_row: unknown }>
+  >();
+  if (spotRows.length > 0) {
+    const repIdsUnique = Array.from(
+      new Set(spotRows.map((r) => toInt(r.replicate_id))),
+    );
+    const repIdListSql = repIdsUnique.join(", ");
+    const canFoldExplicitZeros =
+      subjectColumn !== null && ctx.config.withinReplicateOp !== "mean";
+    const srcRowExpr = ctx.hasSourceRowColumn
+      ? quoteIdent(SOURCE_ROW_COLUMN)
+      : "NULL::BIGINT";
+    const srcRowExprC = ctx.hasSourceRowColumn
+      ? `c.${quoteIdent(SOURCE_ROW_COLUMN)}`
+      : "NULL::BIGINT";
+
+    let ptrSql: string;
+    if (ctx.stats.isRowPerEventSummary) {
+      const obsKeepWhere = canFoldExplicitZeros
+        ? `NOT __is_zero_sentinel AND (__has_non_zero_val OR __is_mixed_zero_null)`
+        : `NOT __is_zero_sentinel AND __has_non_null_val`;
+      const pairFilter = subjectColumn
+        ? `AND (${spotRows
+            .map(
+              (r) =>
+                `(event_id = ${toInt(r.replicate_id)} AND CAST(${qSubj} AS VARCHAR) = ${sqlString(String(r.subject ?? ""))})`,
+            )
+            .join(" OR ")})`
+        : "";
+      ptrSql = `WITH matched AS (
+        SELECT
+          event_id AS replicate_id,
+          ${subjectColumn ? `CAST(${qSubj} AS VARCHAR) AS subject,` : ""}
+          __parquet_row AS parquet_row,
+          ${srcRowExpr} AS source_row,
+          row_number() OVER (
+            PARTITION BY event_id${subjectColumn ? `, CAST(${qSubj} AS VARCHAR)` : ""}
+            ORDER BY COALESCE(${srcRowExpr}, __parquet_row) ASC
+          ) AS __rn
+        FROM _v2_joined_rows
+        WHERE event_id IN (${repIdListSql})
+          AND (${obsKeepWhere})
+          ${pairFilter}
+      )
+      SELECT replicate_id${subjectColumn ? ", subject" : ""}, parquet_row, source_row
+      FROM matched
+      WHERE __rn <= ${MAX_SPOT_CHECK_ROWS}
+      ORDER BY replicate_id ASC${subjectColumn ? ", subject ASC" : ""}, COALESCE(source_row, parquet_row) ASC`;
+    } else {
+      const minJoinColsSql = ctx.minimalEventJoinCols
+        .map(quoteIdent)
+        .join(", ");
+      const minJoinPred = ctx.minimalEventJoinCols
+        .map(
+          (c) => `c.${quoteIdent(c)} IS NOT DISTINCT FROM e.${quoteIdent(c)}`,
+        )
+        .join(" AND ");
+      const obsKeepWhereC = canFoldExplicitZeros
+        ? `NOT c.__is_zero_sentinel AND (c.__has_non_zero_val OR c.__is_mixed_zero_null)`
+        : `NOT c.__is_zero_sentinel AND c.__has_non_null_val`;
+      const pairFilter = subjectColumn
+        ? `AND (${spotRows
+            .map(
+              (r) =>
+                `(e.replicate_id = ${toInt(r.replicate_id)} AND CAST(c.${qSubj} AS VARCHAR) = ${sqlString(String(r.subject ?? ""))})`,
+            )
+            .join(" OR ")})`
+        : "";
+      ptrSql = `WITH target_events AS (
+        SELECT event_id, replicate_id${minJoinColsSql ? `, ${minJoinColsSql}` : ""}
+        FROM _v2_events
+        WHERE replicate_id IN (${repIdListSql})
+      ),
+      matched AS (
+        SELECT
+          e.replicate_id,
+          ${subjectColumn ? `CAST(c.${qSubj} AS VARCHAR) AS subject,` : ""}
+          c.__parquet_row AS parquet_row,
+          ${srcRowExprC} AS source_row,
+          row_number() OVER (
+            PARTITION BY e.replicate_id${subjectColumn ? `, CAST(c.${qSubj} AS VARCHAR)` : ""}
+            ORDER BY COALESCE(${srcRowExprC}, c.__parquet_row) ASC
+          ) AS __rn
+        FROM _v2_cleaned c
+        INNER JOIN target_events e
+          ON ${minJoinPred}
+        WHERE NOT c.__is_null_sentinel
+          AND (${obsKeepWhereC})
+          ${pairFilter}
+      )
+      SELECT replicate_id${subjectColumn ? ", subject" : ""}, parquet_row, source_row
+      FROM matched
+      WHERE __rn <= ${MAX_SPOT_CHECK_ROWS}
+      ORDER BY replicate_id ASC${subjectColumn ? ", subject ASC" : ""}, COALESCE(source_row, parquet_row) ASC`;
+    }
+
+    const ptrRows = await all<Record<string, unknown>>(conn, ptrSql);
+    for (const pr of ptrRows) {
+      const repId = toInt(pr.replicate_id);
+      const key = subjectColumn
+        ? `${repId}\u0000${pr.subject === null || pr.subject === undefined ? "" : String(pr.subject)}`
+        : String(repId);
+      let bucket = spotSourceRowsByKey.get(key);
+      if (!bucket) {
+        bucket = [];
+        spotSourceRowsByKey.set(key, bucket);
+      }
+      bucket.push({
+        parquet_row: pr.parquet_row,
+        source_row: pr.source_row,
+      });
+    }
+  }
+
+  const spotHighlightColumns = Array.from(
+    new Set([
+      primaryValueCol,
+      ctx.joinColumn,
+      ...ctx.temporalSourceColumns.filter(
+        (c) => c !== WHEN_START_COLUMN && c !== WHEN_END_COLUMN,
+      ),
+      ...ctx.replicateColumns,
+      ...(subjectColumn ? [subjectColumn] : []),
+    ]),
+  );
+
+  const defaultRes = resolveDefaultTimelineResolution(ctx.config);
+  const items: ReplicateSpotCheck[] = [];
+
+  for (const r of spotRows) {
+    const repIds: Record<string, string | null> = {};
+    for (let i = 0; i < ctx.replicateColumns.length; i++) {
+      const raw = r[`rid_${i}`];
+      repIds[ctx.replicateColumns[i]] =
+        raw === null || raw === undefined ? null : String(raw);
+    }
+    const periodKey = options.periodLookup
+      ? (options.periodLookup.periods[toInt(r.period_idx)]?.key ?? "all")
+      : ctx.hasTemporal
+        ? formatEpochPeriodKey(r.when_start, defaultRes)
+        : "all";
+    const joinKey = String(r.join_key ?? "");
+    const subjectVal =
+      subjectColumn && r.subject !== null && r.subject !== undefined
+        ? String(r.subject)
+        : null;
+    const obsCount = toInt(r.obs_cnt);
+    const repId = toInt(r.replicate_id);
+    const lookupKey = subjectColumn
+      ? `${repId}\u0000${subjectVal ?? ""}`
+      : String(repId);
+
+    const labelParts: string[] = [joinKey];
+    if (periodKey !== "all") labelParts.push(periodKey);
+    for (const col of ctx.replicateColumns) {
+      labelParts.push(`${col} = ${repIds[col] ?? "(blank)"}`);
+    }
+    if (subjectColumn && subjectVal !== null) {
+      labelParts.push(`${subjectColumn} = ${subjectVal}`);
+    }
+
+    const matchedPtrRows = spotSourceRowsByKey.get(lookupKey) ?? [];
+    const samplePointer = buildSourceRowPointerFromRows(matchedPtrRows, {
+      hasSourceRowColumn: ctx.hasSourceRowColumn,
+      label: labelParts.join(" · "),
+      highlightColumns: spotHighlightColumns,
+      totalMatchingRows: obsCount,
+    });
+
+    items.push({
+      joinKey,
+      periodKey,
+      replicateIdentifiers: repIds,
+      ...(subjectColumn ? { subject: subjectVal } : {}),
+      eventCount: toInt(r.event_cnt),
+      observationCount: obsCount,
+      valueColumn: primaryValueCol,
+      withinSum: toFiniteOrNull(r.within_sum),
+      withinMean: toFiniteOrNull(r.within_mean),
+      ...(samplePointer ? { samplePointer } : {}),
+    });
+  }
+
+  return {
+    items,
+    totalGroups,
+    totalReplicates,
+    multiRowReplicateCount,
+    multiRowGroupCount,
+    multiRowJoinKeyCount,
+    multiRowJoinKeys,
+    groupedBySubject,
+    hasMore: safeOffset + items.length < totalGroups,
+  };
+}
+
+/**
+ * Computes a single page of multi-row replicate spot-check examples (with exact
+ * source-row pointers) on demand without running the full coverage summary.
+ */
+export async function computeReplicateSpotChecksPage(
+  conn: DuckDBConnection,
+  ctx: V2PipelineContext,
+  options: {
+    startTimeMs: number;
+    offset?: number;
+    limit?: number;
+    search?: string | null;
+  },
+): Promise<ReplicateSpotChecksPage> {
+  const offset = Math.max(0, Math.floor(options.offset ?? 0));
+  const limit = Math.max(1, Math.min(100, Math.floor(options.limit ?? 25)));
+  const res = await queryReplicateSpotChecks(conn, ctx, {
+    offset,
+    limit,
+    diversifyReplicates: false,
+    multiRowOnly: true,
+    search: options.search,
+  });
+  return {
+    items: res.items,
+    totalGroups: res.totalGroups,
+    totalReplicates: res.totalReplicates,
+    allReplicatesCount: ctx.stats.replicateCount,
+    totalJoinKeys: res.multiRowJoinKeyCount,
+    ...(res.multiRowJoinKeys.length > 0 ? { joinKeys: res.multiRowJoinKeys } : {}),
+    groupedBySubject: res.groupedBySubject,
+    offset,
+    limit,
+    hasMore: res.hasMore,
+    durationMs: Date.now() - options.startTimeMs,
   };
 }
 
@@ -2780,57 +3509,13 @@ export async function computeAuthoringCoverageSummary(
   );
   const rq = repQRows[0] || {};
 
-  const spotChecks: ReplicateSpotCheck[] = [];
-  const primaryValueCol = ctx.valueColumns[0] ?? null;
-  if (primaryValueCol && ctx.stats.replicateCount > 0) {
-    const qVal = quoteIdent(primaryValueCol);
-    const idSelects = ctx.replicateColumns
-      .map((c, i) => `ANY_VALUE(CAST(e.${quoteIdent(c)} AS VARCHAR)) AS rid_${i}`)
-      .join(", ");
-    const spotRows = await all<Record<string, unknown>>(
-      conn,
-      `WITH rep_obs AS (
-         SELECT
-           e.replicate_id,
-           COUNT(DISTINCT e.event_id)::BIGINT AS event_cnt,
-           COUNT(o.event_id)::BIGINT AS obs_cnt,
-           SUM(TRY_CAST(o.${qVal} AS DOUBLE)) AS within_sum,
-           AVG(TRY_CAST(o.${qVal} AS DOUBLE)) AS within_mean,
-           ANY_VALUE(CAST(e.${qJoin} AS VARCHAR)) AS join_key,
-           ANY_VALUE(ep.period_idx) AS period_idx
-           ${idSelects ? `, ${idSelects}` : ""}
-         FROM _v2_events e
-         LEFT JOIN _v2_event_periods ep ON e.event_id = ep.event_id
-         LEFT JOIN _v2_observations o ON e.event_id = o.event_id
-         GROUP BY e.replicate_id
-         HAVING COUNT(o.event_id) > 0
-       )
-       SELECT *
-       FROM rep_obs
-       ORDER BY (obs_cnt > 1) DESC, obs_cnt DESC, replicate_id ASC
-       LIMIT 5`,
-    );
-    for (const r of spotRows) {
-      const repIds: Record<string, string | null> = {};
-      for (let i = 0; i < ctx.replicateColumns.length; i++) {
-        const raw = r[`rid_${i}`];
-        repIds[ctx.replicateColumns[i]] =
-          raw === null || raw === undefined ? null : String(raw);
-      }
-      const pIdx = toInt(r.period_idx);
-      const periodKey = periods[pIdx]?.key ?? "all";
-      spotChecks.push({
-        joinKey: String(r.join_key ?? ""),
-        periodKey,
-        replicateIdentifiers: repIds,
-        eventCount: toInt(r.event_cnt),
-        observationCount: toInt(r.obs_cnt),
-        valueColumn: primaryValueCol,
-        withinSum: toFiniteOrNull(r.within_sum),
-        withinMean: toFiniteOrNull(r.within_mean),
-      });
-    }
-  }
+  const spotResult = await queryReplicateSpotChecks(conn, ctx, {
+    offset: 0,
+    limit: 5,
+    diversifyReplicates: true,
+    multiRowOnly: false,
+    periodLookup: { periods },
+  });
 
   const replicates: AuthoringReplicateDiagnostics = {
     totalReplicates: ctx.stats.replicateCount,
@@ -2848,7 +3533,19 @@ export async function computeAuthoringCoverageSummary(
       max: Number(rq.obs_max ?? 0),
     },
     withinEventVaryingSurveyColumns: ctx.withinEventVaryingSurveyColumns,
-    spotChecks,
+    ...(ctx.withinEventVaryingDetails.length > 0
+      ? { withinEventVaryingDetails: ctx.withinEventVaryingDetails }
+      : {}),
+    spotChecks: spotResult.items,
+    ...(spotResult.groupedBySubject
+      ? { spotChecksGroupedBySubject: true }
+      : {}),
+    multiRowReplicateCount: spotResult.multiRowReplicateCount,
+    multiRowGroupCount: spotResult.multiRowGroupCount,
+    multiRowJoinKeyCount: spotResult.multiRowJoinKeyCount,
+    ...(spotResult.multiRowJoinKeys.length > 0
+      ? { multiRowJoinKeys: spotResult.multiRowJoinKeys }
+      : {}),
   };
 
   // -------------------------------------------------------------------------
@@ -3290,7 +3987,57 @@ export async function computeAuthoringCoverageSummary(
     });
   }
 
+  const qSourceRow = quoteIdent(SOURCE_ROW_COLUMN);
+  const sampleRowsFromCleaned = async (
+    whereSql: string,
+    opts: {
+      label?: string;
+      summary?: string;
+      highlightColumns?: string[];
+      totalMatchingRows?: number;
+      limit?: number;
+      fromTable?: string;
+    },
+  ): Promise<SourceRowPointer | null> => {
+    const limit = opts.limit ?? 25;
+    const fromTable = opts.fromTable ?? "_v2_cleaned";
+    const srcRowExpr =
+      fromTable === "_v2_unexcluded" && !ctx.hasSourceRowColumn
+        ? "NULL::BIGINT"
+        : qSourceRow;
+    const rows = await all<{ parquet_row: unknown; source_row: unknown }>(
+      conn,
+      `SELECT __parquet_row AS parquet_row, ${srcRowExpr} AS source_row
+       FROM ${fromTable}
+       WHERE ${whereSql}
+       ORDER BY COALESCE(${srcRowExpr}, __parquet_row) ASC
+       LIMIT ${limit}`,
+    );
+    return buildSourceRowPointerFromRows(rows, {
+      hasSourceRowColumn: ctx.hasSourceRowColumn,
+      label: opts.label,
+      summary: opts.summary,
+      highlightColumns: opts.highlightColumns,
+      totalMatchingRows: opts.totalMatchingRows,
+    });
+  };
+
   if (unknownSubjects.taxonSourcePresent && unknownSubjects.distinctCount > 0) {
+    const sampleKeys = unknownSubjects.samples.slice(0, 10).map((s) => s.key);
+    let samplePointers: SourceRowPointer[] | undefined;
+    if (ctx.subjectColumn && sampleKeys.length > 0) {
+      const qSubj = quoteIdent(ctx.subjectColumn);
+      const ptr = await sampleRowsFromCleaned(
+        `CAST(${qSubj} AS VARCHAR) IN (${sampleKeys.map(sqlString).join(", ")})`,
+        {
+          label: `Unknown codes in ${ctx.subjectColumn}`,
+          summary: sampleKeys.slice(0, 5).join(", "),
+          highlightColumns: [ctx.subjectColumn],
+          totalMatchingRows: unknownSubjects.rowCount,
+        },
+      );
+      if (ptr) samplePointers = [ptr];
+    }
     warnings.push({
       code: "UNKNOWN_SUBJECTS",
       severity: "warning",
@@ -3299,6 +4046,7 @@ export async function computeAuthoringCoverageSummary(
         distinctCount: unknownSubjects.distinctCount,
         rowCount: unknownSubjects.rowCount,
       },
+      ...(samplePointers ? { samplePointers } : {}),
     });
   }
 
@@ -3306,6 +4054,17 @@ export async function computeAuthoringCoverageSummary(
     const allBad =
       ctx.stats.retainedRows > 0 &&
       ctx.stats.unparseableDates.rowCount >= ctx.stats.retainedRows;
+    let samplePointers: SourceRowPointer[] | undefined;
+    const ptr = await sampleRowsFromCleaned(
+      `${quoteIdent(WHEN_START_COLUMN)} IS NULL`,
+      {
+        label: "Rows with unreadable dates",
+        summary: ctx.stats.unparseableDates.samples.slice(0, 4).join(", ") || undefined,
+        highlightColumns: ctx.temporalSourceColumns,
+        totalMatchingRows: ctx.stats.unparseableDates.rowCount,
+      },
+    );
+    if (ptr) samplePointers = [ptr];
     warnings.push({
       code: "UNPARSEABLE_DATES",
       severity: allBad ? "error" : "warning",
@@ -3314,6 +4073,7 @@ export async function computeAuthoringCoverageSummary(
         rowCount: ctx.stats.unparseableDates.rowCount,
         samples: ctx.stats.unparseableDates.samples,
       },
+      ...(samplePointers ? { samplePointers } : {}),
     });
   }
 
@@ -3321,6 +4081,23 @@ export async function computeAuthoringCoverageSummary(
     (c) => c.isJoinOrReplicateColumn,
   );
   if (nodataKeyHits.length > 0) {
+    const normalizedNodata = normalizeNodataValues(ctx.config.nodataValues);
+    const samplePointers: SourceRowPointer[] = [];
+    for (const hit of nodataKeyHits.slice(0, 3)) {
+      const qCol = quoteIdent(hit.column);
+      const pred = nodataMatchSql(qCol, normalizedNodata);
+      if (!pred) continue;
+      const ptr = await sampleRowsFromCleaned(
+        `${qCol} IS NOT NULL AND (${pred})`,
+        {
+          fromTable: "_v2_unexcluded",
+          label: `No-data matches in ${hit.column}`,
+          highlightColumns: [hit.column],
+          totalMatchingRows: hit.matchedCells,
+        },
+      );
+      if (ptr) samplePointers.push(ptr);
+    }
     warnings.push({
       code: "NODATA_MATCHED_KEY_COLUMN",
       severity: "warning",
@@ -3328,6 +4105,7 @@ export async function computeAuthoringCoverageSummary(
       details: {
         columns: nodataKeyHits.map((c) => c.column),
       },
+      ...(samplePointers.length > 0 ? { samplePointers } : {}),
     });
   }
 
@@ -3414,6 +4192,17 @@ export async function computeAuthoringCoverageSummary(
   }
 
   if (ctx.withinEventVaryingSurveyColumns.length > 0) {
+    const samplePointers: SourceRowPointer[] = [];
+    for (const detail of ctx.withinEventVaryingDetails) {
+      for (const ptr of detail.samplePointers.slice(0, 2)) {
+        samplePointers.push({
+          ...ptr,
+          label: `${detail.column} — ${ptr.label || "sample"}`,
+        });
+        if (samplePointers.length >= 6) break;
+      }
+      if (samplePointers.length >= 6) break;
+    }
     warnings.push({
       code: "WITHIN_EVENT_VARYING_COLUMNS",
       severity: "info",
@@ -3421,11 +4210,29 @@ export async function computeAuthoringCoverageSummary(
       details: {
         columns: ctx.withinEventVaryingSurveyColumns,
       },
+      ...(samplePointers.length > 0 ? { samplePointers } : {}),
     });
   }
 
   if (candidates.length > 0) {
     const sampleCodes = candidates.slice(0, 5).map((c) => c.value);
+    const samplePointers: SourceRowPointer[] = [];
+    for (const candidate of candidates.slice(0, 3)) {
+      const qCandCol = quoteIdent(candidate.column);
+      const ptr = await sampleRowsFromCleaned(
+        `CAST(${qCandCol} AS VARCHAR) = ${sqlString(candidate.value)}`,
+        {
+          label: `${candidate.column} = ${candidate.value}`,
+          highlightColumns: [candidate.column, ...ctx.valueColumns],
+          totalMatchingRows: candidate.rowCount,
+          limit: 15,
+        },
+      );
+      if (ptr) {
+        candidate.samplePointer = ptr;
+        samplePointers.push(ptr);
+      }
+    }
     warnings.push({
       code: "UNCONFIGURED_SENTINEL_CANDIDATES",
       severity: "warning",
@@ -3433,6 +4240,7 @@ export async function computeAuthoringCoverageSummary(
       details: {
         candidates: sampleCodes,
       },
+      ...(samplePointers.length > 0 ? { samplePointers } : {}),
     });
   }
 
@@ -3520,7 +4328,11 @@ export async function computeV2ColumnStats(
     colNames: string[],
   ): Promise<void> => {
     for (const colName of colNames) {
-      if (colName === WHEN_START_COLUMN || colName === WHEN_END_COLUMN) {
+      if (
+        colName === WHEN_START_COLUMN ||
+        colName === WHEN_END_COLUMN ||
+        colName === SOURCE_ROW_COLUMN
+      ) {
         continue;
       }
       const qCol = quoteIdent(colName);

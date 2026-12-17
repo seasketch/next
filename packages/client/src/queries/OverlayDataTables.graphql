@@ -16,6 +16,7 @@ fragment ClientOverlayDataTable on OverlayDataTable {
   queryUrl
   queryV2Url
   orgQueryUrl
+  sourceRowsUrl
   columnStatsUrl
   visualizationColumns
   visualizationOps
@@ -51,6 +52,7 @@ fragment OverlayDataTableDetails on OverlayDataTable {
   parquetUrl
   sourceCsvFilename
   originalCsvUrl
+  sourceRowsUrl
   derivedProductVersion
   derivedProductRevision
   derivedProductRemote
@@ -386,6 +388,22 @@ query PreviewOverlayDataTableCoverage(
     preferredResolution: $preferredResolution
     maxTimelineColumns: $maxTimelineColumns
     siteMatrixDimensionColumn: $siteMatrixDimensionColumn
+  )
+}
+
+query OverlayDataTableReplicateSpotChecks(
+  $tableId: Int!
+  $config: JSON!
+  $offset: Int
+  $limit: Int
+  $search: String
+) {
+  overlayDataTableReplicateSpotChecks(
+    tableId: $tableId
+    config: $config
+    offset: $offset
+    limit: $limit
+    search: $search
   )
 }
 

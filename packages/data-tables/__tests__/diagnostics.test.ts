@@ -5,6 +5,10 @@ import {
   isSiteOrientation,
   isAuthoringCoverageSummary,
   isDiagnosticsReport,
+  isReplicateSpotChecksPage,
+  isSourceRowPointer,
+  encodeRowOrdinals,
+  decodeRowOrdinals,
 } from "../lib/diagnostics.js";
 
 function makeValidSummary() {
@@ -218,6 +222,88 @@ describe("diagnostics type guards", () => {
         ...report,
         artifactBytes: { ...report.artifactBytes, surveyedBin: NaN },
       }),
+      false
+    );
+  });
+
+  it("validates SourceRowPointer defensively", () => {
+    for (const v of [null, undefined, "bad", 42, [], {}]) {
+      assert.equal(isSourceRowPointer(v), false);
+    }
+    assert.equal(isSourceRowPointer({ parquetRows: [-1] }), false);
+    assert.equal(isSourceRowPointer({ parquetRows: [1.5] }), false);
+    assert.equal(
+      isSourceRowPointer({ parquetRows: [0], sourceRows: [0] }),
+      false
+    );
+    assert.equal(
+      isSourceRowPointer({ parquetRows: [0], highlightColumns: [123] }),
+      false
+    );
+    assert.equal(
+      isSourceRowPointer({
+        parquetRows: [0, 1, 5],
+        sourceRows: [2, 3, 18],
+        label: "CARP · 2014-07-18 · transect 2",
+        summary: "10.5, 11.2",
+        highlightColumns: ["depth"],
+        totalMatchingRows: 12,
+      }),
+      true
+    );
+  });
+
+  it("round-trips compact row ordinal ranges", () => {
+    assert.equal(encodeRowOrdinals([]), "");
+    assert.equal(encodeRowOrdinals([5, 2, 3, 4, 2, 10, 11]), "2-5,10-11");
+    assert.deepEqual(decodeRowOrdinals("2-5,10-11"), [2, 3, 4, 5, 10, 11]);
+    assert.deepEqual(decodeRowOrdinals("0"), [0]);
+    assert.throws(() => decodeRowOrdinals("10-5"));
+    assert.throws(() => decodeRowOrdinals("abc"));
+    assert.throws(() => decodeRowOrdinals("0-1000", { maxCount: 500 }));
+  });
+
+  it("validates ReplicateSpotChecksPage defensively", () => {
+    for (const v of [null, undefined, 0, "bad", [], {}]) {
+      assert.equal(isReplicateSpotChecksPage(v), false);
+    }
+    const valid = {
+      items: [],
+      totalGroups: 25,
+      totalReplicates: 12,
+      allReplicatesCount: 100,
+      groupedBySubject: true,
+      offset: 0,
+      limit: 25,
+      hasMore: false,
+    };
+    assert.equal(isReplicateSpotChecksPage(valid), true);
+    assert.equal(
+      isReplicateSpotChecksPage({
+        ...valid,
+        totalJoinKeys: 2,
+        joinKeys: [
+          { value: "SITE_A", replicateCount: 8 },
+          { value: "SITE_B", replicateCount: 4 },
+        ],
+      }),
+      true
+    );
+    assert.equal(
+      isReplicateSpotChecksPage({ ...valid, totalJoinKeys: -1 }),
+      false
+    );
+    assert.equal(
+      isReplicateSpotChecksPage({ ...valid, joinKeys: ["SITE_A"] }),
+      false
+    );
+    assert.equal(
+      isReplicateSpotChecksPage({ ...valid, totalGroups: -1 }),
+      false
+    );
+    assert.equal(isReplicateSpotChecksPage({ ...valid, limit: 0 }), false);
+    assert.equal(
+      isReplicateSpotChecksPage({ ...valid, hasMore: "no" }),
       false
     );
   });

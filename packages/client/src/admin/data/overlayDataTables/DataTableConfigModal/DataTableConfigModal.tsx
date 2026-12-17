@@ -7,7 +7,10 @@ import { useTranslation } from "react-i18next";
 import {
   AuthoringCoverageSummary,
   isAuthoringCoverageSummary,
+  ReplicateSpotCheck,
+  SourceRowPointer,
   TimelineResolution,
+  WithinEventVaryingColumnDetail,
 } from "@seasketch/data-tables";
 import {
   DataTableOrganismConfig,
@@ -33,6 +36,7 @@ import Modal from "../../../../components/Modal";
 import Spinner from "../../../../components/Spinner";
 import { withHostedDownloadAuth } from "../../../../dataLayers/tilesAuth";
 import { isInternalWhenColumn } from "../../../../dataLayers/dataTableQueryApi";
+import SourceRowsModal from "../../../../dataLayers/SourceRowsModal";
 import {
   formatOrganismLookupProgress,
   formStateFromOrganism,
@@ -69,6 +73,8 @@ import {
   ConfigTab,
   countIssues,
   distinctWarnings,
+  formatCount,
+  formatMeasurement,
   PreviewStatus,
   worstIssueByTab,
 } from "./previewInsights";
@@ -78,6 +84,7 @@ import BasicsSection from "./sections/BasicsSection";
 import DataCleaningSection from "./sections/DataCleaningSection";
 import MapFiltersSection from "./sections/MapFiltersSection";
 import SamplingUnitsSection from "./sections/SamplingUnitsSection";
+import { extractSecondarySubjectColumns } from "./sections/columnRoleMetadata";
 import SpeciesSection from "./sections/SpeciesSection";
 import SurveyDatesSection from "./sections/SurveyDatesSection";
 import {
@@ -214,6 +221,12 @@ export default function DataTableConfigModal({
   >(() => formStateFromTemporal(initialDraft.temporal).mode);
   const [taxonomyDirty, setTaxonomyDirty] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const [inspectSourceRows, setInspectSourceRows] = useState<{
+    title: string;
+    description?: string;
+    pointers: SourceRowPointer[];
+    initialPointerIndex?: number;
+  } | null>(null);
   const lastSubmittedBaselineRef = useRef<{
     draft: DataTableV2Draft;
     temporalMode: DataTableTemporalFormState["mode"];
@@ -474,12 +487,28 @@ export default function DataTableConfigModal({
       !compiledDiagnostics.summary.timeline.nativeHistogram
   );
 
+  const needsSpotCheckPointers = Boolean(
+    activeTab === "sampling" &&
+      table.sourceRowsUrl &&
+      compiledDiagnostics &&
+      compiledDiagnostics.url === table.diagnosticsUrl &&
+      compiledDiagnostics.summary.replicates.spotChecks.length > 0 &&
+      (compiledDiagnostics.summary.replicates.multiRowReplicateCount ===
+        undefined ||
+        compiledDiagnostics.summary.replicates.multiRowJoinKeyCount ===
+          undefined ||
+        !compiledDiagnostics.summary.replicates.spotChecks.some(
+          (s) => s.samplePointer && s.samplePointer.parquetRows.length > 0
+        ))
+  );
+
   const canUseCompiledDiagnostics = Boolean(
     table.derivedProductVersion === 2 &&
       table.diagnosticsUrl &&
       !diagnosticsFailed &&
       !forceLivePreview &&
       !needsNativeHistogram &&
+      !needsSpotCheckPointers &&
       requested.key === initialPreviewKey &&
       !preferredResolution &&
       !dimensionColumn
@@ -1325,13 +1354,101 @@ export default function DataTableConfigModal({
     !isRebuilding && (draftDirty || (taxonomyDirty && !classifyBusy));
 
   const handleRequestClose = useCallback(() => {
-    if (confirmingDiscard) return;
+    if (confirmingDiscard || inspectSourceRows) return;
     if (hasUnsavedChanges) {
       setConfirmingDiscard(true);
       return;
     }
     onClose();
-  }, [confirmingDiscard, hasUnsavedChanges, onClose]);
+  }, [confirmingDiscard, inspectSourceRows, hasUnsavedChanges, onClose]);
+
+  const handleInspectVaryingColumn = useCallback(
+    (detail: WithinEventVaryingColumnDetail) => {
+      if (!table.sourceRowsUrl || detail.samplePointers.length === 0) return;
+      const pct =
+        detail.totalReplicateCount > 0
+          ? `${((detail.varyingReplicateCount / detail.totalReplicateCount) * 100).toFixed(detail.varyingReplicateCount / detail.totalReplicateCount < 0.01 ? 2 : 1)}%`
+          : "";
+      setInspectSourceRows({
+        title: t("Sample rows where {{column}} varies within a {{unit}}", {
+          column: detail.column,
+          unit,
+        }),
+        description:
+          detail.totalReplicateCount > 0
+            ? t(
+                "Varies in {{count}} of {{total}} {{units}} ({{pct}}). Highlighted columns show the current {{unit}} identifiers alongside {{column}}.",
+                {
+                  count: detail.varyingReplicateCount.toLocaleString(),
+                  total: detail.totalReplicateCount.toLocaleString(),
+                  units,
+                  pct,
+                  unit,
+                  column: detail.column,
+                }
+              )
+            : undefined,
+        pointers: detail.samplePointers,
+      });
+    },
+    [table.sourceRowsUrl, t, unit, units]
+  );
+
+  const handleInspectSpotCheck = useCallback(
+    (
+      examples: ReplicateSpotCheck[],
+      activeIndex: number,
+      groupedBySubject: boolean
+    ) => {
+      if (!table.sourceRowsUrl) return;
+      const pointers: SourceRowPointer[] = [];
+      let mappedInitialIndex = 0;
+      examples.forEach((ex, idx) => {
+        if (!ex.samplePointer || ex.samplePointer.parquetRows.length === 0) {
+          return;
+        }
+        if (idx === activeIndex) {
+          mappedInitialIndex = pointers.length;
+        }
+        pointers.push({
+          ...ex.samplePointer,
+          summary: t("{{rows}} rows · sum {{sum}} · avg {{avg}}", {
+            rows: formatCount(ex.observationCount),
+            sum: formatMeasurement(ex.withinSum),
+            avg: formatMeasurement(ex.withinMean),
+          }),
+        });
+      });
+      if (pointers.length === 0) return;
+      const valueColumn = examples[activeIndex]?.valueColumn ?? examples[0]?.valueColumn;
+      setInspectSourceRows({
+        title: groupedBySubject
+          ? t("Rows combined for one subject in a {{unit}}", { unit })
+          : t("Rows combined in one {{unit}}", { unit }),
+        description: valueColumn
+          ? t(
+              "Raw rows from the source file for this {{unit}}. {{valueColumn}} is pinned first; highlighted columns show the current {{unit}} identifiers.",
+              { unit, valueColumn }
+            )
+          : undefined,
+        pointers,
+        initialPointerIndex: mappedInitialIndex,
+      });
+    },
+    [table.sourceRowsUrl, t, unit]
+  );
+
+  const handleInspectWarningRows = useCallback(
+    (opts: {
+      title: string;
+      description?: string;
+      pointers: SourceRowPointer[];
+    }) => {
+      if (!table.sourceRowsUrl || opts.pointers.length === 0) return;
+      setInspectSourceRows(opts);
+    },
+    [table.sourceRowsUrl]
+  );
 
   const showTopBannerGroup = Boolean(
     !isRebuilding &&
@@ -1443,7 +1560,7 @@ export default function DataTableConfigModal({
     <Modal
       tipyTop
       scrollable
-      disableBackdropClick={confirmingDiscard}
+      disableBackdropClick={confirmingDiscard || Boolean(inspectSourceRows)}
       panelClassName="!max-w-5xl w-[94vw] h-[88vh] flex flex-col"
       bodyClassName="flex-1 min-h-0 flex flex-col overflow-hidden"
       onRequestClose={handleRequestClose}
@@ -1622,10 +1739,25 @@ export default function DataTableConfigModal({
             onChange={patchDraft}
             joinColumn={table.joinColumn}
             columnStats={columnStats}
+            secondarySubjectColumns={extractSecondarySubjectColumns(
+              taxonState.form.roles,
+              draft.subjectColumn
+            )}
             preview={preview}
             previewStatus={previewStatus}
+            tableId={table.id}
+            previewConfig={requested.config}
+            previewKey={requested.key}
+            subjectValueKind={taxonState.form.valueKind}
             onAddUnitIdentifier={handleAddUnitIdentifier}
             onAddObservationDetailColumn={handleAddObservationDetailColumn}
+            onInspectVaryingColumn={
+              table.sourceRowsUrl ? handleInspectVaryingColumn : undefined
+            }
+            onInspectSpotCheck={
+              table.sourceRowsUrl ? handleInspectSpotCheck : undefined
+            }
+            onGoToTab={setActiveTab}
           />
         )}
 
@@ -1685,6 +1817,9 @@ export default function DataTableConfigModal({
             onGoToTab={setActiveTab}
             onMarkAsNothingSeenCode={handleMarkAsNothingSeenCode}
             onLeaveOutSpecies={handleLeaveOutSpecies}
+            onInspectRows={
+              table.sourceRowsUrl ? handleInspectWarningRows : undefined
+            }
           />
         )}
         </fieldset>
@@ -1726,6 +1861,21 @@ export default function DataTableConfigModal({
                   )}
           </p>
         </Modal>
+      )}
+      {inspectSourceRows && table.sourceRowsUrl && (
+        <SourceRowsModal
+          title={inspectSourceRows.title}
+          description={inspectSourceRows.description}
+          sourceRowsUrl={table.sourceRowsUrl}
+          accessToken={accessToken}
+          pointers={inspectSourceRows.pointers}
+          initialPointerIndex={inspectSourceRows.initialPointerIndex}
+          priorityColumns={[
+            ...(draft.subjectColumn ? [draft.subjectColumn] : []),
+            ...draft.visualizationColumns,
+          ]}
+          onRequestClose={() => setInspectSourceRows(null)}
+        />
       )}
     </Modal>
   );

@@ -249,7 +249,7 @@ function formatNumericStat(value: number, isYearLike: boolean): string {
   return formatMeasurement(value);
 }
 
-function NumericHistogramBody({ data }: { data: NumericTooltipData }) {
+export function NumericHistogramBody({ data }: { data: NumericTooltipData }) {
   const { t } = useTranslation("admin:data");
   const range = formatColumnRange(data.min, data.max);
   const svgWidth = 224;

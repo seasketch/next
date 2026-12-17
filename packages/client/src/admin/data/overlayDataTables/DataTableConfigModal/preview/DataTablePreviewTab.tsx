@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import {
   AuthoringCoverageSummary,
+  SourceRowPointer,
   TimelineResolution,
 } from "@seasketch/data-tables";
 import { CheckIcon } from "@radix-ui/react-icons";
@@ -35,6 +36,7 @@ export default function DataTablePreviewTab({
   onGoToTab,
   onMarkAsNothingSeenCode,
   onLeaveOutSpecies,
+  onInspectRows,
 }: {
   summary: AuthoringCoverageSummary | null;
   status: PreviewStatus;
@@ -53,6 +55,11 @@ export default function DataTablePreviewTab({
   onGoToTab: (tab: ConfigTab) => void;
   onMarkAsNothingSeenCode?: (code: string) => void;
   onLeaveOutSpecies?: (code: string) => void;
+  onInspectRows?: (opts: {
+    title: string;
+    description?: string;
+    pointers: SourceRowPointer[];
+  }) => void;
 }) {
   const { t } = useTranslation("admin:data");
 
@@ -134,6 +141,7 @@ export default function DataTablePreviewTab({
             units={units}
             tabLabels={tabLabels}
             onGoToTab={onGoToTab}
+            onInspectRows={onInspectRows}
           />
 
           <PreviewSummary
