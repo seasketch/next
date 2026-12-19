@@ -8,6 +8,7 @@ import { tmpdir } from "os";
 import { pipeline } from "stream/promises";
 import {
   S3Client,
+  CopyObjectCommand,
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
@@ -415,6 +416,41 @@ export async function headR2Object(
     }
     throw error;
   }
+}
+
+/**
+ * Server-side copies an object between two owned `r2://` remotes without
+ * downloading or re-uploading its body.
+ */
+export async function copyR2Object(
+  sourceRemote: string,
+  destinationRemote: string,
+) {
+  if (!/^r2:\/\//.test(sourceRemote) || !/^r2:\/\//.test(destinationRemote)) {
+    throw new Error(
+      `Expected r2:// remotes for copyR2Object, got ${sourceRemote} -> ${destinationRemote}`,
+    );
+  }
+  assertOwned(sourceRemote);
+  assertOwned(destinationRemote);
+  const srcParts = sourceRemote.replace(/^r2:\/\//, "").split("/");
+  const dstParts = destinationRemote.replace(/^r2:\/\//, "").split("/");
+  const srcBucket = srcParts[0];
+  const srcKey = srcParts.slice(1).join("/");
+  const dstBucket = dstParts[0];
+  const dstKey = dstParts.slice(1).join("/");
+  const CopySource = `${srcBucket}/${srcKey
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/")}`;
+  await getR2Client().send(
+    new CopyObjectCommand({
+      Bucket: dstBucket,
+      Key: dstKey,
+      CopySource,
+    }),
+  );
+  console.log(`copyR2Object ${sourceRemote} -> ${destinationRemote}`);
 }
 
 /**

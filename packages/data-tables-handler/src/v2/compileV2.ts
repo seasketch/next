@@ -28,8 +28,11 @@ import {
 } from "../handleOrganismReprocess";
 import { getOverlayEngineAccessToken } from "../overlayEngineAccessToken";
 import {
+  buildTaxonProductRemote,
   buildV2RevisionRemote,
+  copyR2Object,
   deleteR2Prefix,
+  headR2Object,
   putObject,
 } from "../remotes";
 import {
@@ -309,6 +312,45 @@ function buildConfigFromPendingOrRow(
   return candidate;
 }
 
+function normalizedRolesKey(roles: unknown): string {
+  if (!roles || typeof roles !== "object" || Array.isArray(roles)) return "{}";
+  const entries = Object.entries(roles as Record<string, unknown>).sort(
+    ([a], [b]) => a.localeCompare(b),
+  );
+  return JSON.stringify(entries);
+}
+
+/**
+ * Returns true when `prevOrganism` and `nextOrganism` describe the same
+ * taxonomic column/role mapping for `subjectColumn`, meaning existing enriched
+ * organism sidecars can be promoted to `taxon/{rev}/` without re-calling
+ * WoRMS/Wikidata/iNaturalist.
+ */
+export function sameOrganismConfigForReuse(
+  prevOrganism: unknown,
+  nextOrganism: unknown,
+  subjectColumn: string,
+): boolean {
+  if (
+    !subjectColumn ||
+    !prevOrganism ||
+    typeof prevOrganism !== "object" ||
+    !nextOrganism ||
+    typeof nextOrganism !== "object"
+  ) {
+    return false;
+  }
+  const prev = prevOrganism as Record<string, unknown>;
+  const next = nextOrganism as Record<string, unknown>;
+  if (prev.column !== subjectColumn || next.column !== subjectColumn) {
+    return false;
+  }
+  if ((prev.classJoinColumn ?? null) !== (next.classJoinColumn ?? null)) {
+    return false;
+  }
+  return normalizedRolesKey(prev.roles) === normalizedRolesKey(next.roles);
+}
+
 /**
  * Handles async `processing_options.kind === "compile_v2"` background jobs:
  *   1. Reads staged `pendingConfig` + table row + overlay geometry remote
@@ -364,6 +406,7 @@ export async function handleCompileV2(options: {
        odt.overlay_join_column,
        odt.source_parquet_remote,
        odt.taxon_source_remote,
+       odt.taxon_product_revision,
        odt.taxon_product_remote,
        odt.derived_product_version,
        odt.derived_product_revision,
@@ -535,6 +578,11 @@ export async function handleCompileV2(options: {
   );
 
   let compiledOrganism: OrganismInfo | undefined;
+  let compiledTaxonRevision: number | null = null;
+  let compiledTaxonRemote: string | null = null;
+  const prevTaxonRemote: string | null = row.taxon_product_remote || null;
+  const nextTaxonRev = (Number(row.taxon_product_revision) || 0) + 1;
+
   const rawOrganism =
     pendingConfig && "organism" in pendingConfig
       ? pendingConfig.organism
@@ -547,108 +595,161 @@ export async function handleCompileV2(options: {
     isDataTableOrganismConfig(rawOrganism) &&
     compiled.distinctSubjects.length > 0
   ) {
-    await updateProgress("running", "enriching taxonomy sidecars", 0.72);
-    let effectiveOrgConfig: DataTableOrganismConfig = {
-      ...rawOrganism,
-      column: config.subjectColumn,
-    };
-    let classRows: ClassTableRow[] | undefined;
-    if (taxonSourcePath) {
-      classRows = await readTaxonSourceAsClassRows(taxonSourcePath);
-      effectiveOrgConfig = organismConfigForTaxonSource(effectiveOrgConfig);
+    const taxonPrefix = buildTaxonProductRemote(
+      slug,
+      sourceUuid,
+      stableId,
+      nextTaxonRev,
+    );
+    const sidecarFiles = [
+      ORGANISM_SIDECAR_FILES.catalog,
+      ORGANISM_SIDECAR_FILES.searchIndex,
+      ORGANISM_SIDECAR_FILES.preview,
+    ] as const;
+
+    // If a legacy compile previously wrote the organism sidecars into
+    // `v2/{prevRev}/` without setting `taxon_product_remote`, promote those
+    // existing files straight to `taxon/{nextTaxonRev}/` via server-side copy
+    // instead of re-running slow WoRMS/Wikidata/iNaturalist lookups.
+    let promotedLegacySidecars = false;
+    if (
+      prevRemote &&
+      sameOrganismConfigForReuse(row.organism, rawOrganism, config.subjectColumn)
+    ) {
+      const normalizedPrev = prevRemote.replace(/\/+$/, "");
+      const srcRemotes = sidecarFiles.map((f) => `${normalizedPrev}/${f}`);
+      const heads = await Promise.all(
+        srcRemotes.map((remote) => headR2Object(remote)),
+      );
+      if (heads.every((h) => h !== null)) {
+        await updateProgress("running", "preserving taxonomy catalog", 0.85);
+        await Promise.all(
+          sidecarFiles.map((file, idx) =>
+            copyR2Object(
+              srcRemotes[idx],
+              buildTaxonProductRemote(
+                slug,
+                sourceUuid,
+                stableId,
+                nextTaxonRev,
+                file,
+              ).remote,
+            ),
+          ),
+        );
+        compiledTaxonRevision = nextTaxonRev;
+        compiledTaxonRemote = taxonPrefix.remote;
+        compiledOrganism = row.organism as OrganismInfo;
+        promotedLegacySidecars = true;
+      }
     }
 
-    const sourceRows = await readOrganismSourceRows(
-      sourceParquetPath,
-      effectiveOrgConfig.column,
-      Object.keys(effectiveOrgConfig.roles),
-    );
+    if (!promotedLegacySidecars) {
+      await updateProgress("running", "enriching taxonomy sidecars", 0.72);
+      let effectiveOrgConfig: DataTableOrganismConfig = {
+        ...rawOrganism,
+        column: config.subjectColumn,
+      };
+      let classRows: ClassTableRow[] | undefined;
+      if (taxonSourcePath) {
+        classRows = await readTaxonSourceAsClassRows(taxonSourcePath);
+        effectiveOrgConfig = organismConfigForTaxonSource(effectiveOrgConfig);
+      }
 
-    const wormsSnapshot = await ensureWormsParquet();
-    const proxyBase = process.env.TAXONOMY_PROXY_URL;
-    const accessToken = proxyBase
-      ? await getOverlayEngineAccessToken()
-      : undefined;
-    const clients: TaxonomyClients = {
-      fetch: createTaxonomyFetch(fetchImpl || fetch, proxyBase, accessToken),
-      waitWorms: createRateLimiter(WORMS_MIN_INTERVAL_MS),
-      wormsParquetDir: wormsSnapshot?.dir || null,
-    };
-
-    const enrichedRows = await enrichOrganismValues({
-      values: compiled.distinctSubjects,
-      classRows,
-      sourceRows,
-      config: effectiveOrgConfig,
-      clients,
-      onProgress: async (update) => {
-        const fraction =
-          0.74 + (update.done / Math.max(update.total, 1)) * 0.18;
-        await updateProgress(
-          "running",
-          `resolving ${update.phase.replace("-", " ")} ${update.done}/${update.total}`,
-          fraction,
-        );
-      },
-    });
-
-    const catalogPath = path.join(tmpDir, ORGANISM_SIDECAR_FILES.catalog);
-    const indexPath = path.join(tmpDir, ORGANISM_SIDECAR_FILES.searchIndex);
-    const previewPath = path.join(tmpDir, ORGANISM_SIDECAR_FILES.preview);
-    await writeOrganismCatalogParquet(enrichedRows, catalogPath);
-    writeFileSync(
-      indexPath,
-      serializeOrganismSearchIndex(
-        enrichedRows,
+      const sourceRows = await readOrganismSourceRows(
+        sourceParquetPath,
         effectiveOrgConfig.column,
-      ),
-    );
-    writeFileSync(
-      previewPath,
-      JSON.stringify(
-        previewPayloadFromCatalog(enrichedRows, effectiveOrgConfig),
-      ),
-    );
+        Object.keys(effectiveOrgConfig.roles),
+      );
 
-    await putObject(
-      catalogPath,
-      buildV2RevisionRemote(
-        slug,
-        sourceUuid,
-        stableId,
-        nextRev,
-        ORGANISM_SIDECAR_FILES.catalog,
-      ).remote,
-      PARQUET_CONTENT_TYPE,
-    );
-    await putObject(
-      indexPath,
-      buildV2RevisionRemote(
-        slug,
-        sourceUuid,
-        stableId,
-        nextRev,
-        ORGANISM_SIDECAR_FILES.searchIndex,
-      ).remote,
-      JSON_CONTENT_TYPE,
-    );
-    await putObject(
-      previewPath,
-      buildV2RevisionRemote(
-        slug,
-        sourceUuid,
-        stableId,
-        nextRev,
-        ORGANISM_SIDECAR_FILES.preview,
-      ).remote,
-      JSON_CONTENT_TYPE,
-    );
+      const wormsSnapshot = await ensureWormsParquet();
+      const proxyBase = process.env.TAXONOMY_PROXY_URL;
+      const accessToken = proxyBase
+        ? await getOverlayEngineAccessToken()
+        : undefined;
+      const clients: TaxonomyClients = {
+        fetch: createTaxonomyFetch(fetchImpl || fetch, proxyBase, accessToken),
+        waitWorms: createRateLimiter(WORMS_MIN_INTERVAL_MS),
+        wormsParquetDir: wormsSnapshot?.dir || null,
+      };
 
-    compiledOrganism = organismInfoFromConfig(
-      effectiveOrgConfig,
-      "admin",
-      organismClassificationCounts(enrichedRows),
-    );
+      const enrichedRows = await enrichOrganismValues({
+        values: compiled.distinctSubjects,
+        classRows,
+        sourceRows,
+        config: effectiveOrgConfig,
+        clients,
+        onProgress: async (update) => {
+          const fraction =
+            0.74 + (update.done / Math.max(update.total, 1)) * 0.18;
+          await updateProgress(
+            "running",
+            `resolving ${update.phase.replace("-", " ")} ${update.done}/${update.total}`,
+            fraction,
+          );
+        },
+      });
+
+      const catalogPath = path.join(tmpDir, ORGANISM_SIDECAR_FILES.catalog);
+      const indexPath = path.join(tmpDir, ORGANISM_SIDECAR_FILES.searchIndex);
+      const previewPath = path.join(tmpDir, ORGANISM_SIDECAR_FILES.preview);
+      await writeOrganismCatalogParquet(enrichedRows, catalogPath);
+      writeFileSync(
+        indexPath,
+        serializeOrganismSearchIndex(
+          enrichedRows,
+          effectiveOrgConfig.column,
+        ),
+      );
+      writeFileSync(
+        previewPath,
+        JSON.stringify(
+          previewPayloadFromCatalog(enrichedRows, effectiveOrgConfig),
+        ),
+      );
+
+      await putObject(
+        catalogPath,
+        buildTaxonProductRemote(
+          slug,
+          sourceUuid,
+          stableId,
+          nextTaxonRev,
+          ORGANISM_SIDECAR_FILES.catalog,
+        ).remote,
+        PARQUET_CONTENT_TYPE,
+      );
+      await putObject(
+        indexPath,
+        buildTaxonProductRemote(
+          slug,
+          sourceUuid,
+          stableId,
+          nextTaxonRev,
+          ORGANISM_SIDECAR_FILES.searchIndex,
+        ).remote,
+        JSON_CONTENT_TYPE,
+      );
+      await putObject(
+        previewPath,
+        buildTaxonProductRemote(
+          slug,
+          sourceUuid,
+          stableId,
+          nextTaxonRev,
+          ORGANISM_SIDECAR_FILES.preview,
+        ).remote,
+        JSON_CONTENT_TYPE,
+      );
+
+      compiledTaxonRevision = nextTaxonRev;
+      compiledTaxonRemote = taxonPrefix.remote;
+      compiledOrganism = organismInfoFromConfig(
+        effectiveOrgConfig,
+        "admin",
+        organismClassificationCounts(enrichedRows),
+      );
+    }
   }
 
   await updateProgress("running", "committing v2 revision", 0.96);
@@ -659,7 +760,9 @@ export async function handleCompileV2(options: {
        $3::text,
        $4::integer,
        $5::jsonb,
-       $6::jsonb
+       $6::jsonb,
+       $7::integer,
+       $8::text
      )`,
     [
       taskId,
@@ -668,8 +771,40 @@ export async function handleCompileV2(options: {
       compiled.rowCount,
       compiledOrganism ? JSON.stringify(compiledOrganism) : null,
       compiled.derivedTemporal ? JSON.stringify(compiled.derivedTemporal) : null,
+      compiledTaxonRevision,
+      compiledTaxonRemote,
     ],
   );
+
+  // Best-effort pruning of previous `taxon/{prevRev}/` directory if replaced
+  // and no other active row references it.
+  if (
+    prevTaxonRemote &&
+    compiledTaxonRemote &&
+    prevTaxonRemote !== compiledTaxonRemote
+  ) {
+    try {
+      const refQ = await pgClient.query(
+        `select exists(
+           select 1
+           from overlay_data_tables
+           where deleted_at is null
+             and taxon_product_remote = $1
+         ) as still_referenced`,
+        [prevTaxonRemote],
+      );
+      if (!refQ.rows[0]?.still_referenced) {
+        const deletedCount = await deleteR2Prefix(prevTaxonRemote);
+        console.log(
+          `[data-tables-handler] pruned ${deletedCount} objects from unreferenced previous taxon revision ${prevTaxonRemote}`,
+        );
+      }
+    } catch (pruneErr) {
+      console.warn(
+        `[data-tables-handler] failed to prune previous taxon revision ${prevTaxonRemote}: ${(pruneErr as Error).message}`,
+      );
+    }
+  }
 
   // Best-effort pruning of previous `v2/{prevRev}/` directory if no other
   // active row (e.g. a published copy sharing `stable_id`) still references it.

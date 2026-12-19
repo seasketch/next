@@ -3,9 +3,11 @@ import {
   handleAuthoringCoverage,
   handleReplicateSpotChecks,
 } from "./src/v2/authoringCoverage";
+import { handleExcludedSourceRows } from "./src/v2/excludedSourceRows";
 import type {
   AuthoringCoverageLambdaEvent,
   DataTablesLambdaEvent,
+  ExcludedSourceRowsLambdaEvent,
   ReplicateSpotChecksLambdaEvent,
 } from "./src/types";
 
@@ -14,6 +16,7 @@ export type {
   DataTablesHandlerRequest,
   DataTablesHandlerResponse,
   DataTablesLambdaEvent,
+  ExcludedSourceRowsLambdaEvent,
   ReplicateSpotChecksLambdaEvent,
 } from "./src/types";
 
@@ -39,6 +42,17 @@ function isReplicateSpotChecksEvent(
   );
 }
 
+function isExcludedSourceRowsEvent(
+  event: DataTablesLambdaEvent,
+): event is ExcludedSourceRowsLambdaEvent {
+  return (
+    event !== null &&
+    typeof event === "object" &&
+    "action" in event &&
+    event.action === "excludedSourceRows"
+  );
+}
+
 export const processDataTableUpload = async (event: DataTablesLambdaEvent) => {
   try {
     if (isAuthoringCoverageEvent(event)) {
@@ -46,6 +60,9 @@ export const processDataTableUpload = async (event: DataTablesLambdaEvent) => {
     }
     if (isReplicateSpotChecksEvent(event)) {
       return await handleReplicateSpotChecks(event);
+    }
+    if (isExcludedSourceRowsEvent(event)) {
+      return await handleExcludedSourceRows(event);
     }
     return await handleDataTableUpload(event);
   } catch (e) {

@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
   AuthoringCoverageSummary,
@@ -7,7 +8,7 @@ import {
   SentinelRule,
 } from "@seasketch/data-tables";
 import { DataTablesColumnStats } from "@seasketch/geostats-types";
-import { PlusIcon, TrashIcon } from "@radix-ui/react-icons";
+import { PlusIcon, TableIcon, TrashIcon } from "@radix-ui/react-icons";
 import Badge from "../../../../../components/Badge";
 import { isInternalWhenColumn } from "../../../../../dataLayers/dataTableQueryApi";
 import {
@@ -39,7 +40,12 @@ import {
   PreviewStatus,
 } from "../previewInsights";
 import ExclusionConditionRow from "./ExclusionConditionRow";
+import ExcludedRowsModal from "./ExcludedRowsModal";
 import NonSpeciesCodes from "./NonSpeciesCodes";
+
+/** Same compact row-viewer button used on the calculation settings examples. */
+const inspectButtonClassName =
+  "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-700 shadow-sm transition-colors hover:border-gray-300 hover:bg-gray-50 hover:text-gray-900";
 
 /** Keep whole-number and decimal codes numeric so `-999` matches numeric cells. */
 function parseMissingValueCode(raw: string): string | number {
@@ -56,6 +62,10 @@ export default function DataCleaningSection({
   columnStats,
   preview,
   previewStatus,
+  tableId,
+  sourceRowsUrl,
+  accessToken,
+  onInspectingChange,
 }: {
   draft: DataTableV2Draft;
   onChange: (patch: Partial<DataTableV2Draft>) => void;
@@ -63,8 +73,19 @@ export default function DataCleaningSection({
   columnStats?: DataTablesColumnStats;
   preview: AuthoringCoverageSummary | null;
   previewStatus: PreviewStatus;
+  tableId?: number;
+  sourceRowsUrl?: string | null;
+  accessToken?: string | null;
+  /** Tells the parent modal that a row inspector is open, so it stays put. */
+  onInspectingChange?: (open: boolean) => void;
 }) {
   const { t } = useTranslation("admin:data");
+  const [inspectOpen, setInspectOpen] = useState(false);
+
+  useEffect(() => {
+    onInspectingChange?.(inspectOpen);
+    return () => onInspectingChange?.(false);
+  }, [inspectOpen, onInspectingChange]);
 
   const unit = shortSingularUnitLabel(
     draft.replicateLabel,
@@ -135,6 +156,16 @@ export default function DataCleaningSection({
 
   const sourceRows = preview?.funnel.sourceRows ?? 0;
   const totalLeftOut = preview?.funnel.exclusions.totalDroppedRows ?? 0;
+  const canInspectRows = typeof tableId === "number" && Boolean(sourceRowsUrl);
+  const appliedRules = draft.exclusionRules.filter(isExclusionRule);
+  const priorityColumns = useMemo(() => {
+    const columns: string[] = [];
+    if (draft.subjectColumn) columns.push(draft.subjectColumn);
+    for (const column of draft.visualizationColumns) {
+      if (!columns.includes(column)) columns.push(column);
+    }
+    return columns;
+  }, [draft.subjectColumn, draft.visualizationColumns]);
   const missingValueImpact = preview?.funnel.nodata.perColumn ?? [];
   const idColumnsHit = missingValueImpact.filter(
     (c) => c.isJoinOrReplicateColumn
@@ -479,21 +510,35 @@ export default function DataCleaningSection({
         )}
 
         {draft.exclusionRules.some((rule) => isExclusionRule(rule)) && (
-          <SettingsEffect status={previewStatus} hasResult={Boolean(preview)}>
+          <SettingsEffect
+            status={previewStatus}
+            hasResult={Boolean(preview)}
+            aside={
+              canInspectRows && totalLeftOut > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setInspectOpen(true)}
+                  className={inspectButtonClassName}
+                >
+                  <TableIcon className="h-3.5 w-3.5 text-gray-500" />
+                  <span>{t("Inspect rows")}</span>
+                </button>
+              ) : undefined
+            }
+          >
             {preview &&
               (totalLeftOut === 0 ? (
                 <p>{t("These rules do not match any rows in the file.")}</p>
               ) : (
                 <p>
                   {t(
-                    "These rules leave out {{leftOut}} of the {{total}} rows in the file ({{share}}). {{remaining}} rows remain.",
+                    "These rules leave out {{leftOut}} of the {{total}} rows in the file ({{share}}).",
                     {
                       leftOut: formatCount(totalLeftOut),
                       total: formatCount(sourceRows),
                       share: formatShare(
                         sourceRows > 0 ? totalLeftOut / sourceRows : 0
                       ),
-                      remaining: formatCount(sourceRows - totalLeftOut),
                     }
                   )}
                 </p>
@@ -508,6 +553,17 @@ export default function DataCleaningSection({
           </SettingsEffect>
         )}
       </ConfigSection>
+      {inspectOpen && canInspectRows && sourceRowsUrl && tableId != null && (
+        <ExcludedRowsModal
+          title={t("Rows left out")}
+          tableId={tableId}
+          rules={appliedRules}
+          sourceRowsUrl={sourceRowsUrl}
+          accessToken={accessToken}
+          priorityColumns={priorityColumns}
+          onRequestClose={() => setInspectOpen(false)}
+        />
+      )}
     </div>
   );
 }

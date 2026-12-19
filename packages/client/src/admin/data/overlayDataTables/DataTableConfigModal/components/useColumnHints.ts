@@ -27,6 +27,9 @@ export default function useColumnHints(
     (column: string) => {
       const attr = byName.get(column);
       if (!attr) return undefined;
+      if (attr.type === "null" || attr.count === 0) {
+        return t("All null");
+      }
       if (
         attr.type === "number" &&
         typeof attr.min === "number" &&

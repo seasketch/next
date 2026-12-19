@@ -35,7 +35,10 @@ import Badge from "../../../../components/Badge";
 import Modal from "../../../../components/Modal";
 import Spinner from "../../../../components/Spinner";
 import { withHostedDownloadAuth } from "../../../../dataLayers/tilesAuth";
-import { isInternalWhenColumn } from "../../../../dataLayers/dataTableQueryApi";
+import {
+  isInternalWhenColumn,
+  temporalSourceFilterColumns,
+} from "../../../../dataLayers/dataTableQueryApi";
 import SourceRowsModal from "../../../../dataLayers/SourceRowsModal";
 import {
   formatOrganismLookupProgress,
@@ -78,13 +81,16 @@ import {
   PreviewStatus,
   worstIssueByTab,
 } from "./previewInsights";
-import DataTablePreviewTab from "./preview/DataTablePreviewTab";
+import DataTableReviewTab from "./review/DataTableReviewTab";
 import { ReplaceTableFileRequest } from "../DataTableCsvAnalysis";
 import BasicsSection from "./sections/BasicsSection";
 import DataCleaningSection from "./sections/DataCleaningSection";
-import MapFiltersSection from "./sections/MapFiltersSection";
+import VisualizationOptionsSection from "./sections/visualization/VisualizationOptionsSection";
 import SamplingUnitsSection from "./sections/SamplingUnitsSection";
-import { extractSecondarySubjectColumns } from "./sections/columnRoleMetadata";
+import {
+  extractSecondarySubjectColumns,
+  isV2ColumnStatsMeta,
+} from "./sections/columnRoleMetadata";
 import SpeciesSection from "./sections/SpeciesSection";
 import SurveyDatesSection from "./sections/SurveyDatesSection";
 import {
@@ -110,15 +116,15 @@ function isTaxonomyJob(
   return kind === "classify_taxa" || kind === "taxon_source";
 }
 
-/** Configure first, preview last. */
+/** Configure first, review last. */
 const TAB_ORDER: ConfigTab[] = [
   "basics",
   "cleaning",
   "dates",
   "species",
   "sampling",
-  "filters",
-  "preview",
+  "visualization",
+  "review",
 ];
 
 /** Pause after the last change before recomputing the preview. */
@@ -227,6 +233,7 @@ export default function DataTableConfigModal({
     pointers: SourceRowPointer[];
     initialPointerIndex?: number;
   } | null>(null);
+  const [inspectingExcludedRows, setInspectingExcludedRows] = useState(false);
   const lastSubmittedBaselineRef = useRef<{
     draft: DataTableV2Draft;
     temporalMode: DataTableTemporalFormState["mode"];
@@ -427,7 +434,7 @@ export default function DataTableConfigModal({
 
   // ---------------------------------------------------------------------
   // Live preview. It is requested for every change to a setting that
-  // affects the numbers, whichever tab is open, so the Preview tab and the
+  // affects the numbers, whichever tab is open, so the Review tab and the
   // "With these settings" panels on the other tabs stay current.
   //
   // When the draft matches the active compiled v2 revision (and no custom
@@ -1261,26 +1268,44 @@ export default function DataTableConfigModal({
     draft.replicateLabelCustom
   );
 
-  // Low-cardinality text columns that can color the coverage chart.
+  // The site matrix can split events, not individual observation rows.
   const dimensionColumnOptions = useMemo(() => {
     if (!Array.isArray(columnStats?.columns)) return [];
+    const meta = "v2" in columnStats ? columnStats.v2 : undefined;
+    const events = isV2ColumnStatsMeta(meta) ? new Set(meta.eventColumns) : null;
+    const excluded = new Set([
+      table.joinColumn,
+      draft.subjectColumn,
+      ...draft.visualizationColumns,
+      ...draft.observationDetailColumns,
+      ...temporalSourceFilterColumns(draft.temporal),
+    ]);
+    // Put the filters map users will encounter first. Hidden fields (e.g.
+    // sampling method) can still explain a change in coverage.
+    const required = new Set(draft.requiredFilterColumns);
+    const hidden = new Set(draft.hiddenFilterColumns);
+    const rank = (name: string) =>
+      required.has(name) ? 0 : hidden.has(name) ? 2 : 1;
     return columnStats.columns
       .filter(
         (col) =>
-          col.type === "string" &&
-          col.attribute !== table.joinColumn &&
-          col.attribute !== draft.subjectColumn &&
+          (!events || events.has(col.attribute)) &&
+          !excluded.has(col.attribute) &&
           !isInternalWhenColumn(col.attribute) &&
-          !draft.observationDetailColumns.includes(col.attribute) &&
           typeof col.countDistinct === "number" &&
           col.countDistinct > 1 &&
           col.countDistinct <= 25
       )
-      .map((col) => col.attribute);
+      .map((col) => col.attribute)
+      .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   }, [
     columnStats,
     table.joinColumn,
+    draft.requiredFilterColumns,
+    draft.hiddenFilterColumns,
     draft.subjectColumn,
+    draft.visualizationColumns,
+    draft.temporal,
     draft.observationDetailColumns,
   ]);
 
@@ -1292,22 +1317,14 @@ export default function DataTableConfigModal({
     );
   }, [table.originalCsvUrl, accessToken]);
 
-  const ruleNames = useMemo(() => {
-    const names: Record<string, string> = {};
-    for (const rule of draft.exclusionRules) {
-      if (rule.label) names[rule.id] = rule.label;
-    }
-    return names;
-  }, [draft.exclusionRules]);
-
   const tabLabels: Record<ConfigTab, string> = {
     basics: t("Basics"),
     cleaning: t("Data cleaning"),
-    dates: t("Date and Time"),
+    dates: t("Temporal"),
     sampling: t("Calculation Settings"),
     species: t("Subjects and Taxa"),
-    filters: t("Map filters"),
-    preview: t("Preview"),
+    visualization: t("Visualization options"),
+    review: t("Review"),
   };
 
   const previewWarnings = preview ? distinctWarnings(preview) : [];
@@ -1316,7 +1333,7 @@ export default function DataTableConfigModal({
   const issueByTab = worstIssueByTab(previewWarnings);
 
   const tabs: ConfigTabDefinition[] = TAB_ORDER.map((id) => {
-    if (id === "preview") {
+    if (id === "review") {
       return {
         id,
         label: tabLabels[id],
@@ -1335,12 +1352,11 @@ export default function DataTableConfigModal({
       id,
       label: tabLabels[id],
       issue: issueByTab[id],
-      issueTitle: t("The preview found something to check on this tab"),
+      issueTitle: t("The review found something to check on this tab"),
     };
   });
 
   const version = table.derivedProductVersion ?? 0;
-  const hasDates = Boolean(draft.temporal);
   const footerError = saveError;
   const draftDirty = useMemo(
     () =>
@@ -1354,13 +1370,19 @@ export default function DataTableConfigModal({
     !isRebuilding && (draftDirty || (taxonomyDirty && !classifyBusy));
 
   const handleRequestClose = useCallback(() => {
-    if (confirmingDiscard || inspectSourceRows) return;
+    if (confirmingDiscard || inspectSourceRows || inspectingExcludedRows) return;
     if (hasUnsavedChanges) {
       setConfirmingDiscard(true);
       return;
     }
     onClose();
-  }, [confirmingDiscard, inspectSourceRows, hasUnsavedChanges, onClose]);
+  }, [
+    confirmingDiscard,
+    inspectSourceRows,
+    inspectingExcludedRows,
+    hasUnsavedChanges,
+    onClose,
+  ]);
 
   const handleInspectVaryingColumn = useCallback(
     (detail: WithinEventVaryingColumnDetail) => {
@@ -1551,7 +1573,7 @@ export default function DataTableConfigModal({
       <span className="truncate">
         {taxonomyDirty && !draftDirty
           ? t("Unsaved taxonomic enrichment changes")
-          : t("Unsaved changes — preview only until saved")}
+          : t("Unsaved changes — review only until saved")}
       </span>
     </div>
   ) : null;
@@ -1560,12 +1582,17 @@ export default function DataTableConfigModal({
     <Modal
       tipyTop
       scrollable
-      disableBackdropClick={confirmingDiscard || Boolean(inspectSourceRows)}
+      disableBackdropClick={
+        confirmingDiscard ||
+        Boolean(inspectSourceRows) ||
+        inspectingExcludedRows
+      }
       panelClassName="!max-w-5xl w-[94vw] h-[88vh] flex flex-col"
       bodyClassName="flex-1 min-h-0 flex flex-col overflow-hidden"
+      footerClassName="[@media(max-height:820px)]:!py-2"
       onRequestClose={handleRequestClose}
         title={
-          <div>
+          <div className="[@media(max-height:820px)]:-mt-3">
             <div className="flex flex-wrap items-center gap-3">
               <span>{draft.name || table.name}</span>
               {version === 0 && (
@@ -1581,7 +1608,7 @@ export default function DataTableConfigModal({
                 </Badge>
               )}
             </div>
-            <div className="-mb-4 mt-2">
+            <div className="-mb-4 mt-2 [@media(max-height:820px)]:mt-0">
               <ConfigTabStrip
                 tabs={tabs}
                 activeTab={activeTab}
@@ -1621,7 +1648,7 @@ export default function DataTableConfigModal({
           {version === 0 && !savedSuccess && (
             <Callout level="info">
               {t(
-                "Map users cannot see this table until it is saved. Work through the tabs, check the Preview, then save."
+                "Map users cannot see this table until it is saved. Work through the tabs, check the Review, then save."
               )}
             </Callout>
           )}
@@ -1684,14 +1711,16 @@ export default function DataTableConfigModal({
       <div
         ref={tabBodyRef}
         role="tabpanel"
-        className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
+        className={`min-h-0 flex-1 overflow-y-auto px-6 ${
+          activeTab === "review" ? "py-3 md:overflow-hidden" : "py-6"
+        }`}
       >
         <fieldset
           disabled={isRebuilding}
           aria-disabled={isRebuilding}
           className={`m-0 min-w-0 border-0 p-0 ${
-            isRebuilding ? "opacity-60" : ""
-          }`}
+            activeTab === "review" ? "md:h-full" : ""
+          } ${isRebuilding ? "opacity-60" : ""}`}
         >
         {activeTab === "basics" && (
           <BasicsSection
@@ -1719,6 +1748,10 @@ export default function DataTableConfigModal({
             columnStats={columnStats}
             preview={preview}
             previewStatus={previewStatus}
+            tableId={table.id}
+            sourceRowsUrl={table.sourceRowsUrl}
+            accessToken={accessToken}
+            onInspectingChange={setInspectingExcludedRows}
           />
         )}
 
@@ -1787,24 +1820,27 @@ export default function DataTableConfigModal({
           />
         )}
 
-        {activeTab === "filters" && (
-          <MapFiltersSection
+        {activeTab === "visualization" && (
+          <VisualizationOptionsSection
             draft={draft}
             onChange={patchDraft}
             joinColumn={table.joinColumn}
             columnStats={columnStats}
+            onGoToTab={setActiveTab}
           />
         )}
 
-        {activeTab === "preview" && (
-          <DataTablePreviewTab
+        {activeTab === "review" && (
+          <DataTableReviewTab
             summary={preview}
             status={previewStatus}
-            unit={unit}
-            units={units}
-            hasSpeciesColumn={Boolean(draft.subjectColumn)}
-            hasDates={hasDates}
-            ruleNames={ruleNames}
+            draft={draft}
+            catalogUrl={withHostedDownloadAuth(
+              table.organismPreviewUrl,
+              accessToken
+            )}
+            catalogRevision={table.taxonProductRevision}
+            joinColumn={table.joinColumn}
             tabLabels={tabLabels}
             preferredResolution={preferredResolution}
             onChangeResolution={setPreferredResolution}

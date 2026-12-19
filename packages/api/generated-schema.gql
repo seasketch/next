@@ -6453,7 +6453,7 @@ type FeatureFlags {
 
   """
   When true, project admins get the unified Data Tables v2 configuration
-  modal, authoring Preview tab, and v2-default upload flow.
+  modal, authoring Review tab, and v2-default upload flow.
   """
   dataTablesV2Admin: Boolean
   iNaturalistLayers: Boolean
@@ -14765,6 +14765,13 @@ type Query implements Node {
     """
     nodeId: ID!
   ): OverlayDataTable
+
+  """
+  Admin-only paged lookup of source rows matched by row-exclusion rules.
+  Scans the draft table's source.parquet on demand. Matching row ordinals
+  are not written into diagnostics.json.
+  """
+  overlayDataTableExcludedRows(limit: Int, offset: Int, rules: JSON!, tableId: Int!): JSON
   overlayDataTableLinkedTocIsDraft(pid: Int, tocItemId: Int): Boolean
   overlayDataTableParquetPublicUrl(pRemote: String): String
 

@@ -85,19 +85,6 @@ export default function SourceRowsModal({
                 total: meta.totalRows.toLocaleString(),
               })}
             </span>
-            {meta.rowGroups && meta.rowGroups.total > 0 && (
-              <span>
-                {t("Read {{scanned}} of {{total}} row groups", {
-                  scanned: meta.rowGroups.scanned,
-                  total: meta.rowGroups.total,
-                })}
-              </span>
-            )}
-            {typeof meta.timing?.totalMs === "number" && (
-              <span className="tabular-nums">
-                {t("{{ms}} ms", { ms: Math.round(meta.timing.totalMs) })}
-              </span>
-            )}
           </div>
         ) : undefined
       }

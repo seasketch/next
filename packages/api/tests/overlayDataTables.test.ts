@@ -1734,6 +1734,109 @@ describe("overlay_data_tables", () => {
         expect(v2Row.nodata_values).toEqual([-999]);
         expect(v2Row.row_count).toBe(95);
 
+        // Metadata/filter-only save on an active v2 table takes the in-place
+        // fast path (returns null upload, creates no compile job, keeps rev 1).
+        const jobsBeforeFastSave = await conn.oneFirst<number>(sql`
+          select count(*)::int from project_background_jobs
+          where project_id = ${projectId}`);
+        const fastSaveUpload = await conn.one(sql`
+          select * from save_overlay_data_table_v2_config(
+            table_id := ${tableId},
+            name := 'Fish Renamed',
+            description := 'updated filters only',
+            visualization_columns := array['count'],
+            subject_column := 'species',
+            replicate_label := 'transect',
+            within_replicate_op := 'mean'::overlay_data_table_within_replicate_op,
+            zero_population_mode := 'filtered_subjects_only'::overlay_data_table_zero_population_mode,
+            sentinel_rules := ${sql.json([
+              { id: "s1", column: "species", values: ["NO_ORG"], effect: "zero" },
+            ])},
+            exclusion_rules := ${sql.json([
+              {
+                id: "e1",
+                conditions: [{ column: "flag", op: "in", values: ["bad"] }],
+              },
+            ])},
+            nodata_values := ${sql.json([-999])},
+            hidden_filter_columns := array['flag'],
+            required_filter_columns := array['species'],
+            filter_column_labels := ${sql.json({ species: "Species Code" })}
+          )`);
+        expect(fastSaveUpload.project_background_job_id).toBeNull();
+        const jobsAfterFastSave = await conn.oneFirst<number>(sql`
+          select count(*)::int from project_background_jobs
+          where project_id = ${projectId}`);
+        expect(jobsAfterFastSave).toBe(jobsBeforeFastSave);
+
+        const afterFastSave = await conn.one(sql`
+          select name, description, replicate_label,
+                 derived_product_revision, hidden_filter_columns,
+                 required_filter_columns, filter_column_labels
+          from overlay_data_tables where id = ${tableId}`);
+        expect(afterFastSave.name).toBe("Fish Renamed");
+        expect(afterFastSave.description).toBe("updated filters only");
+        expect(afterFastSave.replicate_label).toBe("transect");
+        expect(afterFastSave.derived_product_revision).toBe(1);
+        expect(afterFastSave.hidden_filter_columns).toEqual(["flag"]);
+        expect(afterFastSave.required_filter_columns).toEqual(["species"]);
+        expect(afterFastSave.filter_column_labels).toEqual({
+          species: "Species Code",
+        });
+
+        // Compile-affecting change still stages a new revision and accepts
+        // promoted taxon product metadata on completion.
+        const secondCompile = await conn.one(sql`
+          select * from save_overlay_data_table_v2_config(
+            table_id := ${tableId},
+            name := 'Fish Renamed',
+            description := 'updated filters only',
+            visualization_columns := array['count'],
+            subject_column := 'species',
+            replicate_label := 'transect',
+            within_replicate_op := 'sum'::overlay_data_table_within_replicate_op,
+            zero_population_mode := 'filtered_subjects_only'::overlay_data_table_zero_population_mode,
+            sentinel_rules := ${sql.json([
+              { id: "s1", column: "species", values: ["NO_ORG"], effect: "zero" },
+            ])},
+            exclusion_rules := ${sql.json([
+              {
+                id: "e1",
+                conditions: [{ column: "flag", op: "in", values: ["bad"] }],
+              },
+            ])},
+            nodata_values := ${sql.json([-999])},
+            hidden_filter_columns := array['flag'],
+            required_filter_columns := array['species'],
+            filter_column_labels := ${sql.json({ species: "Species Code" })}
+          )`);
+        expect(secondCompile.project_background_job_id).not.toBeNull();
+        await asPostgres(
+          conn,
+          async () => {
+            await conn.one(sql`
+              select * from complete_overlay_data_table_v2_compile(
+                ${secondCompile.project_background_job_id}::uuid,
+                2,
+                'r2://bucket/projects/p/public/s/dataTables/t/v2/2',
+                95,
+                ${sql.json({ column: "species", source: "admin" })},
+                null,
+                1,
+                'r2://bucket/projects/p/public/s/dataTables/t/taxon/1'
+              )`);
+          },
+          { userId: adminId, projectId },
+        );
+        const afterPromotedTaxon = await conn.one(sql`
+          select derived_product_revision, taxon_product_revision, taxon_product_remote
+          from overlay_data_tables where id = ${tableId}`);
+        expect(afterPromotedTaxon.derived_product_revision).toBe(2);
+        expect(afterPromotedTaxon.taxon_product_revision).toBe(1);
+        expect(afterPromotedTaxon.taxon_product_remote).toBe(
+          "r2://bucket/projects/p/public/s/dataTables/t/taxon/1",
+        );
+
         // Independent taxon source upload / complete / clear
         const taxonUpload = await conn.one(sql`
           select * from upload_overlay_data_table_taxon_source(
@@ -1798,19 +1901,24 @@ describe("overlay_data_tables", () => {
         const pubRow = await conn.one(sql`
           select id, derived_product_version, derived_product_revision,
                  derived_product_remote, taxon_source_remote,
+                 taxon_product_revision, taxon_product_remote,
                  within_replicate_op, zero_population_mode,
                  sentinel_rules, exclusion_rules
           from overlay_data_tables
           where table_of_contents_item_id = ${pubTocId} and deleted_at is null`);
         expect(pubRow.derived_product_version).toBe(2);
-        expect(pubRow.derived_product_revision).toBe(1);
+        expect(pubRow.derived_product_revision).toBe(2);
         expect(pubRow.derived_product_remote).toBe(
-          "r2://bucket/projects/p/public/s/dataTables/t/v2/1",
+          "r2://bucket/projects/p/public/s/dataTables/t/v2/2",
         );
         expect(pubRow.taxon_source_remote).toBe(
           "r2://bucket/projects/p/public/s/dataTables/t/taxon-source.csv",
         );
-        expect(pubRow.within_replicate_op).toBe("mean");
+        expect(pubRow.taxon_product_revision).toBe(1);
+        expect(pubRow.taxon_product_remote).toBe(
+          "r2://bucket/projects/p/public/s/dataTables/t/taxon/1",
+        );
+        expect(pubRow.within_replicate_op).toBe("sum");
         expect(pubRow.zero_population_mode).toBe("filtered_subjects_only");
 
         let diffMismatch = true;

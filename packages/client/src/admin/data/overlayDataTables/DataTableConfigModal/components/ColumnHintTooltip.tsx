@@ -1,7 +1,20 @@
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { GeostatsAttribute } from "@seasketch/geostats-types";
+import {
+  DataTablesColumnStats,
+  GeostatsAttribute,
+} from "@seasketch/geostats-types";
 import { useTranslation } from "react-i18next";
-import { formatColumnRange, formatMeasurement } from "../previewInsights";
+import {
+  formatColumnRange,
+  formatCount,
+  formatMeasurement,
+  formatShare,
+} from "../previewInsights";
+import {
+  ColumnNullStats,
+  computeColumnNullStats,
+} from "../sections/columnRoleMetadata";
+import { HIGH_NULL_SHARE_WARNING_THRESHOLD } from "./ColumnMetadataBadges";
 
 export const MAX_TOOLTIP_VALUES = 12;
 const MAX_INTEGER_BARS = 31;
@@ -11,6 +24,7 @@ export interface CategoricalTooltipData {
   kind: "categorical";
   values: string[];
   remainingCount: number;
+  totalDistinct: number;
 }
 
 export interface NumericHistogramBin {
@@ -216,7 +230,7 @@ export function buildCategoricalTooltipData(
   const entries = Object.entries(rawValues);
   if (entries.length === 0) return null;
   const sorted = entries
-    .sort((a, b) => Number(b[1]) - Number(a[1]))
+    .sort((a, b) => Number(b[1]) - Number(a[1]) || a[0].localeCompare(b[0]))
     .slice(0, MAX_TOOLTIP_VALUES)
     .map(([value]) => value);
   const totalDistinct =
@@ -229,6 +243,7 @@ export function buildCategoricalTooltipData(
     kind: "categorical",
     values: sorted,
     remainingCount: Math.max(0, totalDistinct - sorted.length),
+    totalDistinct,
   };
 }
 
@@ -353,23 +368,91 @@ export function NumericHistogramBody({ data }: { data: NumericTooltipData }) {
   );
 }
 
+function TooltipNullFooter({
+  nullStats,
+}: {
+  nullStats: ColumnNullStats | null;
+}) {
+  const { t } = useTranslation("admin:data");
+  if (!nullStats) return null;
+
+  if (!nullStats.hasNulls) {
+    return (
+      <div className="mt-2 border-t border-gray-700/80 pt-1.5 text-[11px] text-gray-400">
+        {t("No blank/null values")}
+      </div>
+    );
+  }
+
+  const isWarning = nullStats.nullShare > HIGH_NULL_SHARE_WARNING_THRESHOLD;
+  return (
+    <div className="mt-2 flex items-baseline justify-between gap-3 border-t border-gray-700/80 pt-1.5 text-[11px] tabular-nums">
+      <span className="text-gray-400">{t("Blank/null")}</span>
+      <span className={isWarning ? "font-medium text-amber-300" : "text-gray-200"}>
+        {t("{{pct}} ({{nulls}} of {{total}})", {
+          pct: formatShare(nullStats.nullShare),
+          nulls: formatCount(nullStats.nullCount),
+          total: formatCount(nullStats.totalCount),
+        })}
+      </span>
+    </div>
+  );
+}
+
+function columnTypeLabel(
+  type: GeostatsAttribute["type"],
+  t: (key: string) => string
+): string {
+  switch (type) {
+    case "number":
+      return t("Number");
+    case "boolean":
+      return t("Boolean");
+    case "null":
+      return t("All null");
+    default:
+      return t("Text");
+  }
+}
+
 /**
- * Displays a column's summary hint ("5 values" or "1.2 to 29") with a Radix
- * tooltip showing either its top distinct values (truncated past 12) or a
- * compact distribution histogram for numeric columns.
+ * Displays a column's summary hint ("5 values", "1.2 to 29", or "All null")
+ * with a Radix tooltip showing type/value metadata consistent with Column Roles:
+ * top distinct values (truncated past 12) or a compact distribution histogram
+ * for numeric columns, plus blank/null share and row counts when `columnStats`
+ * is provided.
  */
 export default function ColumnHintTooltip({
   hint,
   attribute,
+  columnStats,
 }: {
   hint: string;
   attribute?: GeostatsAttribute;
+  columnStats?: DataTablesColumnStats;
 }) {
   const { t } = useTranslation("admin:data");
   const tooltipData = buildColumnTooltipData(attribute);
+  const nullStats = computeColumnNullStats(attribute, columnStats);
 
-  if (!tooltipData) {
-    return <div className="text-xs text-gray-500">{hint}</div>;
+  const isAllNull =
+    Boolean(attribute) &&
+    (attribute!.type === "null" || attribute!.count === 0);
+  const hasNumericRange =
+    attribute?.type === "number" &&
+    typeof attribute.min === "number" &&
+    Number.isFinite(attribute.min) &&
+    typeof attribute.max === "number" &&
+    Number.isFinite(attribute.max);
+  const hasDistinct =
+    typeof attribute?.countDistinct === "number" && attribute.countDistinct > 0;
+
+  const hasFallbackBody =
+    Boolean(attribute) &&
+    (isAllNull || Boolean(nullStats) || hasNumericRange || hasDistinct);
+
+  if (!tooltipData && !hasFallbackBody) {
+    return <span className="text-xs text-gray-500">{hint}</span>;
   }
 
   return (
@@ -389,8 +472,26 @@ export default function ColumnHintTooltip({
           sideOffset={8}
           className="z-[60] max-w-xs rounded-md bg-gray-900 px-3 py-2 text-xs leading-snug text-white shadow-lg"
         >
-          {tooltipData.kind === "categorical" ? (
+          {tooltipData?.kind === "categorical" ? (
             <>
+              <div className="mb-1.5 flex items-baseline justify-between gap-3 text-[11px]">
+                <span className="font-medium text-gray-200">
+                  {tooltipData.remainingCount > 0
+                    ? t("Top values ({{total}} distinct)", {
+                        total: formatCount(tooltipData.totalDistinct),
+                      })
+                    : tooltipData.totalDistinct === 1
+                    ? t("1 value")
+                    : t("Values ({{total}})", {
+                        total: formatCount(tooltipData.totalDistinct),
+                      })}
+                </span>
+                {attribute && (
+                  <span className="text-gray-400">
+                    {columnTypeLabel(attribute.type, t)}
+                  </span>
+                )}
+              </div>
               <ul className="space-y-0.5 font-mono">
                 {tooltipData.values.map((val) => (
                   <li key={val} className="truncate" title={val}>
@@ -401,14 +502,61 @@ export default function ColumnHintTooltip({
               {tooltipData.remainingCount > 0 && (
                 <div className="mt-1.5 border-t border-gray-700 pt-1 text-gray-300">
                   {t("…and {{remaining}} more", {
-                    remaining: tooltipData.remainingCount.toLocaleString(),
+                    remaining: formatCount(tooltipData.remainingCount),
                   })}
                 </div>
               )}
+              <TooltipNullFooter nullStats={nullStats} />
             </>
-          ) : (
-            <NumericHistogramBody data={tooltipData} />
-          )}
+          ) : tooltipData?.kind === "numeric" ? (
+            <>
+              <NumericHistogramBody data={tooltipData} />
+              <TooltipNullFooter nullStats={nullStats} />
+            </>
+          ) : attribute ? (
+            <div className="min-w-[11rem]">
+              <div className="flex items-baseline justify-between gap-3 text-[11px]">
+                <span className="font-medium text-gray-200">
+                  {isAllNull
+                    ? t("All null")
+                    : columnTypeLabel(attribute.type, t)}
+                </span>
+                {!isAllNull && hasDistinct && (
+                  <span className="tabular-nums text-gray-400">
+                    {attribute.countDistinct === 1
+                      ? t("1 distinct")
+                      : t("{{n}} distinct", {
+                          n: formatCount(attribute.countDistinct!),
+                        })}
+                  </span>
+                )}
+              </div>
+              {!isAllNull && hasNumericRange && (
+                <div className="mt-1 font-mono tabular-nums text-gray-200">
+                  {(() => {
+                    const range = formatColumnRange(
+                      attribute.min!,
+                      attribute.max!
+                    );
+                    return (
+                      <>
+                        {range.min}
+                        {/* eslint-disable-next-line i18next/no-literal-string */}
+                        {" – "}
+                        {range.max}
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+              {isAllNull && !nullStats && (
+                <div className="mt-1 text-[11px] text-gray-400">
+                  {t("Every row in this column is blank/null.")}
+                </div>
+              )}
+              <TooltipNullFooter nullStats={nullStats} />
+            </div>
+          ) : null}
           <Tooltip.Arrow className="fill-gray-900" />
         </Tooltip.Content>
       </Tooltip.Portal>

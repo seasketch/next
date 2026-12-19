@@ -15,7 +15,7 @@ const FeatureFlagsPlugin = makeExtendSchemaPlugin((build) => {
         dataTables: Boolean
         """
         When true, project admins get the unified Data Tables v2 configuration
-        modal, authoring Preview tab, and v2-default upload flow.
+        modal, authoring Review tab, and v2-default upload flow.
         """
         dataTablesV2Admin: Boolean
       }

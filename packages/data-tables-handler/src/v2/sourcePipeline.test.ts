@@ -22,6 +22,7 @@ import {
   handleAuthoringCoverage,
   handleReplicateSpotChecks,
 } from "./authoringCoverage";
+import { handleExcludedSourceRows } from "./excludedSourceRows";
 import { compileV2ToDirectory } from "./compileV2";
 import {
   buildV2SourcePipeline,
@@ -1395,6 +1396,132 @@ describe("Data Tables v2 DuckDB sourcePipeline, authoringCoverage & compileV2", 
       assert.equal(searched.totalJoinKeys, 1);
       assert.deepEqual(searched.joinKeys, [{ value: "S1", replicateCount: 1 }]);
       assert.equal(searched.items[0].subject, "SP_B");
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("pages excluded source rows on demand without storing ordinals on the coverage summary", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const csv = [
+        "site,classcode,depth",
+        "A,KEEP,1",
+        "B,DELETE,2",
+        "C,KEEP,3",
+        "D,DELETE,20",
+        "E,other,4",
+      ].join("\n");
+      const csvPath = path.join(tmp.name, "source.csv");
+      const parquetPath = path.join(tmp.name, "source.parquet");
+      writeFileSync(csvPath, csv);
+      const escapedCsv = csvPath.replace(/'/g, "''");
+      const escapedParquet = parquetPath.replace(/'/g, "''");
+      await withDuckDb(async (conn) => {
+        await run(
+          conn,
+          `COPY (
+             SELECT site, classcode, depth, src_line AS "_source_row"
+             FROM (
+               SELECT *, (row_number() OVER ())::BIGINT + 1 AS src_line
+               FROM read_csv('${escapedCsv}', header=true, auto_detect=true)
+             )
+             ORDER BY src_line
+           ) TO '${escapedParquet}' (FORMAT PARQUET)`,
+        );
+      });
+
+      const deleteRule = {
+        id: "ex-delete",
+        label: "Exclude DELETE QA rows",
+        conditions: [
+          {
+            column: "classcode",
+            op: "in" as const,
+            values: ["delete"],
+            caseInsensitive: true,
+          },
+        ],
+      };
+      const siteRule = {
+        id: "ex-site",
+        label: "Drop site E",
+        conditions: [
+          { column: "site", op: "in" as const, values: ["E"] },
+        ],
+      };
+      const depthRule = {
+        id: "ex-depth",
+        label: "Deep rows",
+        conditions: [{ column: "depth", op: "gt" as const, value: 10 }],
+      };
+
+      const remote = `file://${parquetPath}`;
+      const union = await handleExcludedSourceRows({
+        action: "excludedSourceRows",
+        sourceParquetRemote: remote,
+        rules: [deleteRule, siteRule],
+        offset: 0,
+        limit: 2,
+      });
+      assert.equal(union.total, 3);
+      assert.equal(union.rows.length, 2);
+      assert.equal(union.hasMore, true);
+      assert.equal(union.offset, 0);
+      assert.deepEqual(union.highlightColumns, ["classcode", "site"]);
+
+      const page2 = await handleExcludedSourceRows({
+        action: "excludedSourceRows",
+        sourceParquetRemote: remote,
+        rules: [deleteRule, siteRule],
+        offset: 2,
+        limit: 2,
+      });
+      assert.equal(page2.rows.length, 1);
+      assert.equal(page2.hasMore, false);
+      assert.deepEqual(
+        [...union.rows, ...page2.rows].map((row) => row.parquetRow),
+        [1, 3, 4],
+      );
+      assert.deepEqual(
+        [...union.rows, ...page2.rows].map((row) => row.sourceRow),
+        [3, 5, 6],
+      );
+
+      const depthOnly = await handleExcludedSourceRows({
+        action: "excludedSourceRows",
+        sourceParquetRemote: remote,
+        rules: [depthRule],
+      });
+      assert.equal(depthOnly.total, 1);
+      assert.deepEqual(depthOnly.rows, [{ parquetRow: 3, sourceRow: 5 }]);
+      assert.deepEqual(depthOnly.highlightColumns, ["depth"]);
+
+      const summary = await handleAuthoringCoverage({
+        action: "authoringCoverage",
+        sourceParquetRemote: remote,
+        config: {
+          joinColumn: "site",
+          overlayJoinColumn: "site",
+          visualizationColumns: ["depth"],
+          subjectColumn: null,
+          observationDetailColumns: [],
+          additionalReplicateIdentifiers: [],
+          withinReplicateOp: "sum",
+          zeroPopulationMode: "any_missing_subjects",
+          sentinelRules: [],
+          exclusionRules: [deleteRule, siteRule],
+          nodataValues: [],
+          temporal: null,
+        },
+      });
+      assert.equal(summary.funnel.exclusions.totalDroppedRows, 3);
+      assert.equal(summary.funnel.exclusions.perRule[0].droppedRows, 2);
+      assert.equal(summary.funnel.exclusions.perRule[1].droppedRows, 1);
+      assert.equal(
+        JSON.stringify(summary.funnel.exclusions).includes("parquet"),
+        false,
+      );
     } finally {
       tmp.removeCallback();
     }

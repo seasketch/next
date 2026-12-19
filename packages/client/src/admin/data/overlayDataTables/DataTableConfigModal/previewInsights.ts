@@ -7,15 +7,15 @@ import {
   TimelineResolution,
 } from "@seasketch/data-tables";
 
-/** Tabs of the configuration modal, in workflow order (configure, then preview). */
+/** Tabs of the configuration modal, in workflow order (configure, then review). */
 export type ConfigTab =
   | "basics"
   | "dates"
   | "sampling"
   | "species"
   | "cleaning"
-  | "filters"
-  | "preview";
+  | "visualization"
+  | "review";
 
 /** Where the live preview is in its fetch cycle. */
 export interface PreviewStatus {

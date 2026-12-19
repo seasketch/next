@@ -1,18 +1,21 @@
 import { useTranslation } from "react-i18next";
 import { WithinEventVaryingColumnDetail } from "@seasketch/data-tables";
 import { TableIcon } from "@radix-ui/react-icons";
-import { secondaryButtonClassName } from "../components/fieldStyles";
 import { formatCount, formatShare } from "../previewInsights";
+
+/** Same compact row-viewer button used on the multi-row examples and filter summary. */
+const inspectButtonClassName =
+  "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-700 shadow-sm transition-colors hover:border-gray-300 hover:bg-gray-50 hover:text-gray-900";
 
 /**
  * Replicate-details columns that take more than one value inside a single
- * sampling unit, with prevalence stats and sample-row inspection.
+ * sampling unit, with prevalence stats and sample-row inspection. Rendered
+ * inside the expanded drawer of the Column Roles `SettingsEffect` card.
  */
 export default function SamplingUnitChecks({
   columns,
   details,
   unit,
-  unitCap,
   units,
   hasSpecies,
   columnHint,
@@ -21,7 +24,6 @@ export default function SamplingUnitChecks({
   columns: string[];
   details?: WithinEventVaryingColumnDetail[];
   unit: string;
-  unitCap: string;
   units: string;
   hasSpecies: boolean;
   columnHint: (column: string) => string | undefined;
@@ -49,32 +51,19 @@ export default function SamplingUnitChecks({
   };
 
   return (
-    <div className="space-y-2.5 border-t border-gray-200 pt-3">
-      <div className="space-y-1">
-        <div className="text-sm font-medium text-gray-800">
-          {columns.length === 1
-            ? t(
-                "1 {{unitCap}} Details column varies within a {{unit}}",
-                { unitCap, unit }
-              )
-            : t(
-                "{{n}} {{unitCap}} Details columns vary within a {{unit}}",
-                { n: columns.length, unitCap, unit }
-              )}
-        </div>
-        <p className="text-sm text-gray-500">
-          {hasSpecies
-            ? t(
-                "These columns take more than one value inside at least one {{unit}}. That is often expected for notes or per-row measurements, or you can assign a different role above if a column identifies separate {{units}} or describes individual observations.",
-                { unit, units }
-              )
-            : t(
-                "These columns take more than one value inside at least one {{unit}}. That is often expected for notes or per-row measurements, or you can assign Replicate Primary Key above if a column separates {{units}}.",
-                { unit, units }
-              )}
-        </p>
-      </div>
-      <ul className="divide-y divide-gray-100 rounded-md border border-gray-200 bg-white text-gray-900">
+    <div>
+      <p className="border-b border-gray-200 bg-gray-50/50 px-4 py-2.5 text-xs text-gray-600">
+        {hasSpecies
+          ? t(
+              "These columns take more than one value inside at least one {{unit}}. That is often expected for notes or per-row measurements, or you can assign a different role above if a column identifies separate {{units}} or describes individual observations.",
+              { unit, units }
+            )
+          : t(
+              "These columns take more than one value inside at least one {{unit}}. That is often expected for notes or per-row measurements, or you can assign Replicate Primary Key above if a column separates {{units}}.",
+              { unit, units }
+            )}
+      </p>
+      <ul className="divide-y divide-gray-100 bg-white text-gray-900">
         {columns.map((column) => {
           const hint = columnHint(column);
           const detail = detailByColumn.get(column);
@@ -88,7 +77,7 @@ export default function SamplingUnitChecks({
           return (
             <li
               key={column}
-              className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
             >
               <div className="min-w-0 space-y-0.5">
                 <div className="text-sm">
@@ -96,11 +85,11 @@ export default function SamplingUnitChecks({
                     {column}
                   </span>
                   {hint && (
-                    <span className="ml-2 text-gray-500">{hint}</span>
+                    <span className="ml-2 text-xs text-gray-500">{hint}</span>
                   )}
                 </div>
                 {detail && detail.totalReplicateCount > 0 && (
-                  <div className="text-sm text-gray-500">
+                  <div className="text-xs text-gray-500">
                     {detail.varyingReplicateCount === 1
                       ? t(
                           "Varies in 1 of {{total}} {{units}} ({{pct}}) · {{kind}}",
@@ -128,9 +117,9 @@ export default function SamplingUnitChecks({
                 <button
                   type="button"
                   onClick={() => onInspectRows(detail)}
-                  className={secondaryButtonClassName}
+                  className={inspectButtonClassName}
                 >
-                  <TableIcon className="h-3.5 w-3.5" />
+                  <TableIcon className="h-3.5 w-3.5 text-gray-500" />
                   <span>{t("Show sample rows")}</span>
                 </button>
               )}

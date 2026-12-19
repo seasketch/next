@@ -1958,6 +1958,8 @@ declare
   new_organism jsonb;
   new_within_op public.overlay_data_table_within_replicate_op;
   new_zero_mode public.overlay_data_table_zero_population_mode;
+  needs_compile boolean;
+  updated_tbl overlay_data_tables;
   pending_config jsonb;
   target_revision int;
 begin
@@ -2110,6 +2112,124 @@ begin
     'any_missing_subjects'::public.overlay_data_table_zero_population_mode
   );
 
+  editor_id := nullif(current_setting('session.user_id', true), '')::int;
+
+  -- Fast path: if the table already has an active v2 compiled product and only
+  -- display/filter metadata changed (none of the compile-affecting settings),
+  -- update overlay_data_tables in place without enqueuing a DuckDB recompile.
+  needs_compile := (
+    old_tbl.derived_product_version is distinct from 2
+    or coalesce(old_tbl.derived_product_revision, 0) <= 0
+    or old_tbl.derived_product_remote is null
+    or new_viz_cols is distinct from coalesce(old_tbl.visualization_columns, '{}'::text[])
+    or new_subject is distinct from old_tbl.subject_column
+    or new_details is distinct from coalesce(old_tbl.observation_detail_columns, '{}'::text[])
+    or new_identifiers is distinct from coalesce(old_tbl.additional_replicate_identifiers, '{}'::text[])
+    or new_within_op is distinct from old_tbl.within_replicate_op
+    or new_zero_mode is distinct from old_tbl.zero_population_mode
+    or new_sentinels is distinct from coalesce(old_tbl.sentinel_rules, '[]'::jsonb)
+    or new_exclusions is distinct from coalesce(old_tbl.exclusion_rules, '[]'::jsonb)
+    or new_nodata is distinct from coalesce(old_tbl.nodata_values, '[]'::jsonb)
+    or (
+      case
+        when save_overlay_data_table_v2_config.temporal is null then null::jsonb
+        else save_overlay_data_table_v2_config.temporal - 'coverage' - 'authoredBy'
+      end
+    ) is distinct from (
+      case
+        when old_tbl.temporal is null then null::jsonb
+        else old_tbl.temporal - 'coverage' - 'authoredBy'
+      end
+    )
+    or new_organism is distinct from old_tbl.organism
+  );
+
+  if not needs_compile then
+    update overlay_data_tables
+    set name = new_name,
+        description = new_description,
+        replicate_label = new_label,
+        replicate_label_custom = new_label_custom,
+        hidden_filter_columns = new_hidden,
+        required_filter_columns = new_required,
+        filter_column_labels = new_labels,
+        updated_at = now()
+    where id = old_tbl.id
+      and deleted_at is null
+    returning * into updated_tbl;
+
+    if editor_id is not null and (
+      new_name is distinct from old_tbl.name
+      or new_description is distinct from old_tbl.description
+      or new_label is distinct from old_tbl.replicate_label
+      or new_label_custom is distinct from old_tbl.replicate_label_custom
+      or new_hidden is distinct from coalesce(old_tbl.hidden_filter_columns, '{}'::text[])
+      or new_required is distinct from coalesce(old_tbl.required_filter_columns, '{}'::text[])
+      or new_labels is distinct from coalesce(old_tbl.filter_column_labels, '{}'::jsonb)
+    ) then
+      perform record_changelog(
+        updated_tbl.project_id,
+        editor_id,
+        'overlay_data_table',
+        updated_tbl.id,
+        'data_table:visualization_settings_updated'::change_log_field_group,
+        jsonb_build_object(
+          'name', old_tbl.name,
+          'description', old_tbl.description,
+          'version', old_tbl.version,
+          'derivedProductVersion', old_tbl.derived_product_version,
+          'visualizationColumns', old_tbl.visualization_columns,
+          'subjectColumn', old_tbl.subject_column,
+          'observationDetailColumns', old_tbl.observation_detail_columns,
+          'additionalReplicateIdentifiers', old_tbl.additional_replicate_identifiers,
+          'replicateLabel', old_tbl.replicate_label,
+          'replicateLabelCustom', old_tbl.replicate_label_custom,
+          'withinReplicateOp', old_tbl.within_replicate_op,
+          'zeroPopulationMode', old_tbl.zero_population_mode,
+          'sentinelRules', old_tbl.sentinel_rules,
+          'exclusionRules', old_tbl.exclusion_rules,
+          'nodataValues', old_tbl.nodata_values,
+          'temporal', old_tbl.temporal,
+          'hiddenFilterColumns', old_tbl.hidden_filter_columns,
+          'requiredFilterColumns', old_tbl.required_filter_columns,
+          'filterColumnLabels', old_tbl.filter_column_labels,
+          'organism', old_tbl.organism
+        ),
+        jsonb_build_object(
+          'name', updated_tbl.name,
+          'description', updated_tbl.description,
+          'version', updated_tbl.version,
+          'derivedProductVersion', updated_tbl.derived_product_version,
+          'visualizationColumns', updated_tbl.visualization_columns,
+          'subjectColumn', updated_tbl.subject_column,
+          'observationDetailColumns', updated_tbl.observation_detail_columns,
+          'additionalReplicateIdentifiers', updated_tbl.additional_replicate_identifiers,
+          'replicateLabel', updated_tbl.replicate_label,
+          'replicateLabelCustom', updated_tbl.replicate_label_custom,
+          'withinReplicateOp', updated_tbl.within_replicate_op,
+          'zeroPopulationMode', updated_tbl.zero_population_mode,
+          'sentinelRules', updated_tbl.sentinel_rules,
+          'exclusionRules', updated_tbl.exclusion_rules,
+          'nodataValues', updated_tbl.nodata_values,
+          'temporal', updated_tbl.temporal,
+          'hiddenFilterColumns', updated_tbl.hidden_filter_columns,
+          'requiredFilterColumns', updated_tbl.required_filter_columns,
+          'filterColumnLabels', updated_tbl.filter_column_labels,
+          'organism', updated_tbl.organism
+        ),
+        null, null,
+        jsonb_build_object(
+          'table_of_contents_item_id', updated_tbl.table_of_contents_item_id,
+          'version', updated_tbl.version,
+          'derivedProductRevision', updated_tbl.derived_product_revision,
+          'v2Config', true
+        )
+      );
+    end if;
+
+    return null;
+  end if;
+
   -- Stage the validated v2 configuration on the compile job instead of
   -- mutating overlay_data_tables before compileV2 succeeds. This guarantees
   -- the live table row always matches its active R2 artifacts while a compile
@@ -2135,7 +2255,6 @@ begin
     'organism', new_organism
   );
 
-  editor_id := nullif(current_setting('session.user_id', true), '')::int;
   target_revision := old_tbl.derived_product_revision + 1;
 
   insert into project_background_jobs (
@@ -2220,13 +2339,19 @@ GRANT ALL ON FUNCTION public.save_overlay_data_table_v2_config(
   jsonb, jsonb, jsonb, jsonb, text[], text[], jsonb, jsonb
 ) TO seasketch_user;
 
+DROP FUNCTION IF EXISTS public.complete_overlay_data_table_v2_compile(
+  uuid, integer, text, integer, jsonb, jsonb
+);
+
 CREATE OR REPLACE FUNCTION public.complete_overlay_data_table_v2_compile(
   job_id uuid,
   p_derived_product_revision integer,
   p_derived_product_remote text,
   p_row_count integer DEFAULT NULL::integer,
   p_organism jsonb DEFAULT NULL::jsonb,
-  p_temporal jsonb DEFAULT NULL::jsonb
+  p_temporal jsonb DEFAULT NULL::jsonb,
+  p_taxon_product_revision integer DEFAULT NULL::integer,
+  p_taxon_product_remote text DEFAULT NULL::text
 ) RETURNS public.overlay_data_tables
   LANGUAGE plpgsql SECURITY DEFINER
   SET search_path TO 'public', 'pg_temp'
@@ -2343,6 +2468,17 @@ begin
         ),
         filter_column_labels = coalesce(v_cfg->'filterColumnLabels', '{}'::jsonb),
         organism = v_organism,
+        taxon_product_revision = coalesce(
+          p_taxon_product_revision,
+          taxon_product_revision
+        ),
+        taxon_product_remote = case
+          when nullif(btrim(p_taxon_product_remote), '') is not null
+            then btrim(p_taxon_product_remote)
+          when nullif(btrim(coalesce(v_cfg->>'subjectColumn', '')), '') is null
+            then null
+          else taxon_product_remote
+        end,
         derived_product_version = 2,
         derived_product_revision = p_derived_product_revision,
         derived_product_remote = btrim(p_derived_product_remote),
@@ -2358,6 +2494,14 @@ begin
         derived_product_remote = btrim(p_derived_product_remote),
         row_count = coalesce(p_row_count, row_count),
         organism = coalesce(p_organism, organism),
+        taxon_product_revision = coalesce(
+          p_taxon_product_revision,
+          taxon_product_revision
+        ),
+        taxon_product_remote = coalesce(
+          nullif(btrim(p_taxon_product_remote), ''),
+          taxon_product_remote
+        ),
         temporal = coalesce(p_temporal, temporal),
         updated_at = now()
     where id = v_old.id
@@ -2443,7 +2587,7 @@ end;
 $$;
 
 COMMENT ON FUNCTION public.complete_overlay_data_table_v2_compile(
-  uuid, integer, text, integer, jsonb, jsonb
+  uuid, integer, text, integer, jsonb, jsonb, integer, text
 ) IS '@omit';
 
 CREATE OR REPLACE FUNCTION public.upload_overlay_data_table_taxon_source(

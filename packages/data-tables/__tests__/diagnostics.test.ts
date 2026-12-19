@@ -5,6 +5,7 @@ import {
   isSiteOrientation,
   isAuthoringCoverageSummary,
   isDiagnosticsReport,
+  isExcludedSourceRowsPage,
   isReplicateSpotChecksPage,
   isSourceRowPointer,
   encodeRowOrdinals,
@@ -304,6 +305,56 @@ describe("diagnostics type guards", () => {
     assert.equal(isReplicateSpotChecksPage({ ...valid, limit: 0 }), false);
     assert.equal(
       isReplicateSpotChecksPage({ ...valid, hasMore: "no" }),
+      false
+    );
+  });
+
+  it("validates ExcludedSourceRowsPage defensively", () => {
+    for (const v of [null, undefined, 0, "bad", [], {}]) {
+      assert.equal(isExcludedSourceRowsPage(v), false);
+    }
+    const valid = {
+      rows: [{ parquetRow: 4, sourceRow: 6 }],
+      total: 4166,
+      offset: 0,
+      limit: 200,
+      hasMore: true,
+      highlightColumns: ["classcode"],
+    };
+    assert.equal(isExcludedSourceRowsPage(valid), true);
+    assert.equal(
+      isExcludedSourceRowsPage({
+        ...valid,
+        rows: [{ parquetRow: 0 }],
+      }),
+      true
+    );
+    assert.equal(
+      isExcludedSourceRowsPage({
+        ...valid,
+        rows: [{ parquetRow: -1 }],
+      }),
+      false
+    );
+    assert.equal(
+      isExcludedSourceRowsPage({
+        ...valid,
+        rows: [{ parquetRow: 1, sourceRow: 0 }],
+      }),
+      false
+    );
+    assert.equal(
+      isExcludedSourceRowsPage({ ...valid, rows: [{ parquetRow: 1.5 }] }),
+      false
+    );
+    assert.equal(isExcludedSourceRowsPage({ ...valid, total: -1 }), false);
+    assert.equal(isExcludedSourceRowsPage({ ...valid, limit: 0 }), false);
+    assert.equal(
+      isExcludedSourceRowsPage({ ...valid, hasMore: "yes" }),
+      false
+    );
+    assert.equal(
+      isExcludedSourceRowsPage({ ...valid, highlightColumns: [1] }),
       false
     );
   });

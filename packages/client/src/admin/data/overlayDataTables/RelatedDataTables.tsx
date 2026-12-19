@@ -1347,7 +1347,7 @@ function DataTableRow({
                     >
                       {derivedVersion === 1
                         ? t("Configure / Upgrade (v2)")
-                        : t("Configure & Preview (v2)")}
+                        : t("Configure & Review (v2)")}
                     </DropdownMenu.Item>
                     {!isV2Table && !isUnconfiguredV0 && (
                       <DropdownMenu.Separator className="my-1 h-px bg-gray-200" />

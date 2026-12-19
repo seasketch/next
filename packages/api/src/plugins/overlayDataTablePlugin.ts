@@ -3,7 +3,9 @@ import AWS from "aws-sdk";
 import { isOrganismInfo } from "@seasketch/geostats-types";
 import {
   AuthoringCoverageRequest,
+  ExcludedSourceRowsRequest,
   isDataTableV2Config,
+  isExclusionRule,
   ReplicateSpotChecksRequest,
   TimelineResolution,
 } from "@seasketch/data-tables";
@@ -210,6 +212,11 @@ async function invokeDataTablesSyncLambda(
       })
     | (ReplicateSpotChecksRequest & {
         action: "replicateSpotChecks";
+        tableId: number;
+        stableId: string;
+      })
+    | (ExcludedSourceRowsRequest & {
+        action: "excludedSourceRows";
         tableId: number;
         stableId: string;
       })
@@ -487,6 +494,17 @@ const OverlayDataTablePlugin = makeExtendSchemaPlugin(() => ({
         limit: Int
         search: String
       ): JSON
+      """
+      Admin-only paged lookup of source rows matched by row-exclusion rules.
+      Scans the draft table's source.parquet on demand. Matching row ordinals
+      are not written into diagnostics.json.
+      """
+      overlayDataTableExcludedRows(
+        tableId: Int!
+        rules: JSON!
+        offset: Int
+        limit: Int
+      ): JSON
     }
   `,
   resolvers: {
@@ -696,6 +714,73 @@ const OverlayDataTablePlugin = makeExtendSchemaPlugin(() => ({
           offset,
           limit,
           ...(search ? { search } : {}),
+        });
+      },
+      overlayDataTableExcludedRows: async (_query, args, context) => {
+        const { pgClient } = context;
+        const tableId = Number(args.tableId);
+        if (!Number.isInteger(tableId) || tableId <= 0) {
+          throw new Error("tableId must be a positive integer");
+        }
+        if (!Array.isArray(args.rules) || !args.rules.every(isExclusionRule)) {
+          throw new Error("rules must be finished exclusion rules");
+        }
+        const offset = args.offset != null ? Number(args.offset) : 0;
+        if (!Number.isInteger(offset) || offset < 0) {
+          throw new Error("offset must be a non-negative integer");
+        }
+        const limit = args.limit != null ? Number(args.limit) : 200;
+        if (!Number.isInteger(limit) || limit <= 0 || limit > 500) {
+          throw new Error("limit must be an integer between 1 and 500");
+        }
+
+        const queryResult = await pgClient.query(
+          `select
+             odt.id,
+             odt.stable_id,
+             toc.is_draft,
+             session_is_admin(odt.project_id) as is_admin,
+             odt.source_parquet_remote
+           from overlay_data_tables odt
+           join table_of_contents_items toc on toc.id = odt.table_of_contents_item_id
+           where odt.id = $1
+             and odt.deleted_at is null`,
+          [tableId]
+        );
+        const row = queryResult.rows[0] as
+          | {
+              id: number;
+              stable_id: string;
+              is_draft: boolean;
+              is_admin: boolean;
+              source_parquet_remote: string | null;
+            }
+          | undefined;
+        if (!row) {
+          throw new Error("Active data table not found");
+        }
+        if (!row.is_admin) {
+          throw new Error("Permission denied");
+        }
+        if (!row.is_draft) {
+          throw new Error(
+            "Excluded-row inspection is only available on draft tables"
+          );
+        }
+        if (!row.source_parquet_remote) {
+          throw new Error(
+            "Data table has no source_parquet_remote to inspect"
+          );
+        }
+
+        return invokeDataTablesSyncLambda({
+          action: "excludedSourceRows",
+          tableId: row.id,
+          stableId: row.stable_id,
+          sourceParquetRemote: row.source_parquet_remote,
+          rules: args.rules,
+          offset,
+          limit,
         });
       },
     },

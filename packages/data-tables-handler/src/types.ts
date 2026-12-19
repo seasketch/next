@@ -1,5 +1,6 @@
 import type {
   AuthoringCoverageRequest,
+  ExcludedSourceRowsRequest,
   ReplicateSpotChecksRequest,
 } from "@seasketch/data-tables";
 
@@ -66,10 +67,21 @@ export interface ReplicateSpotChecksLambdaEvent
   stableId?: string;
 }
 
+/**
+ * Synchronous, read-only paged lookup of source rows matched by exclusion rules.
+ * Row ordinals are returned to the caller and are not written to diagnostics.
+ */
+export interface ExcludedSourceRowsLambdaEvent extends ExcludedSourceRowsRequest {
+  action: "excludedSourceRows";
+  tableId?: number;
+  stableId?: string;
+}
+
 export type DataTablesLambdaEvent =
   | DataTablesHandlerRequest
   | AuthoringCoverageLambdaEvent
-  | ReplicateSpotChecksLambdaEvent;
+  | ReplicateSpotChecksLambdaEvent
+  | ExcludedSourceRowsLambdaEvent;
 
 export interface DataTablesHandlerSuccess {
   uploadId: string;

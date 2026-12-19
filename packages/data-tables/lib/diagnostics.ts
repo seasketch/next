@@ -238,7 +238,13 @@ export interface AuthoringCoverageRequest {
   siteMatrixDimensionColumn?: string | null;
 }
 
-/** Number of raw rows dropped by one configured `ExclusionRule`. */
+/**
+ * Number of raw rows dropped by one configured `ExclusionRule`.
+ *
+ * This is a count only. Matching row ordinals are not stored on the coverage
+ * summary or in `diagnostics.json`; they are resolved on demand by the
+ * excluded-rows lookup.
+ */
 export interface FunnelExclusionRuleImpact {
   ruleId: string;
   label?: string;
@@ -502,6 +508,41 @@ export interface ReplicateSpotChecksRequest {
   offset?: number;
   limit?: number;
   search?: string | null;
+}
+
+/**
+ * On-demand lookup of raw `source.parquet` rows matched by exclusion rules.
+ *
+ * Multiple rules are ORed, matching compilation. The response is a page of
+ * row ordinals only — cell values are loaded separately from `/source-rows`.
+ * Nothing from this lookup is written into `diagnostics.json`.
+ */
+export interface ExcludedSourceRowsRequest {
+  sourceParquetRemote: string;
+  rules: ExclusionRule[];
+  offset?: number;
+  limit?: number;
+}
+
+/** One matched raw row, addressed the same way `/source-rows` is. */
+export interface ExcludedSourceRowRef {
+  /** 0-based physical row ordinal in `source.parquet`. */
+  parquetRow: number;
+  /** 1-based original CSV line number when `_source_row` is present. */
+  sourceRow?: number;
+}
+
+/** One page of exclusion-rule matches, in source-file order. */
+export interface ExcludedSourceRowsPage {
+  rows: ExcludedSourceRowRef[];
+  /** Distinct rows matched by the rules (the full set, not just this page). */
+  total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+  /** Columns referenced by the rules, in first-seen order, for the row viewer. */
+  highlightColumns: string[];
+  durationMs?: number;
 }
 
 /** Paged response for inspecting all multi-row replicate spot-check examples. */
@@ -830,6 +871,54 @@ export function isDiagnosticsReport(
     isFiniteNumber(bytes.columnStatsJson) &&
     isFiniteNumber(bytes.diagnosticsJson)
   );
+}
+
+function isExcludedSourceRowRef(value: unknown): value is ExcludedSourceRowRef {
+  if (!isPlainRecord(value)) return false;
+  if (
+    typeof value.parquetRow !== "number" ||
+    !Number.isSafeInteger(value.parquetRow) ||
+    value.parquetRow < 0
+  ) {
+    return false;
+  }
+  if (value.sourceRow !== undefined) {
+    if (
+      typeof value.sourceRow !== "number" ||
+      !Number.isSafeInteger(value.sourceRow) ||
+      value.sourceRow < 1
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function isExcludedSourceRowsPage(
+  value: unknown
+): value is ExcludedSourceRowsPage {
+  if (!isPlainRecord(value)) return false;
+  if (!Array.isArray(value.rows) || !value.rows.every(isExcludedSourceRowRef)) {
+    return false;
+  }
+  if (
+    !isFiniteNumber(value.total) ||
+    value.total < 0 ||
+    !isFiniteNumber(value.offset) ||
+    value.offset < 0 ||
+    !isFiniteNumber(value.limit) ||
+    value.limit < 1
+  ) {
+    return false;
+  }
+  if (typeof value.hasMore !== "boolean") return false;
+  if (
+    !Array.isArray(value.highlightColumns) ||
+    value.highlightColumns.some((column) => typeof column !== "string")
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function isReplicateSpotChecksPage(

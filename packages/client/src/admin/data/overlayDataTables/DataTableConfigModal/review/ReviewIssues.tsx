@@ -5,8 +5,13 @@ import {
   AuthoringDiagnosticWarning,
   SourceRowPointer,
 } from "@seasketch/data-tables";
-import { TableIcon } from "@radix-ui/react-icons";
-import Callout, { CalloutLevel } from "../components/Callout";
+import {
+  CheckCircledIcon,
+  CrossCircledIcon,
+  ExclamationTriangleIcon,
+  InfoCircledIcon,
+  TableIcon,
+} from "@radix-ui/react-icons";
 import { secondaryButtonClassName } from "../components/fieldStyles";
 import {
   distinctWarnings,
@@ -25,15 +30,16 @@ function exampleList(values: string[]): string {
 }
 
 /**
- * Things the preview flagged, written for the people who collected the data,
+ * Things the review flagged, written for the people who collected the data,
  * each with a button that opens the tab where it can be resolved.
  */
-export default function PreviewIssues({
+export default function ReviewIssues({
   summary,
   unit,
   units,
   tabLabels,
   onGoToTab,
+  onOpenSubjects,
   onInspectRows,
 }: {
   summary: AuthoringCoverageSummary;
@@ -41,6 +47,7 @@ export default function PreviewIssues({
   units: string;
   tabLabels: Record<ConfigTab, string>;
   onGoToTab: (tab: ConfigTab) => void;
+  onOpenSubjects?: () => void;
   onInspectRows?: (opts: {
     title: string;
     description?: string;
@@ -52,7 +59,7 @@ export default function PreviewIssues({
 
   const describe = (
     warning: AuthoringDiagnosticWarning
-  ): { title?: string; body: ReactNode } => {
+  ): { title: string; body: ReactNode } => {
     switch (warning.code) {
       case "UNMATCHED_JOIN_KEYS": {
         const examples = funnel.unknownJoinFeatures.samples.map((s) => s.key);
@@ -153,19 +160,35 @@ export default function PreviewIssues({
         };
       }
       case "ZERO_POPULATION_MODE_MISMATCH":
+        if (
+          coverage.withinReplicateOp === "mean" &&
+          coverage.modeMismatchSuggested === "filtered_subjects_only"
+        ) {
+          return {
+            title: t(
+              "Missing rows are included in the checklist, but the file also records zeros"
+            ),
+            body: t(
+              "Check whether missing rows indicate that a subject was not measured. They do not contribute a measurement to the mean."
+            ),
+          };
+        }
         return {
-          title: t(
-            "The choice for species with no row may not fit this file"
-          ),
+          title:
+            coverage.modeMismatchSuggested === "filtered_subjects_only"
+              ? t(
+                  "The file includes zeros, and missing rows also count as zero"
+                )
+              : t("No zeros are recorded, and missing rows are excluded"),
           body: (
             <p>
               {coverage.modeMismatchSuggested === "filtered_subjects_only"
                 ? t(
-                    "Zeros appear to be written out in this file ({{zeros}} rows record a zero), but a missing row is currently counted as 0. Species that were only looked for in some places or years would come out too low.",
+                    "The file already records zeros in {{zeros}} rows. If a missing row means the subject was not measured, counting it as zero can lower the average.",
                     { zeros: formatCount(coverage.explicitZeroRowCount) }
                   )
                 : t(
-                    "This file has no rows that record a zero, but a missing row is currently treated as not looked for. Averages would then include only {{units}} where a species was seen, and come out too high.",
+                    "If the file omits zeros, excluding those {{units}} can raise the average. Keep this setting if a missing row means the subject was not measured.",
                     { units }
                   )}
             </p>
@@ -173,11 +196,13 @@ export default function PreviewIssues({
         };
       case "UNIFORM_SUBJECT_CHECKLIST":
         return {
-          title: t("Every species has a row on every {{unit}}", { unit }),
+          title: t("Every event has the same list of {{n}} subjects", {
+            n: formatCount(coverage.distinctSubjects),
+          }),
           body: (
             <p>
               {t(
-                "If different regions, years, or programs used different species lists, zeros may have been filled in for species that were never looked for there, which pulls their averages down."
+                "If the list changed between regions, years or programs, check for zeros filled in where no measurement was made. Those zeros lower the average."
               )}
             </p>
           ),
@@ -190,15 +215,15 @@ export default function PreviewIssues({
         return {
           title:
             count === 1
-              ? t("1 species is never recorded above zero")
-              : t("{{n}} species are never recorded above zero", {
+              ? t("1 subject has no nonzero values")
+              : t("{{n}} subjects have no nonzero values", {
                   n: formatCount(count),
                 }),
           body: (
             <>
               <p>
                 {t(
-                  "Some may be placeholder codes rather than species, or left over from filling in zeros. They are listed first in the species table below."
+                  "Check whether these are real subjects, placeholder codes or entries left over from filling in zeros."
                 )}
               </p>
               {examples.length > 0 && (
@@ -239,16 +264,15 @@ export default function PreviewIssues({
         return {
           title:
             values.length === 1
-              ? t("1 value in this file may be a placeholder rather than a species")
-              : t(
-                  "{{n}} values in this file may be placeholders rather than species",
-                  { n: values.length }
-                ),
+              ? t("1 subject may be a placeholder code")
+              : t("{{n}} subjects may be placeholder codes", {
+                  n: values.length,
+                }),
           body: (
             <>
               <p>
                 {t(
-                  "They never, or almost never, have a value above zero. If one is a placeholder, say what it means. If it is a species that was simply never recorded, leave it as it is and map users can still select it."
+                  "Check whether these codes mean “nothing seen” or identify actual subjects. Keep real subjects selectable, even if all their values are zero."
                 )}
               </p>
               <p className="mt-1 font-mono">{exampleList(values)}</p>
@@ -259,14 +283,10 @@ export default function PreviewIssues({
       default: {
         const columns = stringArrayDetail(warning.details, "columns");
         return {
-          body: (
-            <>
-              <p>{warning.message}</p>
-              {columns.length > 0 && (
-                <p className="mt-1 font-mono">{exampleList(columns)}</p>
-              )}
-            </>
-          ),
+          title: warning.message,
+          body: columns.length ? (
+            <p className="font-mono">{exampleList(columns)}</p>
+          ) : null,
         };
       }
     }
@@ -276,9 +296,10 @@ export default function PreviewIssues({
 
   if (warnings.length === 0) {
     return (
-      <Callout level="success">
-        {t("Nothing in the file conflicts with these settings.")}
-      </Callout>
+      <div className="flex items-center gap-2 text-sm text-gray-600">
+        <CheckCircledIcon className="text-emerald-600" />
+        {t("No warnings for these settings.")}
+      </div>
     );
   }
 
@@ -292,57 +313,106 @@ export default function PreviewIssues({
       <h4 className="text-sm font-semibold text-gray-900">
         {t("Things to check")}
       </h4>
-      <div className="space-y-2">
+      <div className="divide-y divide-gray-100 rounded-lg border border-gray-200 text-sm">
         {ordered.map((warning, idx) => {
           const { title, body } = describe(warning);
           const tab = tabForWarningCode(warning.code);
-          const level: CalloutLevel =
-            warning.severity === "error"
-              ? "error"
-              : warning.severity === "warning"
-                ? "warning"
-                : "info";
+          const error = warning.severity === "error";
+          const info = warning.severity === "info";
+          const showSubjects =
+            onOpenSubjects &&
+            [
+              "UNCONFIGURED_SENTINEL_CANDIDATES",
+              "SUBJECTS_NEVER_OBSERVED",
+              "UNIFORM_SUBJECT_CHECKLIST",
+              "ZERO_POPULATION_MODE_MISMATCH",
+            ].includes(warning.code);
           const samplePointers = warning.samplePointers ?? [];
-          const hasSamples = Boolean(onInspectRows && samplePointers.length > 0);
+          const hasSamples = Boolean(
+            onInspectRows && samplePointers.length > 0
+          );
+          if (!body && !hasSamples && !tab && !showSubjects) {
+            return (
+              <p
+                key={`${warning.code}-${idx}`}
+                className={`break-words px-4 py-2.5 ${
+                  error
+                    ? "text-red-800"
+                    : info
+                    ? "text-gray-700"
+                    : "text-amber-800"
+                }`}
+              >
+                {title}
+              </p>
+            );
+          }
           return (
-            <Callout
-              key={`${warning.code}-${idx}`}
-              level={level}
-              title={title}
-              action={
-                hasSamples || tab ? (
-                  <>
-                    {hasSamples && onInspectRows && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onInspectRows({
-                            title: title || t("Sample source rows"),
-                            description: warning.message,
-                            pointers: samplePointers,
-                          })
-                        }
-                        className={secondaryButtonClassName}
-                      >
-                        <TableIcon className="h-3.5 w-3.5" />
-                        <span>{t("Show sample rows")}</span>
-                      </button>
-                    )}
-                    {tab && (
-                      <button
-                        type="button"
-                        onClick={() => onGoToTab(tab)}
-                        className={secondaryButtonClassName}
-                      >
-                        {t("Open {{tab}}", { tab: tabLabels[tab] })}
-                      </button>
-                    )}
-                  </>
-                ) : undefined
-              }
-            >
-              {body}
-            </Callout>
+            <details key={`${warning.code}-${idx}`} open={error}>
+              <summary className="cursor-pointer rounded-md px-4 py-2.5 text-gray-500 hover:bg-gray-50">
+                {error ? (
+                  <CrossCircledIcon
+                    aria-label={t("Error")}
+                    className="mx-2 inline text-red-600"
+                  />
+                ) : info ? (
+                  <InfoCircledIcon
+                    aria-label={t("Note")}
+                    className="mx-2 inline text-gray-500"
+                  />
+                ) : (
+                  <ExclamationTriangleIcon
+                    aria-label={t("Warning")}
+                    className="mx-2 inline text-amber-600"
+                  />
+                )}
+                <span
+                  className={
+                    error ? "font-medium text-red-800" : "text-gray-900"
+                  }
+                >
+                  {title}
+                </span>
+              </summary>
+              <div className="space-y-3 break-words pb-4 pl-14 pr-4 text-gray-600">
+                {body}
+                <div className="flex flex-wrap gap-2">
+                  {hasSamples && onInspectRows && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspectRows({
+                          title,
+                          pointers: samplePointers,
+                        })
+                      }
+                      className={secondaryButtonClassName}
+                    >
+                      <TableIcon className="h-3.5 w-3.5" />
+                      <span>{t("Show sample rows")}</span>
+                    </button>
+                  )}
+                  {showSubjects && (
+                    <button
+                      type="button"
+                      onClick={onOpenSubjects}
+                      className={secondaryButtonClassName}
+                    >
+                      {t("Compare subjects")}
+                    </button>
+                  )}
+                  {tab && (
+                    <button
+                      type="button"
+                      onClick={() => onGoToTab(tab)}
+                      className={secondaryButtonClassName}
+                    >
+                      {t("Open {{tab}}", { tab: tabLabels[tab] })}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </details>
           );
         })}
       </div>

@@ -5435,7 +5435,7 @@ export type FeatureFlags = {
   dataTables?: Maybe<Scalars['Boolean']>;
   /**
    * When true, project admins get the unified Data Tables v2 configuration
-   * modal, authoring Preview tab, and v2-default upload flow.
+   * modal, authoring Review tab, and v2-default upload flow.
    */
   dataTablesV2Admin?: Maybe<Scalars['Boolean']>;
   iNaturalistLayers?: Maybe<Scalars['Boolean']>;
@@ -12429,6 +12429,12 @@ export type Query = Node & {
   overlayDataTable?: Maybe<OverlayDataTable>;
   /** Reads a single `OverlayDataTable` using its globally unique `ID`. */
   overlayDataTableByNodeId?: Maybe<OverlayDataTable>;
+  /**
+   * Admin-only paged lookup of source rows matched by row-exclusion rules.
+   * Scans the draft table's source.parquet on demand. Matching row ordinals
+   * are not written into diagnostics.json.
+   */
+  overlayDataTableExcludedRows?: Maybe<Scalars['JSON']>;
   overlayDataTableLinkedTocIsDraft?: Maybe<Scalars['Boolean']>;
   overlayDataTableParquetPublicUrl?: Maybe<Scalars['String']>;
   /**
@@ -13340,6 +13346,15 @@ export type QueryOverlayDataTableArgs = {
 /** The root query type which gives access points into the data universe. */
 export type QueryOverlayDataTableByNodeIdArgs = {
   nodeId: Scalars['ID'];
+};
+
+
+/** The root query type which gives access points into the data universe. */
+export type QueryOverlayDataTableExcludedRowsArgs = {
+  limit?: Maybe<Scalars['Int']>;
+  offset?: Maybe<Scalars['Int']>;
+  rules: Scalars['JSON'];
+  tableId: Scalars['Int'];
 };
 
 
@@ -23775,6 +23790,19 @@ export type PreviewOverlayDataTableCoverageQuery = (
   & Pick<Query, 'previewOverlayDataTableCoverage'>
 );
 
+export type OverlayDataTableExcludedRowsQueryVariables = Exact<{
+  tableId: Scalars['Int'];
+  rules: Scalars['JSON'];
+  offset?: Maybe<Scalars['Int']>;
+  limit?: Maybe<Scalars['Int']>;
+}>;
+
+
+export type OverlayDataTableExcludedRowsQuery = (
+  { __typename?: 'Query' }
+  & Pick<Query, 'overlayDataTableExcludedRows'>
+);
+
 export type OverlayDataTableReplicateSpotChecksQueryVariables = Exact<{
   tableId: Scalars['Int'];
   config: Scalars['JSON'];
@@ -32982,6 +33010,16 @@ export const PreviewOverlayDataTableCoverageDocument = /*#__PURE__*/ gql`
   )
 }
     `;
+export const OverlayDataTableExcludedRowsDocument = /*#__PURE__*/ gql`
+    query OverlayDataTableExcludedRows($tableId: Int!, $rules: JSON!, $offset: Int, $limit: Int) {
+  overlayDataTableExcludedRows(
+    tableId: $tableId
+    rules: $rules
+    offset: $offset
+    limit: $limit
+  )
+}
+    `;
 export const OverlayDataTableReplicateSpotChecksDocument = /*#__PURE__*/ gql`
     query OverlayDataTableReplicateSpotChecks($tableId: Int!, $config: JSON!, $offset: Int, $limit: Int, $search: String) {
   overlayDataTableReplicateSpotChecks(
@@ -35624,6 +35662,7 @@ export const namedOperations = {
     OverlayDataTableVisualizationMetadata: 'OverlayDataTableVisualizationMetadata',
     OverlayDataTableVisualizationMetadataForLayer: 'OverlayDataTableVisualizationMetadataForLayer',
     PreviewOverlayDataTableCoverage: 'PreviewOverlayDataTableCoverage',
+    OverlayDataTableExcludedRows: 'OverlayDataTableExcludedRows',
     OverlayDataTableReplicateSpotChecks: 'OverlayDataTableReplicateSpotChecks',
     ProjectAccessControlSettings: 'ProjectAccessControlSettings',
     ProjectChangeLogHistory: 'ProjectChangeLogHistory',

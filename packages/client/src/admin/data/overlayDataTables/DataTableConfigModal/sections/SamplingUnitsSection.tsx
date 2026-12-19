@@ -1,5 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
+import {
+  CheckCircledIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+} from "@radix-ui/react-icons";
 import {
   AuthoringCoverageSummary,
   DataTableV2Config,
@@ -24,14 +29,10 @@ import {
   shortPluralUnitLabel,
   shortSingularUnitLabel,
 } from "../draftState";
-import Callout from "../components/Callout";
 import ConfigSection from "../components/ConfigSection";
 import OptionCard from "../components/OptionCard";
 import SettingsEffect from "../components/SettingsEffect";
-import {
-  linkButtonClassName,
-  secondaryButtonClassName,
-} from "../components/fieldStyles";
+import { linkButtonClassName } from "../components/fieldStyles";
 import useColumnHints from "../components/useColumnHints";
 import {
   ConfigTab,
@@ -42,6 +43,7 @@ import {
 import ColumnRolesTable, { EditableColumnRole } from "./ColumnRolesTable";
 import MultiRowExamplesExplorer from "./MultiRowExamplesExplorer";
 import SamplingUnitChecks from "./SamplingUnitChecks";
+import ZeroPopulationDetails from "./ZeroPopulationDetails";
 
 export default function SamplingUnitsSection({
   draft,
@@ -87,6 +89,8 @@ export default function SamplingUnitsSection({
   const columnHint = useColumnHints(columnStats);
   const [showUnusedAggregationChoice, setShowUnusedAggregationChoice] =
     useState(false);
+  const [varyingDetailsOpen, setVaryingDetailsOpen] = useState(false);
+  const [zeroPopDetailsOpen, setZeroPopDetailsOpen] = useState(false);
 
   const unit = shortSingularUnitLabel(
     draft.replicateLabel,
@@ -97,7 +101,6 @@ export default function SamplingUnitsSection({
     draft.replicateLabel,
     draft.replicateLabelCustom
   );
-  const unitsCap = capitalizeUnit(units);
 
   const dateColumns = temporalSourceFilterColumns(draft.temporal).filter(
     (c) => !isInternalWhenColumn(c)
@@ -148,6 +151,14 @@ export default function SamplingUnitsSection({
   const replicates = preview?.replicates;
   const funnel = preview?.funnel;
   const siteCount = preview?.siteMatrix.sites.length ?? 0;
+  const varyingColumns = replicates?.withinEventVaryingSurveyColumns ?? [];
+  const hasVaryingColumns = varyingColumns.length > 0;
+
+  useEffect(() => {
+    if (!hasVaryingColumns) {
+      setVaryingDetailsOpen(false);
+    }
+  }, [hasVaryingColumns]);
   // Adding one row and averaging it are the same number, so the choice only
   // matters when a subject is repeated on a transect, or — with no subject
   // column — when a transect has more than one row.
@@ -159,6 +170,72 @@ export default function SamplingUnitsSection({
       replicates.observationsPerReplicateQuantiles.max <= 1;
   const aggregationChoiceCollapsed =
     aggregationChoiceIsUnused && !showUnusedAggregationChoice;
+
+  const totalCoverageRows = coverage
+    ? coverage.positiveRowCount +
+      coverage.explicitZeroRowCount +
+      coverage.explicitNullRowCount +
+      coverage.negativeRowCount
+    : 0;
+  const zeroRowShare =
+    coverage && totalCoverageRows > 0
+      ? formatShare(coverage.explicitZeroRowCount / totalCoverageRows)
+      : formatShare(0);
+  const zeroPopFlags: string[] = [];
+  if (coverage) {
+    if (suggestedMode === "filtered_subjects_only") {
+      zeroPopFlags.push(
+        t(
+          "File already has {{zeros}} explicit zeros ({{share}} of rows) — missing rows likely mean not surveyed",
+          {
+            zeros: formatCount(coverage.explicitZeroRowCount),
+            share: zeroRowShare,
+          }
+        )
+      );
+    } else if (suggestedMode === "any_missing_subjects") {
+      zeroPopFlags.push(
+        t(
+          "File has no explicit zero rows — missing rows may mean looked for and not seen"
+        )
+      );
+    }
+    if (allSpeciesOnEveryUnit) {
+      zeroPopFlags.push(
+        t(
+          "All {{count}} {{subjects}} appear on every {{unit}} — check for statewide zero-filling",
+          {
+            count: formatCount(coverage.distinctSubjects),
+            subjects: subjectsNoun,
+            unit,
+          }
+        )
+      );
+    }
+    if (coverage.negativeRowCount > 0) {
+      zeroPopFlags.push(
+        t(
+          "{{rows}} rows have values below zero — check for null codes on Data cleaning",
+          { rows: formatCount(coverage.negativeRowCount) }
+        )
+      );
+    }
+    const neverObservedCount = coverage.neverObservedSubjectCount ?? 0;
+    if (neverObservedCount > 0) {
+      zeroPopFlags.push(
+        neverObservedCount === 1
+          ? t(
+              "1 {{subject}} appears in the file but is never recorded above zero",
+              { subject: subjectNoun }
+            )
+          : t(
+              "{{n}} {{subjects}} appear in the file but are never recorded above zero",
+              { n: formatCount(neverObservedCount), subjects: subjectsNoun }
+            )
+      );
+    }
+  }
+  const hasZeroPopAttention = zeroPopFlags.length > 0;
 
   const suggestedBadge = (mode: ZeroPopulationMode) =>
     suggestedMode === mode ? (
@@ -253,66 +330,129 @@ export default function SamplingUnitsSection({
           onGoToTab={onGoToTab}
         />
 
-        <SettingsEffect status={previewStatus} hasResult={Boolean(preview)}>
+        <SettingsEffect
+          status={previewStatus}
+          hasResult={Boolean(preview)}
+          onToggle={
+            hasVaryingColumns
+              ? () => setVaryingDetailsOpen((open) => !open)
+              : undefined
+          }
+          aside={
+            hasVaryingColumns ? (
+              <button
+                type="button"
+                aria-expanded={varyingDetailsOpen}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setVaryingDetailsOpen((open) => !open);
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 shadow-sm transition-colors hover:bg-gray-50 hover:text-gray-900"
+              >
+                <span>
+                  {varyingDetailsOpen ? t("Hide") : t("Review details")}
+                </span>
+                {varyingDetailsOpen ? (
+                  <ChevronUpIcon className="h-3.5 w-3.5 text-gray-500" />
+                ) : (
+                  <ChevronDownIcon className="h-3.5 w-3.5 text-gray-500" />
+                )}
+              </button>
+            ) : undefined
+          }
+          drawer={
+            replicates && hasVaryingColumns && varyingDetailsOpen ? (
+              <SamplingUnitChecks
+                columns={varyingColumns}
+                details={replicates.withinEventVaryingDetails}
+                unit={unit}
+                units={units}
+                hasSpecies={hasSpecies}
+                columnHint={columnHint}
+                onInspectRows={onInspectVaryingColumn}
+              />
+            ) : undefined
+          }
+        >
           {replicates && (
-            <div className="space-y-3">
-              <div className="space-y-1.5">
-                <p>
-                  {funnel
-                    ? siteCount === 1
-                      ? t(
-                          "These settings produce {{n}} {{units}} at 1 site, compiled from {{retained}} source rows ({{observations}} non-zero observation rows).",
-                          {
-                            n: formatCount(replicates.totalReplicates),
-                            units,
-                            retained: formatCount(funnel.retainedRows),
-                            observations: formatCount(funnel.observations),
-                          }
-                        )
-                      : t(
-                          "These settings produce {{n}} {{units}} across {{sites}} sites, compiled from {{retained}} source rows ({{observations}} non-zero observation rows).",
-                          {
-                            n: formatCount(replicates.totalReplicates),
-                            units,
-                            sites: formatCount(siteCount),
-                            retained: formatCount(funnel.retainedRows),
-                            observations: formatCount(funnel.observations),
-                          }
-                        )
-                    : siteCount === 1
-                    ? t("These settings produce {{n}} {{units}} at 1 site.", {
-                        n: formatCount(replicates.totalReplicates),
-                        units,
-                      })
+            <div className="space-y-1.5">
+              <p>
+                {funnel
+                  ? siteCount === 1
+                    ? t(
+                        "{{n}} {{units}} at 1 site, compiled from {{retained}} source rows ({{observations}} non-zero observation rows).",
+                        {
+                          n: formatCount(replicates.totalReplicates),
+                          units,
+                          retained: formatCount(funnel.retainedRows),
+                          observations: formatCount(funnel.observations),
+                        }
+                      )
                     : t(
-                        "These settings produce {{n}} {{units}} across {{sites}} sites.",
+                        "{{n}} {{units}} across {{sites}} sites, compiled from {{retained}} source rows ({{observations}} non-zero observation rows).",
                         {
                           n: formatCount(replicates.totalReplicates),
                           units,
                           sites: formatCount(siteCount),
+                          retained: formatCount(funnel.retainedRows),
+                          observations: formatCount(funnel.observations),
                         }
-                      )}
-                </p>
-              </div>
+                      )
+                  : siteCount === 1
+                  ? t("{{n}} {{units}} at 1 site.", {
+                      n: formatCount(replicates.totalReplicates),
+                      units,
+                    })
+                  : t("{{n}} {{units}} across {{sites}} sites.", {
+                      n: formatCount(replicates.totalReplicates),
+                      units,
+                      sites: formatCount(siteCount),
+                    })}
+              </p>
 
-              {replicates.withinEventVaryingSurveyColumns.length === 0 ? (
-                <p className="border-t border-gray-200 pt-2.5 text-sm text-gray-500">
-                  {t(
-                    "Every {{unitCap}} Details column has a single consistent value within each {{unit}}.",
-                    { unitCap, unit }
-                  )}
-                </p>
+              {hasVaryingColumns ? (
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
+                    aria-hidden="true"
+                  />
+                  <span className="font-medium text-amber-800">
+                    {varyingColumns.length === 1
+                      ? t(
+                          "1 {{unitCap}} Details column varies within a {{unit}}",
+                          { unitCap, unit }
+                        )
+                      : t(
+                          "{{n}} {{unitCap}} Details columns vary within a {{unit}}",
+                          { n: varyingColumns.length, unitCap, unit }
+                        )}
+                  </span>
+                  {/* eslint-disable-next-line i18next/no-literal-string */}
+                  <span aria-hidden="true" className="text-gray-400">
+                    ·
+                  </span>
+                  <span className="font-mono text-gray-500">
+                    {varyingColumns.slice(0, 5).join(", ")}
+                    {varyingColumns.length > 5
+                      ? ` ${t("+{{n}} more", {
+                          n: varyingColumns.length - 5,
+                        })}`
+                      : ""}
+                  </span>
+                </div>
               ) : (
-                <SamplingUnitChecks
-                  columns={replicates.withinEventVaryingSurveyColumns}
-                  details={replicates.withinEventVaryingDetails}
-                  unit={unit}
-                  unitCap={unitCap}
-                  units={units}
-                  hasSpecies={hasSpecies}
-                  columnHint={columnHint}
-                  onInspectRows={onInspectVaryingColumn}
-                />
+                <div className="flex items-center gap-1.5 text-xs text-gray-500">
+                  <CheckCircledIcon
+                    className="h-3.5 w-3.5 shrink-0 text-emerald-600"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {t(
+                      "Every {{unitCap}} Details column has a single consistent value within each {{unit}}.",
+                      { unitCap, unit }
+                    )}
+                  </span>
+                </div>
               )}
             </div>
           )}
@@ -321,13 +461,10 @@ export default function SamplingUnitsSection({
 
       {hasSpecies && (
         <ConfigSection
-          title={t("When a {{subject}} has no row for a {{unit}}", {
-            subject: subjectNoun,
-            unit,
-          })}
+          title={t("Zero-population setting")}
           description={t(
-            "This decides which {{units}} go into each {{subject}}'s average, so it affects every number map users see.",
-            { units, subject: subjectNoun }
+            "When a {{subject}} has no row for a {{unit}}, these settings decide whether to assume the {{subject}} was not looked for at all (null value), or if it just not observed (0 value).",
+            { units, subject: subjectNoun, unit }
           )}
         >
           <div
@@ -335,31 +472,29 @@ export default function SamplingUnitsSection({
             className="grid grid-cols-1 gap-3 sm:grid-cols-2"
           >
             <OptionCard
-              title={t("It was not looked for")}
+              title={t("Source data is already zero-populated")}
               badge={suggestedBadge("filtered_subjects_only")}
               description={t(
-                "The file has a row for a {{subject}} on every {{unit}} where it was looked for, with a 0 when none were seen.",
+                "The system will assume that if a row is not present for a given {{subject}} on a {{unit}}, it was not looked for at all. Missing observations will count as null (no data).",
                 { unit, subject: subjectNoun }
               )}
-              consequence={t(
-                "Only {{units}} with a row for the {{subject}} count toward its average. If the file actually leaves zeros out, averages come out too high.",
-                { units, subject: subjectNoun }
-              )}
+              // consequence={t(
+              //   "Only {{units}} with a row for the {{subject}} count toward its average. If the file actually leaves zeros out, averages come out too high.",
+              //   { units, subject: subjectNoun }
+              // )}
               selected={draft.zeroPopulationMode === "filtered_subjects_only"}
               onSelect={() =>
                 onChange({ zeroPopulationMode: "filtered_subjects_only" })
               }
             />
             <OptionCard
-              title={t("It was looked for and not seen")}
+              title={t("Dynamically zero-populate missing {{subjects}}", {
+                subjects: subjectsNoun,
+              })}
               badge={suggestedBadge("any_missing_subjects")}
               description={t(
-                "The file only lists what was seen. Every {{subject}} in the file is taken to have been looked for on every {{unit}}.",
+                "The file only lists what was seen. Every {{subject}} in the file is assumed to have been looked for on every {{unit}}. Missing observations will count as 0.",
                 { unit, subject: subjectNoun }
-              )}
-              consequence={t(
-                "A missing row counts as 0. If some {{subjects}} were only recorded in certain regions, years, or programs, their averages come out too low everywhere else.",
-                { subjects: subjectsNoun }
               )}
               selected={draft.zeroPopulationMode === "any_missing_subjects"}
               onSelect={() =>
@@ -368,87 +503,181 @@ export default function SamplingUnitsSection({
             />
           </div>
 
-          <SettingsEffect status={previewStatus} hasResult={Boolean(preview)}>
-            {coverage && (
-              <>
-                <p>
-                  {t(
-                    "The file has {{count}} {{subjects}}. {{positive}} rows record a value above zero, {{zeros}} record a zero, and {{blanks}} are blank.",
-                    {
-                      count: formatCount(coverage.distinctSubjects),
-                      subjects: subjectsNoun,
-                      positive: formatCount(coverage.positiveRowCount),
-                      zeros: formatCount(coverage.explicitZeroRowCount),
-                      blanks: formatCount(coverage.explicitNullRowCount),
-                    }
+          <SettingsEffect
+            status={previewStatus}
+            hasResult={Boolean(preview)}
+            onToggle={
+              coverage
+                ? () => setZeroPopDetailsOpen((open) => !open)
+                : undefined
+            }
+            aside={
+              coverage ? (
+                <button
+                  type="button"
+                  aria-expanded={zeroPopDetailsOpen}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setZeroPopDetailsOpen((open) => !open);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 shadow-sm transition-colors hover:bg-gray-50 hover:text-gray-900"
+                >
+                  <span>
+                    {zeroPopDetailsOpen
+                      ? t("Hide")
+                      : hasZeroPopAttention
+                      ? t("Review details")
+                      : t("Show details")}
+                  </span>
+                  {zeroPopDetailsOpen ? (
+                    <ChevronUpIcon className="h-3.5 w-3.5 text-gray-500" />
+                  ) : (
+                    <ChevronDownIcon className="h-3.5 w-3.5 text-gray-500" />
                   )}
-                </p>
-                {shareQuantiles && (
-                  <p>
-                    {shareQuantiles.min >= 1
+                </button>
+              ) : undefined
+            }
+            drawer={
+              preview && coverage && zeroPopDetailsOpen ? (
+                <ZeroPopulationDetails
+                  summary={preview}
+                  selectedMode={draft.zeroPopulationMode}
+                  suggestedMode={suggestedMode}
+                  allSubjectsOnEveryUnit={allSpeciesOnEveryUnit}
+                  unit={unit}
+                  units={units}
+                  subjectNoun={subjectNoun}
+                  subjectsNoun={subjectsNoun}
+                  onGoToTab={onGoToTab}
+                />
+              ) : undefined
+            }
+          >
+            {coverage && (
+              <div className="space-y-1.5">
+                <p>
+                  {draft.zeroPopulationMode === "any_missing_subjects"
+                    ? preview && preview.funnel.nullUnsurveyedPairs > 0
                       ? t(
-                          "Every {{subject}} is treated as looked for on every {{unit}}.",
-                          { unit, subject: subjectNoun }
+                          "Missing rows will be filled as 0 across all {{replicates}} {{units}} for all {{count}} {{subjects}} ({{pairs}} explicit blank pairs stay null).",
+                          {
+                            replicates: formatCount(preview.funnel.replicates),
+                            units,
+                            count: formatCount(coverage.distinctSubjects),
+                            subjects: subjectsNoun,
+                            pairs: formatCount(
+                              preview.funnel.nullUnsurveyedPairs
+                            ),
+                          }
+                        )
+                      : preview && preview.funnel.replicates > 0
+                      ? t(
+                          "Missing rows will be filled as 0 across all {{replicates}} {{units}} for all {{count}} {{subjects}}.",
+                          {
+                            replicates: formatCount(preview.funnel.replicates),
+                            units,
+                            count: formatCount(coverage.distinctSubjects),
+                            subjects: subjectsNoun,
+                          }
                         )
                       : t(
-                          "A typical {{subject}} is treated as looked for on {{median}} of {{units}}. Across {{subjects}} this ranges from {{min}} to {{max}}.",
+                          "Missing rows will be filled as 0 across every {{unit}} for all {{count}} {{subjects}}.",
                           {
-                            subject: subjectNoun,
+                            unit,
+                            count: formatCount(coverage.distinctSubjects),
                             subjects: subjectsNoun,
+                          }
+                        )
+                    : shareQuantiles
+                    ? shareQuantiles.min >= 1
+                      ? t(
+                          "All {{count}} {{subjects}} have recorded rows on every {{unit}}.",
+                          {
+                            count: formatCount(coverage.distinctSubjects),
+                            subjects: subjectsNoun,
+                            unit,
+                          }
+                        )
+                      : Math.round(shareQuantiles.min * 100) ===
+                        Math.round(shareQuantiles.max * 100)
+                      ? t(
+                          "All {{count}} {{subjects}} have recorded rows on {{share}} of {{units}}.",
+                          {
+                            count: formatCount(coverage.distinctSubjects),
+                            subjects: subjectsNoun,
+                            share: formatShare(shareQuantiles.p50),
+                            units,
+                          }
+                        )
+                      : t(
+                          "Across {{count}} {{subjects}}, a typical {{subject}} is recorded as surveyed on {{median}} of {{units}} (range {{min}} to {{max}}).",
+                          {
+                            count: formatCount(coverage.distinctSubjects),
+                            subjects: subjectsNoun,
+                            subject: subjectNoun,
                             median: formatShare(shareQuantiles.p50),
                             min: formatShare(shareQuantiles.min),
                             max: formatShare(shareQuantiles.max),
                             units,
                           }
-                        )}
-                  </p>
-                )}
-                {coverage.negativeRowCount > 0 && (
-                  <p>
-                    {t(
-                      "{{rows}} rows record a value below zero. Check whether these are missing-value codes that belong on the Data cleaning tab.",
-                      { rows: formatCount(coverage.negativeRowCount) }
-                    )}
-                  </p>
-                )}
-                {suggestedMode && (
-                  <Callout
-                    level="warning"
-                    action={
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChange({ zeroPopulationMode: suggestedMode })
-                        }
-                        className={secondaryButtonClassName}
-                      >
-                        {t("Switch")}
-                      </button>
-                    }
-                  >
-                    {suggestedMode === "filtered_subjects_only"
-                      ? t(
-                          "Zeros appear to be written out in this file, so a missing row probably means the {{subject}} was not looked for. “It was not looked for” usually fits files like this.",
-                          { subject: subjectNoun }
                         )
-                      : t(
-                          "This file has no rows that record a zero, so it probably lists only what was seen. “It was looked for and not seen” usually fits files like this."
-                        )}
-                  </Callout>
-                )}
-                {allSpeciesOnEveryUnit && (
-                  <Callout level="warning">
-                    {t(
-                      "All {{count}} {{subjects}} have a row on every {{unit}}. If different regions, years, or programs used different lists, zeros may have been filled in for {{subjects}} that were never looked for there, which pulls their averages down.",
-                      {
+                    : t("{{count}} {{subjects}} in this file.", {
                         count: formatCount(coverage.distinctSubjects),
                         subjects: subjectsNoun,
-                        unit,
-                      }
+                      })}
+                </p>
+
+                {hasZeroPopAttention ? (
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
+                      aria-hidden="true"
+                    />
+                    <span className="font-medium text-amber-800">
+                      {zeroPopFlags[0]}
+                    </span>
+                    {zeroPopFlags.length > 1 && (
+                      <>
+                        {/* eslint-disable-next-line i18next/no-literal-string */}
+                        <span aria-hidden="true" className="text-gray-400">·</span>
+                        <span className="text-gray-500">
+                          {t("+{{n}} more", { n: zeroPopFlags.length - 1 })}
+                        </span>
+                      </>
                     )}
-                  </Callout>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-gray-500">
+                    <CheckCircledIcon
+                      className="h-3.5 w-3.5 shrink-0 text-emerald-600"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {coverage.explicitZeroRowCount > 0
+                        ? t(
+                            "{{zeros}} explicit zeros ({{zeroShare}}) · {{positive}} above zero · {{blanks}} blank",
+                            {
+                              zeros: formatCount(coverage.explicitZeroRowCount),
+                              zeroShare,
+                              positive: formatCount(coverage.positiveRowCount),
+                              blanks: formatCount(
+                                coverage.explicitNullRowCount
+                              ),
+                            }
+                          )
+                        : t(
+                            "No explicit zeros · {{positive}} above zero · {{blanks}} blank",
+                            {
+                              positive: formatCount(coverage.positiveRowCount),
+                              blanks: formatCount(
+                                coverage.explicitNullRowCount
+                              ),
+                            }
+                          )}
+                    </span>
+                  </div>
                 )}
-              </>
+              </div>
             )}
           </SettingsEffect>
         </ConfigSection>
@@ -492,75 +721,77 @@ export default function SamplingUnitsSection({
           </button>
         ) : (
           <>
-        <div
-          role="radiogroup"
-          className="grid grid-cols-1 gap-3 sm:grid-cols-2"
-        >
-          <OptionCard
-            title={t("Add the rows together")}
-            description={t(
-              "For counts, biomass, or cover recorded in parts, such as fish tallied separately by size class or sex."
-            )}
-            // consequence={
-            //   hasSpecies
-            //     ? t(
-            //         "A {{unit}} where a species was looked for and not seen counts as 0 for that species, which lowers its site average.",
-            //         { unit }
-            //       )
-            //     : t(
-            //         "A {{unit}} recorded with a zero counts as 0, which lowers the site average.",
-            //         { unit }
-            //       )
-            // }
-            selected={draft.withinReplicateOp === "sum"}
-            onSelect={() => onChange({ withinReplicateOp: "sum" })}
-          />
-          <OptionCard
-            title={t("Average the rows")}
-            description={t(
-              "For measurements of individuals, such as fish length, shell size, or a concentration measured in sub-samples."
-            )}
-            // consequence={
-            //   hasSpecies
-            //     ? t(
-            //         "{{unitsCap}} where a species was not seen are left out of its site average instead of counting as 0.",
-            //         { unitsCap }
-            //       )
-            //     : t(
-            //         "{{unitsCap}} without a measurement are left out of the site average instead of counting as 0.",
-            //         { unitsCap }
-            //       )
-            // }
-            selected={draft.withinReplicateOp === "mean"}
-            onSelect={() => onChange({ withinReplicateOp: "mean" })}
-          />
-        </div>
+            <div
+              role="radiogroup"
+              className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+            >
+              <OptionCard
+                title={t("Add the rows together")}
+                description={t(
+                  "For counts, biomass, or cover recorded in parts, such as fish tallied separately by size class or sex."
+                )}
+                // consequence={
+                //   hasSpecies
+                //     ? t(
+                //         "A {{unit}} where a species was looked for and not seen counts as 0 for that species, which lowers its site average.",
+                //         { unit }
+                //       )
+                //     : t(
+                //         "A {{unit}} recorded with a zero counts as 0, which lowers the site average.",
+                //         { unit }
+                //       )
+                // }
+                selected={draft.withinReplicateOp === "sum"}
+                onSelect={() => onChange({ withinReplicateOp: "sum" })}
+              />
+              <OptionCard
+                title={t("Average the rows")}
+                description={t(
+                  "For measurements of individuals, such as fish length, shell size, or a concentration measured in sub-samples."
+                )}
+                // consequence={
+                //   hasSpecies
+                //     ? t(
+                //         "{{unitsCap}} where a species was not seen are left out of its site average instead of counting as 0.",
+                //         { unitsCap }
+                //       )
+                //     : t(
+                //         "{{unitsCap}} without a measurement are left out of the site average instead of counting as 0.",
+                //         { unitsCap }
+                //       )
+                // }
+                selected={draft.withinReplicateOp === "mean"}
+                onSelect={() => onChange({ withinReplicateOp: "mean" })}
+              />
+            </div>
 
-        {replicates && replicates.spotChecks.length > 0 && (
-          <MultiRowExamplesExplorer
-            tableId={tableId}
-            previewConfig={previewConfig}
-            previewKey={previewKey}
-            joinColumn={joinColumn}
-            previewExamples={replicates.spotChecks}
-            totalReplicates={replicates.totalReplicates}
-            multiRowReplicateCount={replicates.multiRowReplicateCount}
-            multiRowGroupCount={replicates.multiRowGroupCount}
-            multiRowJoinKeyCount={replicates.multiRowJoinKeyCount}
-            multiRowJoinKeys={replicates.multiRowJoinKeys}
-            groupedBySubject={Boolean(replicates.spotChecksGroupedBySubject)}
-            unit={unit}
-            units={units}
-            subjectNoun={subjectNoun}
-            selectedOp={draft.withinReplicateOp}
-            subjectColumn={
-              replicates.spotChecksGroupedBySubject
-                ? draft.subjectColumn
-                : undefined
-            }
-            onInspectExample={onInspectSpotCheck}
-          />
-        )}
+            {replicates && replicates.spotChecks.length > 0 && (
+              <MultiRowExamplesExplorer
+                tableId={tableId}
+                previewConfig={previewConfig}
+                previewKey={previewKey}
+                joinColumn={joinColumn}
+                previewExamples={replicates.spotChecks}
+                totalReplicates={replicates.totalReplicates}
+                multiRowReplicateCount={replicates.multiRowReplicateCount}
+                multiRowGroupCount={replicates.multiRowGroupCount}
+                multiRowJoinKeyCount={replicates.multiRowJoinKeyCount}
+                multiRowJoinKeys={replicates.multiRowJoinKeys}
+                groupedBySubject={Boolean(
+                  replicates.spotChecksGroupedBySubject
+                )}
+                unit={unit}
+                units={units}
+                subjectNoun={subjectNoun}
+                selectedOp={draft.withinReplicateOp}
+                subjectColumn={
+                  replicates.spotChecksGroupedBySubject
+                    ? draft.subjectColumn
+                    : undefined
+                }
+                onInspectExample={onInspectSpotCheck}
+              />
+            )}
           </>
         )}
       </ConfigSection>

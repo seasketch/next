@@ -34,6 +34,7 @@ export default function INaturalistThumbnail({
   showAttribution = false,
   root,
   rootMargin = "160px 0px",
+  lazy = false,
   className,
 }: {
   sourceId?: number | null;
@@ -43,6 +44,8 @@ export default function INaturalistThumbnail({
   /** Scrollport. `undefined` uses the viewport. `null` prefetches until a root exists. */
   root?: Element | null;
   rootMargin?: string;
+  /** Skip catalog-wide prefetch for long, scrollable tables. */
+  lazy?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation("homepage");
@@ -52,7 +55,7 @@ export default function INaturalistThumbnail({
   );
   const status = useInaturalistTaxonPhoto(
     sourceId,
-    Boolean(sourceId),
+    Boolean(sourceId) && (!lazy || visible),
     visible ? "visible" : "prefetch"
   );
   const photoUrl =

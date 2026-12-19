@@ -10,6 +10,7 @@ export default function GeographicRangeBar({
   observedSpan,
   orientation,
   label,
+  assumed = false,
 }: {
   studySpan: { min: number; max: number; span: number };
   surveyedSpan?: AuthoringCoordinateSpan | null;
@@ -17,6 +18,11 @@ export default function GeographicRangeBar({
   orientation: SiteOrientation;
   /** Text alternative describing the two ranges. */
   label: string;
+  /**
+   * When true, the background range represents dynamically assumed zeros rather
+   * than empirical survey effort recorded in the source file.
+   */
+  assumed?: boolean;
 }) {
   const toPercent = (span: AuthoringCoordinateSpan) => {
     // North-south layouts put north (highest latitude) on the left.
@@ -42,12 +48,25 @@ export default function GeographicRangeBar({
       role="img"
       aria-label={label}
       title={label}
-      className="relative h-4 w-full min-w-[8rem] overflow-hidden rounded bg-gray-100"
+      className="relative h-4 w-full overflow-hidden rounded bg-gray-100"
     >
       {surveyed && (
         <div
-          style={{ left: `${surveyed.left}%`, width: `${surveyed.width}%` }}
-          className="absolute bottom-0.5 top-0.5 rounded-sm bg-blue-200"
+          style={
+            assumed
+              ? {
+                  left: `${surveyed.left}%`,
+                  width: `${surveyed.width}%`,
+                  backgroundImage:
+                    "repeating-linear-gradient(-45deg, transparent, transparent 3px, rgba(148, 163, 184, 0.35) 3px, rgba(148, 163, 184, 0.35) 5px)",
+                }
+              : { left: `${surveyed.left}%`, width: `${surveyed.width}%` }
+          }
+          className={
+            assumed
+              ? "absolute bottom-0.5 top-0.5 rounded-sm border border-dashed border-gray-300 bg-gray-50"
+              : "absolute bottom-0.5 top-0.5 rounded-sm bg-blue-200"
+          }
         />
       )}
       {observed && (

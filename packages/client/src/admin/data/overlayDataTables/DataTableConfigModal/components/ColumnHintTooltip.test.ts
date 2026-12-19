@@ -25,6 +25,22 @@ describe("ColumnHintTooltip data builders", () => {
     expect(data?.values).toHaveLength(MAX_TOOLTIP_VALUES);
     expect(data?.values[0]).toBe("val_18");
     expect(data?.remainingCount).toBe(25 - MAX_TOOLTIP_VALUES);
+    expect(data?.totalDistinct).toBe(25);
+  });
+
+  test("breaks categorical frequency ties alphabetically", () => {
+    const attr: GeostatsAttribute = {
+      attribute: "campus",
+      type: "string",
+      count: 30,
+      countDistinct: 3,
+      values: { UCSB: 10, HSU: 10, UCSC: 10 },
+    };
+
+    const data = buildCategoricalTooltipData(attr);
+    expect(data?.values).toEqual(["HSU", "UCSB", "UCSC"]);
+    expect(data?.totalDistinct).toBe(3);
+    expect(data?.remainingCount).toBe(0);
   });
 
   test("builds 1-bar-per-integer histogram for discrete integer ranges", () => {

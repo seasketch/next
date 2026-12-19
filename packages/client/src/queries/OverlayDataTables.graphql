@@ -391,6 +391,20 @@ query PreviewOverlayDataTableCoverage(
   )
 }
 
+query OverlayDataTableExcludedRows(
+  $tableId: Int!
+  $rules: JSON!
+  $offset: Int
+  $limit: Int
+) {
+  overlayDataTableExcludedRows(
+    tableId: $tableId
+    rules: $rules
+    offset: $offset
+    limit: $limit
+  )
+}
+
 query OverlayDataTableReplicateSpotChecks(
   $tableId: Int!
   $config: JSON!

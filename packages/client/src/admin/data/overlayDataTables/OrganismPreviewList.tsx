@@ -80,22 +80,30 @@ function OrganismDescription({
   );
 }
 
-function OrganismPreviewRow({
+export function OrganismPreviewRow({
   row,
   listEl,
   light,
   hasTaxonTable,
+  context = "catalog",
 }: {
   row: OrganismCatalogRow;
   listEl: HTMLDivElement | null;
   light: boolean;
   hasTaxonTable?: boolean;
+  context?: "catalog" | "review";
 }) {
   const { t } = useTranslation("admin:data");
   const photoStatus = useInaturalistTaxonPhoto(row.inat_taxon_id, false);
   const confidenceLabel =
     row.confidence === "high" ? t("Resolved") : t("Unclassified");
-  const ancestors = row.ancestor_names.filter(Boolean);
+  const review = context === "review";
+  const ancestors = row.ancestor_names.filter(
+    (name) => name && (!review || name !== row.scientific_name)
+  );
+  const redundantDescription =
+    review &&
+    [row.value, row.common_name, row.scientific_name].includes(row.description);
   const extraNames = row.common_names.filter(
     (name) => name && name !== row.common_name
   );
@@ -141,7 +149,7 @@ function OrganismPreviewRow({
         sourceId={row.inat_taxon_id}
         size="lg"
         tone={light ? "light" : "dark"}
-        showAttribution
+        showAttribution={!review}
         root={listEl}
       />
       <div className="min-w-0 flex-1">
@@ -203,7 +211,7 @@ function OrganismPreviewRow({
             >
               {t("Not in Data Table")}
             </span>
-          ) : row.occurrence_count != null ? (
+          ) : !review && row.occurrence_count != null ? (
             <span
               className={`text-[11px] tabular-nums ${
                 light ? "text-gray-500" : "text-gray-400"
@@ -230,7 +238,7 @@ function OrganismPreviewRow({
               light ? "text-gray-500" : "text-gray-400"
             }`}
           >
-            {t("From Taxonomic Table: {{name}}", { name: suppliedLabel })}
+            {t("From Taxonomic Table · {{name}}", { name: suppliedLabel })}
           </p>
         ) : null}
         {extraNames.length > 0 ? (
@@ -294,7 +302,7 @@ function OrganismPreviewRow({
             className={`mt-1 ${light ? "text-gray-500" : "text-sky-300/80"}`}
           />
         ) : null}
-        {row.description ? (
+        {row.description && !redundantDescription ? (
           <OrganismDescription text={row.description} light={light} />
         ) : null}
       </div>
