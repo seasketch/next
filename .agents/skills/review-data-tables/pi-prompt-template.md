@@ -1,6 +1,6 @@
 # Principal Investigator Pre-Publication Review Template
 
-> **How to use / edit this template:** This file is rendered once per data table by the `review-data-tables` skill into `.data-table-reviews/<run-slug>/prompts/`. Edit this template to adjust reviewer persona style, required checks, JSON output fields, or Canvas sections for future reviews. Do **not** hardcode specific PI names, project slugs, or table IDs here.
+> **How to use / edit this template:** This file is rendered once per data table by the `review-data-tables` skill into `data-table-reviews/<run-slug>/prompts/`. Edit this template to adjust reviewer persona style, required checks, JSON output fields, or Canvas sections for future reviews. Do **not** hardcode specific PI names, project slugs, or table IDs here.
 
 ---
 

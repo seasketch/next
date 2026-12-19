@@ -14,7 +14,7 @@ description: >
 
 Audit any subset of SeaSketch overlay data tables—from a single table to an entire monitoring portal—from **localhost, staging, or production**, verifying both query-engine fidelity and scientific protocol compliance, and synthesizing findings into interactive Canvases.
 
-All run artifacts (configs, Parquet copies, upstream metadata, rendered prompts, summary JSONs) MUST be stored inside the gitignored directory `.data-table-reviews/<run-slug>/` so raw monitoring data and external PI names are never committed to the repository.
+All run artifacts (configs, Parquet copies, upstream metadata, rendered prompts, summary JSONs) MUST be stored inside the gitignored directory `data-table-reviews/<run-slug>/` so raw monitoring data and external PI names are never committed to the repository.
 
 ## Supporting Files
 
@@ -29,7 +29,7 @@ Read both files before running a review.
 
 1. **Read-only audit only.** This workflow only inspects, queries, analyzes, and summarizes findings. Do not modify SeaSketch data, configs, taxonomy tables, or source files as part of a review.
 2. **Human-readable names everywhere — never raw IDs.** Never use numeric database IDs (`dt-102`, `dt=84`, `toc=89`) in Canvas filenames, table columns, headings, or prose. Always identify tables as `<Parent Layer> — <Table Name>` (include the parent layer whenever multiple layers share a table name like `Percent Cover` or `Fishing Effort`). Name Canvases `pi-review-<layer-slug>-<table-slug>.canvas.tsx`.
-3. **Keep review artifacts out of git.** Store every downloaded dataset, EML XML, PDF, rendered prompt, and JSON summary under `.data-table-reviews/<run-slug>/`. Never write specific PI names into tracked repository files.
+3. **Keep review artifacts out of git.** Store every downloaded dataset, EML XML, PDF, rendered prompt, and JSON summary under `data-table-reviews/<run-slug>/`. Never write specific PI names into tracked repository files.
 
 ---
 
@@ -42,7 +42,7 @@ Determine from the user's request:
   - Localhost URL (e.g., `http://localhost:3000/<slug>/...`) → GraphQL `http://localhost:3857/graphql`, local data-tables worker `http://localhost:8788`, local DB `postgres://postgres:password@localhost:54321/seasketch` (read-only inspection only).
   - Production / staging URL (e.g., `https://seasketch.org/<slug>/...`) → use the remote GraphQL endpoint (`https://api.seasketch.org/graphql` or environment equivalent) and remote public/signed R2 URLs. For draft/private layers, read the Auth0 bearer token from the signed-in browser tab's `localStorage` (`@@auth0spajs@@` entry with `body.access_token` set) and send `Authorization: Bearer <token>` + `x-ss-slug: <slug>`. Never print or write tokens to disk.
 - **Scope (`1` to `N` tables):** a single table, a specific layer/folder, or every overlay data table in a project (draft or published—ask or default to draft when reviewing an admin URL, published when reviewing a public URL).
-- **Run directory:** create `.data-table-reviews/<project-slug>-<YYYY-MM-DD>/` with subfolders `<program-or-layer-slug>/tables/<layer-slug>-<table-slug>/` and `prompts/`.
+- **Run directory:** create `data-table-reviews/<project-slug>-<YYYY-MM-DD>/` with subfolders `<program-or-layer-slug>/tables/<layer-slug>-<table-slug>/` and `prompts/`.
 
 ### Step 2: Inventory Tables & Gather Local Artifacts
 
@@ -61,7 +61,7 @@ For each target table, collect into its table folder:
 
 ### Step 3: Render Editable PI Prompts & Run Reviews
 
-1. Read [pi-prompt-template.md](pi-prompt-template.md) and render one prompt per table into `.data-table-reviews/<run-slug>/prompts/<layer-slug>-<table-slug>.md`, filling all `{{PLACEHOLDER}}` variables:
+1. Read [pi-prompt-template.md](pi-prompt-template.md) and render one prompt per table into `data-table-reviews/<run-slug>/prompts/<layer-slug>-<table-slug>.md`, filling all `{{PLACEHOLDER}}` variables:
    - Infer the domain specialist persona from the dataset's metadata/institution (either the named lead scientist/program if reviewing real external monitoring data, or a generic domain-expert PI role if unpublished/internal).
    - Include exact paths to the local `seasketch-config.json`, `column-stats.json`, `diagnostics.json`, `source.parquet`, upstream metadata summaries, and the live `/query` URL.
 2. **Scale execution to table count:**
@@ -75,7 +75,7 @@ For each target table, collect into its table folder:
 
 ### Step 4: Synthesize Master Review (When Reviewing 2+ Tables)
 
-1. Aggregate all `pi-review-summary.json` files into `.data-table-reviews/<run-slug>/master-review-summary.json`.
+1. Aggregate all `pi-review-summary.json` files into `data-table-reviews/<run-slug>/master-review-summary.json`.
 2. Author a flat, clean Master Review Canvas (`/Users/<user>/.cursor/projects/<workspace>/canvases/<project-slug>-master-review.canvas.tsx`) following the Cursor Canvas skill:
    - Verdict & severity rollup (Blocked / Needs Configuration Fixes / Ready with Minor Fixes / Ready; Critical / High / Medium / Low).
    - Upstream freshness & taxonomy coverage status.

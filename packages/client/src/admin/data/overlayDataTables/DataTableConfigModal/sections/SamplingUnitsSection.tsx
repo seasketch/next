@@ -660,7 +660,7 @@ export default function SamplingUnitsSection({
                             "{{zeros}} explicit zeros ({{zeroShare}}) · {{positive}} above zero · {{blanks}} blank",
                             {
                               zeros: formatCount(coverage.explicitZeroRowCount),
-                              zeroShare,
+                              zeroShare: zeroRowShare,
                               positive: formatCount(coverage.positiveRowCount),
                               blanks: formatCount(
                                 coverage.explicitNullRowCount

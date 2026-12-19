@@ -35,5 +35,5 @@ packages/api/snapshots/*.manifest.json
 skills-lock.json
 # Local data-table PI review artifacts (downloaded datasets, EML/PDFs,
 # rendered prompts, and summary JSONs containing external PI names).
-.data-table-reviews/
+data-table-reviews/
 design-docs/data-tables/review/

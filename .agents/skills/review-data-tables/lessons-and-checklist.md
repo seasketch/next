@@ -38,5 +38,5 @@ SeaSketch's compiled `diagnostics.json` emits helpful checks, but watch for two 
 - **GraphQL:** Target host's `/graphql` endpoint (`https://api.seasketch.org/graphql` for production) with `x-ss-slug: <slug>`.
   - Public published layers can be inspected without admin auth via `projectBySlug(slug) { tableOfContentsItems { ... } }`.
   - Draft or private layers require the Auth0 bearer token from an open signed-in browser tab on that origin (`@@auth0spajs@@` key whose `body.access_token` is set and unexpired).
-- **Source Parquet & Compiled Artifacts:** Download `source.parquet`, `column-stats.json`, and `diagnostics.json` from the table's R2/uploads URL (`uploads.seasketch.org/...` or artifact URLs returned by GraphQL) into `.data-table-reviews/<run-slug>/...` using `curl`.
+- **Source Parquet & Compiled Artifacts:** Download `source.parquet`, `column-stats.json`, and `diagnostics.json` from the table's R2/uploads URL (`uploads.seasketch.org/...` or artifact URLs returned by GraphQL) into `data-table-reviews/<run-slug>/...` using `curl`.
 - **Live Query Endpoint:** Query the target environment's live data-tables worker URL directly (never assume `localhost:8788` when reviewing production).
