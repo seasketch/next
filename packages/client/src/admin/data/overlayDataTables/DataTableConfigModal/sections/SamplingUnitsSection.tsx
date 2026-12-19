@@ -639,7 +639,9 @@ export default function SamplingUnitsSection({
                     {zeroPopFlags.length > 1 && (
                       <>
                         {/* eslint-disable-next-line i18next/no-literal-string */}
-                        <span aria-hidden="true" className="text-gray-400">·</span>
+                        <span aria-hidden="true" className="text-gray-400">
+                          ·
+                        </span>
                         <span className="text-gray-500">
                           {t("+{{n}} more", { n: zeroPopFlags.length - 1 })}
                         </span>

@@ -135,7 +135,10 @@ function formatRebuildProgressLabel(
   phaseOverride: string | null | undefined,
   t: (key: string, vars?: Record<string, string | number>) => string
 ) {
-  if (phaseOverride && (!job || job.state === ProjectBackgroundJobState.Queued)) {
+  if (
+    phaseOverride &&
+    (!job || job.state === ProjectBackgroundJobState.Queued)
+  ) {
     return phaseOverride;
   }
   if (!job) {
@@ -529,7 +532,10 @@ export default function DataTableConfigModal({
       setDiagnosticsLoading(false);
       return;
     }
-    if (compiledDiagnostics && compiledDiagnostics.url === table.diagnosticsUrl) {
+    if (
+      compiledDiagnostics &&
+      compiledDiagnostics.url === table.diagnosticsUrl
+    ) {
       setPreview(compiledDiagnostics.summary);
       setDiagnosticsLoading(false);
       return;
@@ -605,7 +611,7 @@ export default function DataTableConfigModal({
     requested.key !== previewKey;
   const previewErrorMessage = canUseCompiledDiagnostics
     ? null
-    : (previewQuery.error?.message ?? null);
+    : previewQuery.error?.message ?? null;
   const previewStatus: PreviewStatus = useMemo(
     () => ({ pending: previewPending, error: previewErrorMessage }),
     [previewPending, previewErrorMessage]
@@ -769,7 +775,8 @@ export default function DataTableConfigModal({
       setReplaceStage("starting_compile");
       lastSubmittedBaselineRef.current = {
         draft: pending.draftSnapshot,
-        temporalMode: formStateFromTemporal(pending.draftSnapshot.temporal).mode,
+        temporalMode: formStateFromTemporal(pending.draftSnapshot.temporal)
+          .mode,
       };
       void (async () => {
         try {
@@ -866,7 +873,9 @@ export default function DataTableConfigModal({
   ]);
 
   const validateDraftForSave = useCallback(
-    (targetDraft: DataTableV2Draft): { message: string; tab: ConfigTab } | null => {
+    (
+      targetDraft: DataTableV2Draft
+    ): { message: string; tab: ConfigTab } | null => {
       if (!targetDraft.name.trim()) {
         return {
           message: t("Give the table a name before saving."),
@@ -1155,7 +1164,13 @@ export default function DataTableConfigModal({
     } finally {
       setCancellingClassify(false);
     }
-  }, [projectId, classifyCancelJobId, cancellingClassify, cancelUpload, onSaved]);
+  }, [
+    projectId,
+    classifyCancelJobId,
+    cancellingClassify,
+    cancelUpload,
+    onSaved,
+  ]);
 
   const handleClearTaxonomy = useCallback(async () => {
     setClassifyError(null);
@@ -1272,7 +1287,9 @@ export default function DataTableConfigModal({
   const dimensionColumnOptions = useMemo(() => {
     if (!Array.isArray(columnStats?.columns)) return [];
     const meta = "v2" in columnStats ? columnStats.v2 : undefined;
-    const events = isV2ColumnStatsMeta(meta) ? new Set(meta.eventColumns) : null;
+    const events = isV2ColumnStatsMeta(meta)
+      ? new Set(meta.eventColumns)
+      : null;
     const excluded = new Set([
       table.joinColumn,
       draft.subjectColumn,
@@ -1370,7 +1387,8 @@ export default function DataTableConfigModal({
     !isRebuilding && (draftDirty || (taxonomyDirty && !classifyBusy));
 
   const handleRequestClose = useCallback(() => {
-    if (confirmingDiscard || inspectSourceRows || inspectingExcludedRows) return;
+    if (confirmingDiscard || inspectSourceRows || inspectingExcludedRows)
+      return;
     if (hasUnsavedChanges) {
       setConfirmingDiscard(true);
       return;
@@ -1389,7 +1407,14 @@ export default function DataTableConfigModal({
       if (!table.sourceRowsUrl || detail.samplePointers.length === 0) return;
       const pct =
         detail.totalReplicateCount > 0
-          ? `${((detail.varyingReplicateCount / detail.totalReplicateCount) * 100).toFixed(detail.varyingReplicateCount / detail.totalReplicateCount < 0.01 ? 2 : 1)}%`
+          ? `${(
+              (detail.varyingReplicateCount / detail.totalReplicateCount) *
+              100
+            ).toFixed(
+              detail.varyingReplicateCount / detail.totalReplicateCount < 0.01
+                ? 2
+                : 1
+            )}%`
           : "";
       setInspectSourceRows({
         title: t("Sample rows where {{column}} varies within a {{unit}}", {
@@ -1442,7 +1467,8 @@ export default function DataTableConfigModal({
         });
       });
       if (pointers.length === 0) return;
-      const valueColumn = examples[activeIndex]?.valueColumn ?? examples[0]?.valueColumn;
+      const valueColumn =
+        examples[activeIndex]?.valueColumn ?? examples[0]?.valueColumn;
       setInspectSourceRows({
         title: groupedBySubject
           ? t("Rows combined for one subject in a {{unit}}", { unit })
@@ -1543,7 +1569,10 @@ export default function DataTableConfigModal({
       className="flex min-w-0 flex-1 items-center gap-2 text-sm text-red-700 sm:pl-3"
       role="alert"
     >
-      <ExclamationCircleIcon className="h-4 w-4 shrink-0 text-red-600" aria-hidden />
+      <ExclamationCircleIcon
+        className="h-4 w-4 shrink-0 text-red-600"
+        aria-hidden
+      />
       <span className="truncate" title={footerError}>
         {footerError}
       </span>
@@ -1591,58 +1620,58 @@ export default function DataTableConfigModal({
       bodyClassName="flex-1 min-h-0 flex flex-col overflow-hidden"
       footerClassName="[@media(max-height:820px)]:!py-2"
       onRequestClose={handleRequestClose}
-        title={
-          <div className="[@media(max-height:820px)]:-mt-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span>{draft.name || table.name}</span>
-              {version === 0 && (
-                <Badge variant="warning">
-                  {t("Not visible to map users yet")}
-                </Badge>
-              )}
-              {version >= 2 && (
-                <Badge variant="secondary">
-                  {t("Revision {{revision}}", {
-                    revision: table.derivedProductRevision ?? 1,
-                  })}
-                </Badge>
-              )}
-            </div>
-            <div className="-mb-4 mt-2 [@media(max-height:820px)]:mt-0">
-              <ConfigTabStrip
-                tabs={tabs}
-                activeTab={activeTab}
-                onChange={setActiveTab}
-              />
-            </div>
+      title={
+        <div className="[@media(max-height:820px)]:-mt-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>{draft.name || table.name}</span>
+            {version === 0 && (
+              <Badge variant="warning">
+                {t("Not visible to map users yet")}
+              </Badge>
+            )}
+            {version >= 2 && (
+              <Badge variant="secondary">
+                {t("Revision {{revision}}", {
+                  revision: table.derivedProductRevision ?? 1,
+                })}
+              </Badge>
+            )}
           </div>
-        }
-        footer={
-          isRebuilding
-            ? [
-                {
-                  label: t("Close (keeps running)"),
-                  onClick: onClose,
-                },
-              ]
-            : [
-                {
-                  label: t("Close"),
-                  onClick: handleRequestClose,
-                },
-                {
-                  label: saveError
-                    ? t("Try saving again")
-                    : version === 1
-                      ? t("Save and upgrade")
-                      : t("Save"),
-                  variant: "primary",
-                  onClick: handleSave,
-                },
-              ]
-        }
-        footerContent={footerContent}
-      >
+          <div className="-mb-4 mt-2 [@media(max-height:820px)]:mt-0">
+            <ConfigTabStrip
+              tabs={tabs}
+              activeTab={activeTab}
+              onChange={setActiveTab}
+            />
+          </div>
+        </div>
+      }
+      footer={
+        isRebuilding
+          ? [
+              {
+                label: t("Close (keeps running)"),
+                onClick: onClose,
+              },
+            ]
+          : [
+              {
+                label: t("Close"),
+                onClick: handleRequestClose,
+              },
+              {
+                label: saveError
+                  ? t("Try saving again")
+                  : version === 1
+                  ? t("Save and upgrade")
+                  : t("Save"),
+                variant: "primary",
+                onClick: handleSave,
+              },
+            ]
+      }
+      footerContent={footerContent}
+    >
       {showTopBannerGroup && (
         <div className="shrink-0 space-y-3 px-6 pt-4">
           {version === 0 && !savedSuccess && (
@@ -1722,142 +1751,142 @@ export default function DataTableConfigModal({
             activeTab === "review" ? "md:h-full" : ""
           } ${isRebuilding ? "opacity-60" : ""}`}
         >
-        {activeTab === "basics" && (
-          <BasicsSection
-            draft={draft}
-            onChange={patchDraft}
-            tableId={table.id}
-            tableVersion={table.version}
-            tableOfContentsItemId={tableOfContentsItemId}
-            joinColumn={table.joinColumn}
-            overlayJoinColumn={table.overlayJoinColumn}
-            geostatsLayer={geostatsLayer}
-            columnStats={columnStats}
-            originalCsvHref={originalCsvHref}
-            sourceCsvFilename={table.sourceCsvFilename}
-            canReplaceFile={Boolean(uploadOverlayDataTable)}
-            onReplaceFile={handleReplaceFile}
-          />
-        )}
+          {activeTab === "basics" && (
+            <BasicsSection
+              draft={draft}
+              onChange={patchDraft}
+              tableId={table.id}
+              tableVersion={table.version}
+              tableOfContentsItemId={tableOfContentsItemId}
+              joinColumn={table.joinColumn}
+              overlayJoinColumn={table.overlayJoinColumn}
+              geostatsLayer={geostatsLayer}
+              columnStats={columnStats}
+              originalCsvHref={originalCsvHref}
+              sourceCsvFilename={table.sourceCsvFilename}
+              canReplaceFile={Boolean(uploadOverlayDataTable)}
+              onReplaceFile={handleReplaceFile}
+            />
+          )}
 
-        {activeTab === "cleaning" && (
-          <DataCleaningSection
-            draft={draft}
-            onChange={patchDraft}
-            joinColumn={table.joinColumn}
-            columnStats={columnStats}
-            preview={preview}
-            previewStatus={previewStatus}
-            tableId={table.id}
-            sourceRowsUrl={table.sourceRowsUrl}
-            accessToken={accessToken}
-            onInspectingChange={setInspectingExcludedRows}
-          />
-        )}
+          {activeTab === "cleaning" && (
+            <DataCleaningSection
+              draft={draft}
+              onChange={patchDraft}
+              joinColumn={table.joinColumn}
+              columnStats={columnStats}
+              preview={preview}
+              previewStatus={previewStatus}
+              tableId={table.id}
+              sourceRowsUrl={table.sourceRowsUrl}
+              accessToken={accessToken}
+              onInspectingChange={setInspectingExcludedRows}
+            />
+          )}
 
-        {activeTab === "dates" && (
-          <SurveyDatesSection
-            form={temporalForm}
-            onFormChange={handleTemporalFormChange}
-            columnStats={columnStats}
-            preview={preview}
-            previewStatus={previewStatus}
-            units={units}
-          />
-        )}
+          {activeTab === "dates" && (
+            <SurveyDatesSection
+              form={temporalForm}
+              onFormChange={handleTemporalFormChange}
+              columnStats={columnStats}
+              preview={preview}
+              previewStatus={previewStatus}
+              units={units}
+            />
+          )}
 
-        {activeTab === "sampling" && (
-          <SamplingUnitsSection
-            draft={draft}
-            onChange={patchDraft}
-            joinColumn={table.joinColumn}
-            columnStats={columnStats}
-            secondarySubjectColumns={extractSecondarySubjectColumns(
-              taxonState.form.roles,
-              draft.subjectColumn
-            )}
-            preview={preview}
-            previewStatus={previewStatus}
-            tableId={table.id}
-            previewConfig={requested.config}
-            previewKey={requested.key}
-            subjectValueKind={taxonState.form.valueKind}
-            onAddUnitIdentifier={handleAddUnitIdentifier}
-            onAddObservationDetailColumn={handleAddObservationDetailColumn}
-            onInspectVaryingColumn={
-              table.sourceRowsUrl ? handleInspectVaryingColumn : undefined
-            }
-            onInspectSpotCheck={
-              table.sourceRowsUrl ? handleInspectSpotCheck : undefined
-            }
-            onGoToTab={setActiveTab}
-          />
-        )}
+          {activeTab === "sampling" && (
+            <SamplingUnitsSection
+              draft={draft}
+              onChange={patchDraft}
+              joinColumn={table.joinColumn}
+              columnStats={columnStats}
+              secondarySubjectColumns={extractSecondarySubjectColumns(
+                taxonState.form.roles,
+                draft.subjectColumn
+              )}
+              preview={preview}
+              previewStatus={previewStatus}
+              tableId={table.id}
+              previewConfig={requested.config}
+              previewKey={requested.key}
+              subjectValueKind={taxonState.form.valueKind}
+              onAddUnitIdentifier={handleAddUnitIdentifier}
+              onAddObservationDetailColumn={handleAddObservationDetailColumn}
+              onInspectVaryingColumn={
+                table.sourceRowsUrl ? handleInspectVaryingColumn : undefined
+              }
+              onInspectSpotCheck={
+                table.sourceRowsUrl ? handleInspectSpotCheck : undefined
+              }
+              onGoToTab={setActiveTab}
+            />
+          )}
 
-        {activeTab === "species" && (
-          <SpeciesSection
-            draft={draft}
-            onChange={patchDraft}
-            joinColumn={table.joinColumn}
-            columnStats={columnStats}
-            preview={preview}
-            table={table}
-            accessToken={accessToken}
-            taxonState={taxonState}
-            setTaxonState={setTaxonState}
-            classifyBusy={classifyBusy}
-            classifyRefreshing={classifyRefreshing}
-            classifyProgressLabel={classifyProgressLabel}
-            classifyProgressPercent={classifyProgressPercent}
-            classifyError={classifyError}
-            canCancelClassify={Boolean(projectId && classifyCancelJobId)}
-            cancellingClassify={cancellingClassify}
-            classifyCompletedEpoch={classifyCompletedEpoch}
-            onClassifyTaxa={handleClassifyTaxa}
-            onCancelClassify={handleCancelClassify}
-            onClearTaxonomy={handleClearTaxonomy}
-            onTaxonomyDirtyChange={setTaxonomyDirty}
-          />
-        )}
+          {activeTab === "species" && (
+            <SpeciesSection
+              draft={draft}
+              onChange={patchDraft}
+              joinColumn={table.joinColumn}
+              columnStats={columnStats}
+              preview={preview}
+              table={table}
+              accessToken={accessToken}
+              taxonState={taxonState}
+              setTaxonState={setTaxonState}
+              classifyBusy={classifyBusy}
+              classifyRefreshing={classifyRefreshing}
+              classifyProgressLabel={classifyProgressLabel}
+              classifyProgressPercent={classifyProgressPercent}
+              classifyError={classifyError}
+              canCancelClassify={Boolean(projectId && classifyCancelJobId)}
+              cancellingClassify={cancellingClassify}
+              classifyCompletedEpoch={classifyCompletedEpoch}
+              onClassifyTaxa={handleClassifyTaxa}
+              onCancelClassify={handleCancelClassify}
+              onClearTaxonomy={handleClearTaxonomy}
+              onTaxonomyDirtyChange={setTaxonomyDirty}
+            />
+          )}
 
-        {activeTab === "visualization" && (
-          <VisualizationOptionsSection
-            draft={draft}
-            onChange={patchDraft}
-            joinColumn={table.joinColumn}
-            columnStats={columnStats}
-            onGoToTab={setActiveTab}
-          />
-        )}
+          {activeTab === "visualization" && (
+            <VisualizationOptionsSection
+              draft={draft}
+              onChange={patchDraft}
+              joinColumn={table.joinColumn}
+              columnStats={columnStats}
+              onGoToTab={setActiveTab}
+            />
+          )}
 
-        {activeTab === "review" && (
-          <DataTableReviewTab
-            summary={preview}
-            status={previewStatus}
-            draft={draft}
-            catalogUrl={withHostedDownloadAuth(
-              table.organismPreviewUrl,
-              accessToken
-            )}
-            catalogRevision={table.taxonProductRevision}
-            joinColumn={table.joinColumn}
-            tabLabels={tabLabels}
-            preferredResolution={preferredResolution}
-            onChangeResolution={setPreferredResolution}
-            dimensionColumn={dimensionColumn}
-            dimensionColumnOptions={dimensionColumnOptions}
-            onChangeDimensionColumn={setDimensionColumn}
-            onRetry={() => {
-              refreshLivePreview();
-            }}
-            onGoToTab={setActiveTab}
-            onMarkAsNothingSeenCode={handleMarkAsNothingSeenCode}
-            onLeaveOutSpecies={handleLeaveOutSpecies}
-            onInspectRows={
-              table.sourceRowsUrl ? handleInspectWarningRows : undefined
-            }
-          />
-        )}
+          {activeTab === "review" && (
+            <DataTableReviewTab
+              summary={preview}
+              status={previewStatus}
+              draft={draft}
+              catalogUrl={withHostedDownloadAuth(
+                table.organismPreviewUrl,
+                accessToken
+              )}
+              catalogRevision={table.taxonProductRevision}
+              joinColumn={table.joinColumn}
+              tabLabels={tabLabels}
+              preferredResolution={preferredResolution}
+              onChangeResolution={setPreferredResolution}
+              dimensionColumn={dimensionColumn}
+              dimensionColumnOptions={dimensionColumnOptions}
+              onChangeDimensionColumn={setDimensionColumn}
+              onRetry={() => {
+                refreshLivePreview();
+              }}
+              onGoToTab={setActiveTab}
+              onMarkAsNothingSeenCode={handleMarkAsNothingSeenCode}
+              onLeaveOutSpecies={handleLeaveOutSpecies}
+              onInspectRows={
+                table.sourceRowsUrl ? handleInspectWarningRows : undefined
+              }
+            />
+          )}
         </fieldset>
       </div>
       {confirmingDiscard && (
@@ -1889,12 +1918,12 @@ export default function DataTableConfigModal({
                   "Your taxonomic enrichment changes have not been classified yet. If you close now, those changes will be lost."
                 )
               : taxonomyDirty && draftDirty
-                ? t(
-                    "Your settings and taxonomic enrichment changes have not been saved yet. If you close now, all unsaved changes will be lost."
-                  )
-                : t(
-                    "Your changes have not been saved yet. If you close now, they will be lost."
-                  )}
+              ? t(
+                  "Your settings and taxonomic enrichment changes have not been saved yet. If you close now, all unsaved changes will be lost."
+                )
+              : t(
+                  "Your changes have not been saved yet. If you close now, they will be lost."
+                )}
           </p>
         </Modal>
       )}
