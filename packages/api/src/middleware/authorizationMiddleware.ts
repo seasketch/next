@@ -8,20 +8,24 @@ import {
   tokenIssuer,
 } from "../e2e/accessToken";
 import { E2E_ISSUER, isE2ETestModeEnabled } from "../e2e/testMode";
+import { normalizeAccessToken } from "../auth/normalizeAccessToken";
 
 type Middleware = (req: Request, res: Response, next: NextFunction) => void;
 
-function readBearerToken(req: Request): string | undefined {
+export function readBearerToken(req: Request): string | null {
   if ("normalizedConnectionParams" in req) {
     // websocket connection
     // @ts-ignore
-    return req.normalizedConnectionParams["authorization"]?.split("Bearer ")[1];
+    const header = req.normalizedConnectionParams["authorization"];
+    return normalizeAccessToken(
+      typeof header === "string" ? header.split("Bearer ")[1] : undefined
+    );
   }
-  const queryToken = req.query["token"];
-  return (
-    (typeof queryToken === "string" ? queryToken : undefined) ||
-    req.header("authorization")?.split("Bearer ")[1]
-  );
+  const fromQuery = normalizeAccessToken(req.query["token"]);
+  if (fromQuery) {
+    return fromQuery;
+  }
+  return normalizeAccessToken(req.header("authorization")?.split("Bearer ")[1]);
 }
 
 /**

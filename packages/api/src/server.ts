@@ -4,6 +4,7 @@ import compression from "compression";
 import path from "path";
 import pool, { createPool, workerPool } from "./pool";
 import { getJWKS, rotateKeys, verify } from "./auth/jwks";
+import { normalizeAccessToken } from "./auth/normalizeAccessToken";
 import authorizationMiddleware from "./middleware/authorizationMiddleware";
 import userAccountMiddlware from "./middleware/userAccountMiddleware";
 import currentProjectMiddlware from "./middleware/currentProjectMiddleware";
@@ -534,11 +535,7 @@ app.use(
     const client = await geoPool.connect();
     try {
       await client.query("BEGIN");
-      let token: string | undefined = queryParam(req.query.reporting_access_token);
-      // fixes https://github.com/seasketch/next/issues/840
-      if (token === "null" || token === "undefined" || token === "") {
-        token = undefined;
-      }
+      const token = normalizeAccessToken(req.query.reporting_access_token);
       let claims:
         | {
             userId?: number;
@@ -624,7 +621,7 @@ app.use(
     const client = await bookmarksPool.connect();
     try {
       await client.query("BEGIN");
-      let token: string | undefined = queryParam(req.query.token);
+      const token = normalizeAccessToken(req.query.token);
       let claims:
         | {
             userId?: number;
