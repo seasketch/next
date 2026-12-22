@@ -32,6 +32,7 @@ import {
 } from "../../dataLayers/MapContextManager";
 import { MapUIStateContext } from "../../dataLayers/MapUIContext";
 import { download } from "../../download";
+import { sketchGeojsonDownloadUrl } from "./sketchGeojsonDownloadUrl";
 import {
   GetSketchForEditingDocument,
   GetSketchForEditingQuery,
@@ -1709,10 +1710,11 @@ export default function SketchUIStateContextProvider({
           onClick: async () => {
             // TODO: support multiple
             download(
-              // eslint-disable-next-line i18next/no-literal-string
-              `${BASE_SERVER_ENDPOINT}/sketches/${
-                selectedIds[0].split(":")[1]
-              }.geojson.json?token=${token}`,
+              sketchGeojsonDownloadUrl(
+                BASE_SERVER_ENDPOINT,
+                selectedIds[0].split(":")[1],
+                token
+              ),
               // eslint-disable-next-line i18next/no-literal-string
               `${selectedIds[0].replace(":", "-")}.geojson.json`
             );
