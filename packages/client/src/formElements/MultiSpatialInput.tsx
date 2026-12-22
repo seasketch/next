@@ -305,7 +305,13 @@ function MultiSpatialInputInner(
         if (updatedFeature) {
           setDraftFeature(updatedFeature);
         }
-        if (!selection || geometryEditingState?.isNew) {
+        const isExistingFeature = Boolean(
+          updatedFeature?.id &&
+            props.value?.collection?.features?.some(
+              (f) => f.id === updatedFeature.id
+            )
+        );
+        if (!selection || geometryEditingState?.isNew || !isExistingFeature) {
           if (hasKinks && digitizingState !== DigitizingState.UNFINISHED) {
             // Timeout is to prevent an infinite loop. I guess because digitizingState is set late?
             setTimeout(() => {
@@ -1023,16 +1029,21 @@ function MultiSpatialInputInner(
                               })
                             )
                           ) {
+                            setState((prev) => ({
+                              ...prev,
+                              featureId: undefined,
+                              hasValidationErrors: false,
+                            }));
                             const collection = removeFeatureFromValue(
                               selection.id
                             );
                             setDraftFeature(null);
-                            setFilteredCollection(collection);
                             if (geometryEditingState?.isNew) {
                               setGeometryEditingState({
                                 isNew: false,
                               });
                             }
+                            setFilteredCollection(collection);
                             props.onRequestStageChange(
                               stageForFeatures(collection.features)
                             );
@@ -1193,12 +1204,17 @@ function MultiSpatialInputInner(
                       })
                     )
                   ) {
+                    setState((prev) => ({
+                      ...prev,
+                      featureId: undefined,
+                      hasValidationErrors: false,
+                    }));
                     const collection = removeFeatureFromValue(selection.id);
                     setDraftFeature(null);
-                    setFilteredCollection(collection);
                     if (geometryEditingState?.isNew) {
                       setGeometryEditingState({ isNew: false });
                     }
+                    setFilteredCollection(collection);
                     if (props.stage === STAGES.MOBILE_DRAW_FIRST_SHAPE) {
                       create(true);
                     } else {

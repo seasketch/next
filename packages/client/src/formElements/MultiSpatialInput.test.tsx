@@ -452,3 +452,45 @@ test("canceling an unsaved shape via map draw cancel returns to DRAWING_INTRO wh
     features: [],
   });
 });
+
+test("placing a new point after deleting the previous point opens Save and saves on the first attempt even if selection was stale", async () => {
+  const onChangeSpy = jest.fn();
+  const onStageSpy = jest.fn();
+  mockSelection = savedPoint;
+
+  render(
+    <Harness
+      isRequired={true}
+      initialStage={STAGES.DRAWING_INTRO}
+      initialValue={{
+        collection: { type: "FeatureCollection", features: [] },
+      }}
+      onChangeSpy={onChangeSpy}
+      onStageSpy={onStageSpy}
+    />
+  );
+
+  await act(async () => {
+    await latestDrawOnChange?.(drawnPoint, false);
+  });
+
+  await waitFor(() => {
+    expect(onStageSpy).toHaveBeenLastCalledWith(STAGES.SHAPE_EDITOR);
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => {
+    expect(onStageSpy).toHaveBeenLastCalledWith(STAGES.LIST_SHAPES);
+  });
+
+  expect(onChangeSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      collection: expect.objectContaining({
+        features: [expect.objectContaining({ id: "point-1" })],
+      }),
+    }),
+    false
+  );
+});

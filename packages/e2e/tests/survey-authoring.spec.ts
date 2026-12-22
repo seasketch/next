@@ -900,4 +900,127 @@ test.describe("survey authoring @admin @surveys", () => {
       await respondentSession.context.close();
     }
   });
+
+  test("a required Point Multiple Locations question saves the next point after canceling or deleting", async ({
+    page,
+    request,
+    browser,
+  }) => {
+    test.setTimeout(300_000);
+    const slug = projectSlug("mpt");
+    created.push(slug);
+    const pointSurveyName = "Required Points Survey";
+    await createSurvey(
+      page,
+      request,
+      slug,
+      "Required Points Builder",
+      pointSurveyName
+    );
+    await deleteElement(page, /Informed Consent/);
+    await removeStarterQuestion(page);
+
+    await addElement(page, "Multiple Locations");
+    await expect(
+      page.getByText("Where have you seen this species?").first()
+    ).toBeVisible();
+    await toggleSetting(page, "Required");
+
+    const updatedGeom = waitForOperation(page, "UpdateFormElementSketchClass");
+    await page.locator('input[name="geometryType"][value="POINT"]').click();
+    await updatedGeom;
+
+    const surveyUrl = await publishSurvey(page, slug, pointSurveyName);
+    const respondentSession = await openSurvey(browser, surveyUrl);
+    try {
+      const visitor = respondentSession.page;
+      await expect(
+        visitor.getByText("Where have you seen this species?")
+      ).toBeVisible();
+      await expect(
+        visitor.getByText("Click on the map to place a point")
+      ).toBeVisible({ timeout: 30_000 });
+
+      const placePointOnMap = async (fx: number, fy: number) => {
+        await expect(
+          visitor.locator(".mapboxgl-map[data-map-loaded='true']")
+        ).toBeVisible({ timeout: 30_000 });
+        const maps = visitor.locator("canvas.mapboxgl-canvas");
+        const box = await maps.first().boundingBox();
+        if (!box) {
+          throw new Error("Survey map has no bounding box");
+        }
+        await visitor.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+      };
+
+      // 1. Place a point, then cancel to delete it.
+      await placePointOnMap(0.48, 0.48);
+      await expect(visitor.getByRole("button", { name: /^Cancel$/ })).toBeVisible();
+      await visitor.getByRole("button", { name: /^Cancel$/ }).click();
+      await visitor.getByRole("button", { name: /^OK$/ }).click();
+
+      await expect(
+        visitor.getByText("Click on the map to place a point")
+      ).toBeVisible({ timeout: 15_000 });
+      await expect(
+        visitor.getByRole("button", { name: "Next Question" })
+      ).toHaveCount(0);
+
+      // The very next point placed must open the new-shape editor with Save
+      // and persist on the first attempt.
+      await placePointOnMap(0.5, 0.5);
+      await expect(visitor.getByRole("button", { name: /^Save$/ })).toBeVisible();
+      await visitor.locator('[name="FeatureName"]').fill("Point Spot 1");
+      await visitor.getByRole("button", { name: /^Save$/ }).click();
+      await expect(visitor.getByText("Point Spot 1")).toBeVisible();
+
+      // 2. Delete the last saved point via the map Trash button.
+      await visitor.getByRole("button", { name: "Point Spot 1" }).click();
+      const doneEditing = visitor.getByRole("button", { name: "Done Editing" });
+      await expect(doneEditing).toBeVisible();
+      await doneEditing.locator("../..").getByRole("button").first().click();
+      await visitor.getByRole("button", { name: /^OK$/ }).click();
+
+      await expect(
+        visitor.getByText("Click on the map to place a point")
+      ).toBeVisible({ timeout: 15_000 });
+      await expect(
+        visitor.getByRole("button", { name: "Next Question" })
+      ).toHaveCount(0);
+
+      // Again, the very next point placed must open the new-shape editor with
+      // Save and persist on the first attempt.
+      await placePointOnMap(0.52, 0.52);
+      await expect(visitor.getByRole("button", { name: /^Save$/ })).toBeVisible();
+      await visitor.locator('[name="FeatureName"]').fill("Point Spot 2");
+      await visitor.getByRole("button", { name: /^Save$/ }).click();
+      await expect(visitor.getByText("Point Spot 2")).toBeVisible();
+
+      await visitor.getByRole("button", { name: "Next Question" }).click();
+      await expect(
+        visitor.getByRole("heading", { name: "Thank You for Responding" })
+      ).toBeVisible({ timeout: 30_000 });
+
+      const client = new Client({ connectionString: databaseURL });
+      await client.connect();
+      try {
+        const res = await client.query(
+          `select sr.id, sr.data, count(sk.id)::int as sketch_count
+           from survey_responses sr
+           join surveys s on s.id = sr.survey_id
+           join projects p on p.id = s.project_id
+           left join sketches sk on sk.response_id = sr.id
+           where p.slug = $1 and s.name = $2
+           group by sr.id, sr.data`,
+          [slug, pointSurveyName]
+        );
+        expect(res.rowCount).toBe(1);
+        expect(res.rows[0].sketch_count).toBe(1);
+      } finally {
+        await client.end();
+      }
+    } finally {
+      await respondentSession.context.close();
+    }
+  });
 });
