@@ -570,6 +570,9 @@ export default function useMapboxGLDraw(
         ...commonModeOpts,
       });
       setState(DigitizingState.NO_SELECTION);
+      if (geometryType === SketchGeometryType.Point) {
+        setSelection(null);
+      }
     },
     selectFeature: (featureId: string) => {
       if (!handlerState.current.draw) {
@@ -649,6 +652,7 @@ export default function useMapboxGLDraw(
     if (handlerState.current.draw && manager) {
       const map = manager.map;
       setState(DigitizingState.CREATE);
+      setSelection(null);
       let getNextMode: (
         featureId: string,
         hasKinks?: boolean
@@ -771,6 +775,9 @@ export default function useMapboxGLDraw(
         featureIds: [],
         ...commonModeOpts,
       });
+      if (geometryType === SketchGeometryType.Point) {
+        setSelection(null);
+      }
     }
   }
 

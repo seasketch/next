@@ -87,6 +87,7 @@ import {
   shouldAdvanceFromDrawingIntro,
 } from "./maxPolygonSize";
 import { usePolygonTooLargePaint } from "./usePolygonTooLargePaint";
+import { hasSavedSpatialFeatures } from "../surveys/spatialValidation";
 
 export enum STAGES {
   DRAWING_INTRO,
@@ -95,6 +96,12 @@ export enum STAGES {
   MOBILE_DRAW_FIRST_SHAPE,
   MOBILE_EDIT_PROPERTIES,
   MOBILE_MAP_FEATURES,
+}
+
+function stageForFeatures(features?: Feature<any>[]): STAGES {
+  return features && features.length > 0
+    ? STAGES.LIST_SHAPES
+    : STAGES.DRAWING_INTRO;
 }
 
 /**
@@ -212,11 +219,15 @@ function MultiSpatialInputInner(
     (el) => el.typeId === "FeatureName"
   )?.id;
 
+  const hasShapes = hasSavedSpatialFeatures("MultiSpatialInput", props.value);
+
   const onChange = useCallback(
     (value: MultiSpatialInputValueType) => {
       props.onChange(
         value,
-        props.isRequired ? value.collection.features.length === 0 : false
+        props.isRequired
+          ? !hasSavedSpatialFeatures("MultiSpatialInput", value)
+          : false
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -278,18 +289,29 @@ function MultiSpatialInputInner(
         ) {
           // delete the entire shape
           const collection = removeFeatureFromValue(updatedFeature.id!);
+          setGeometryEditingState({ isNew: false });
           setFilteredCollection(collection);
-          props.onRequestStageChange(STAGES.LIST_SHAPES);
+          props.onRequestStageChange(stageForFeatures(collection.features));
         } else {
-          setCollection(props.value?.collection || EMPTY_FEATURE_COLLECTION);
-          props.onRequestStageChange(STAGES.LIST_SHAPES);
+          const existingCollection =
+            props.value?.collection || EMPTY_FEATURE_COLLECTION;
+          setCollection(existingCollection);
+          props.onRequestStageChange(
+            stageForFeatures(existingCollection.features)
+          );
           return;
         }
       } else {
         if (updatedFeature) {
           setDraftFeature(updatedFeature);
         }
-        if (!selection || geometryEditingState?.isNew) {
+        const isExistingFeature = Boolean(
+          updatedFeature?.id &&
+            props.value?.collection?.features?.some(
+              (f) => f.id === updatedFeature.id
+            )
+        );
+        if (!selection || geometryEditingState?.isNew || !isExistingFeature) {
           if (hasKinks && digitizingState !== DigitizingState.UNFINISHED) {
             // Timeout is to prevent an infinite loop. I guess because digitizingState is set late?
             setTimeout(() => {
@@ -336,8 +358,21 @@ function MultiSpatialInputInner(
           create(true);
         }, 50);
       } else {
+        const existingCollection =
+          props.value?.collection || EMPTY_FEATURE_COLLECTION;
+        setDraftFeature(null);
         setGeometryEditingState({ isNew: false });
-        props.onRequestStageChange(STAGES.LIST_SHAPES);
+        setFilteredCollection(existingCollection);
+        const nextStage = stageForFeatures(existingCollection.features);
+        props.onRequestStageChange(nextStage);
+        if (
+          nextStage === STAGES.DRAWING_INTRO &&
+          props.stage === STAGES.DRAWING_INTRO
+        ) {
+          setTimeout(() => {
+            create(true);
+          }, 50);
+        }
       }
     }
   );
@@ -376,7 +411,9 @@ function MultiSpatialInputInner(
         : undefined;
       if (!relatedFeature) {
         // probably cancelling a new feature
-        props.onRequestStageChange(STAGES.LIST_SHAPES);
+        props.onRequestStageChange(
+          stageForFeatures(props.value?.collection?.features)
+        );
         return;
       }
       alert(t("Please fill in required fields", { ns: "surveys" }));
@@ -402,7 +439,9 @@ function MultiSpatialInputInner(
     } else if (geometryEditingState?.isNew !== true) {
       if (!style.isSmall) {
         if (props.stage === STAGES.SHAPE_EDITOR) {
-          props.onRequestStageChange(STAGES.LIST_SHAPES);
+          props.onRequestStageChange(
+            stageForFeatures(props.value?.collection?.features)
+          );
         }
       }
       setState({
@@ -499,18 +538,22 @@ function MultiSpatialInputInner(
       }
       if (geometryEditingState?.isNew !== true) {
         // if (style.isSmall) {
-        props.onRequestStageChange(STAGES.LIST_SHAPES);
+        props.onRequestStageChange(
+          stageForFeatures(props.value?.collection?.features)
+        );
         // }
         return actions.clearSelection();
       }
       if (geometryEditingState?.isNew === true) {
         const feature = { ...geometryEditingState.feature! };
         feature.properties = localStateToFeatureProperties(state);
+        const existingCollection =
+          props.value?.collection || EMPTY_FEATURE_COLLECTION;
 
         onChange({
           collection: {
-            ...props.value!.collection,
-            features: [...props.value!.collection.features, feature],
+            ...existingCollection,
+            features: [...existingCollection.features, feature],
           },
         });
         props.onRequestStageChange(STAGES.LIST_SHAPES);
@@ -547,17 +590,13 @@ function MultiSpatialInputInner(
   }
 
   function removeFeatureFromValue(featureId: string | number) {
-    if (!props.value) {
-      throw new Error("props.value not set");
-    }
+    const baseCollection = props.value?.collection || EMPTY_FEATURE_COLLECTION;
     const collection = {
-      ...props.value.collection,
-      features: props.value.collection.features.filter(
-        (f) => f.id !== featureId
-      ),
+      ...baseCollection,
+      features: baseCollection.features.filter((f) => f.id !== featureId),
     };
     onChange({
-      ...props.value,
+      ...(props.value || {}),
       collection,
     });
     return collection;
@@ -837,20 +876,28 @@ function MultiSpatialInputInner(
                       }
                     />
                   )}
-                  <SurveyButton
-                    className="w-full sm:w-auto block"
-                    buttonClassName="w-full justify-center sm:w-auto text-base sm:text-sm"
-                    label={
-                      <span className="space-x-1 rtl:space-x-reverse flex">
-                        <span>
-                          <Trans ns="surveys">Next Question</Trans>
+                  {(!props.isRequired || hasShapes || props.editable) && (
+                    <SurveyButton
+                      className="w-full sm:w-auto block"
+                      buttonClassName="w-full justify-center sm:w-auto text-base sm:text-sm"
+                      disabled={
+                        props.isRequired && !hasShapes && !props.editable
+                      }
+                      label={
+                        <span className="space-x-1 rtl:space-x-reverse flex">
+                          <span>
+                            <Trans ns="surveys">Next Question</Trans>
+                          </span>
                         </span>
-                      </span>
-                    }
-                    onClick={() => {
-                      props.onRequestNext();
-                    }}
-                  />
+                      }
+                      onClick={() => {
+                        if (props.isRequired && !hasShapes) {
+                          return;
+                        }
+                        props.onRequestNext();
+                      }}
+                    />
+                  )}
                 </div>
               </>
             )}
@@ -931,16 +978,19 @@ function MultiSpatialInputInner(
                             featureId: undefined,
                             hasValidationErrors: false,
                           }));
-                          if (geometryEditingState.feature) {
-                            const collection = removeFeatureFromValue(
-                              geometryEditingState.feature.id!
-                            );
-                            setFilteredCollection(collection);
-                          }
+                          const collection = geometryEditingState.feature
+                            ? removeFeatureFromValue(
+                                geometryEditingState.feature.id!
+                              )
+                            : props.value?.collection ||
+                              EMPTY_FEATURE_COLLECTION;
+                          setDraftFeature(null);
                           setGeometryEditingState({ isNew: false });
-                          props.onRequestStageChange(STAGES.LIST_SHAPES);
+                          setFilteredCollection(collection);
                           actions.finishEditing();
-                          setFilteredCollection(props.value!.collection);
+                          props.onRequestStageChange(
+                            stageForFeatures(collection.features)
+                          );
                         }
                       }}
                     />
@@ -979,16 +1029,24 @@ function MultiSpatialInputInner(
                               })
                             )
                           ) {
+                            setState((prev) => ({
+                              ...prev,
+                              featureId: undefined,
+                              hasValidationErrors: false,
+                            }));
                             const collection = removeFeatureFromValue(
                               selection.id
                             );
-                            setFilteredCollection(collection);
+                            setDraftFeature(null);
                             if (geometryEditingState?.isNew) {
                               setGeometryEditingState({
                                 isNew: false,
                               });
                             }
-                            props.onRequestStageChange(STAGES.LIST_SHAPES);
+                            setFilteredCollection(collection);
+                            props.onRequestStageChange(
+                              stageForFeatures(collection.features)
+                            );
                           }
                         }}
                       />
@@ -1045,16 +1103,18 @@ function MultiSpatialInputInner(
                     <Button
                       label={t("Cancel", { ns: "surveys" })}
                       onClick={() => {
-                        if (geometryEditingState?.feature) {
-                          const collection = removeFeatureFromValue(
-                            geometryEditingState.feature.id!
-                          );
-                          setFilteredCollection(collection);
-                        }
+                        const collection = geometryEditingState?.feature
+                          ? removeFeatureFromValue(
+                              geometryEditingState.feature.id!
+                            )
+                          : props.value?.collection || EMPTY_FEATURE_COLLECTION;
+                        setDraftFeature(null);
                         setGeometryEditingState({ isNew: false });
-                        props.onRequestStageChange(STAGES.LIST_SHAPES);
+                        setFilteredCollection(collection);
                         actions.finishEditing();
-                        setFilteredCollection(props.value!.collection);
+                        props.onRequestStageChange(
+                          stageForFeatures(collection.features)
+                        );
                       }}
                       buttonClassName={
                         style.isSmall
@@ -1084,7 +1144,9 @@ function MultiSpatialInputInner(
                         className="pointer-events-auto"
                         label={<Trans ns="surveys">Back to List</Trans>}
                         onClick={() => {
-                          props.onRequestStageChange(STAGES.LIST_SHAPES);
+                          props.onRequestStageChange(
+                            stageForFeatures(props.value?.collection?.features)
+                          );
                         }}
                         buttonClassName={
                           style.isSmall
@@ -1142,15 +1204,28 @@ function MultiSpatialInputInner(
                       })
                     )
                   ) {
+                    setState((prev) => ({
+                      ...prev,
+                      featureId: undefined,
+                      hasValidationErrors: false,
+                    }));
                     const collection = removeFeatureFromValue(selection.id);
+                    setDraftFeature(null);
+                    if (geometryEditingState?.isNew) {
+                      setGeometryEditingState({ isNew: false });
+                    }
                     setFilteredCollection(collection);
                     if (props.stage === STAGES.MOBILE_DRAW_FIRST_SHAPE) {
                       create(true);
                     } else {
-                      if (geometryEditingState?.isNew) {
-                        setGeometryEditingState({ isNew: false });
+                      const nextStage = stageForFeatures(collection.features);
+                      props.onRequestStageChange(nextStage);
+                      if (
+                        nextStage === STAGES.DRAWING_INTRO &&
+                        props.stage === STAGES.DRAWING_INTRO
+                      ) {
+                        create(true);
                       }
-                      props.onRequestStageChange(STAGES.LIST_SHAPES);
                     }
                   }
                 }}
@@ -1368,7 +1443,7 @@ MultiSpatialInput.hideNav = (
 };
 
 MultiSpatialInput.getInitialStage = (value, componentSettings) => {
-  return value?.collection?.features?.length > 0
+  return hasSavedSpatialFeatures("MultiSpatialInput", value)
     ? STAGES.LIST_SHAPES
     : STAGES.DRAWING_INTRO;
 };

@@ -129,12 +129,13 @@ export default function SectorNavigation(props: SectorNavigationProps) {
             label={<Trans ns="surveys">Next sector</Trans>}
           />
         )}
-        {!nextSector && (
-          <SurveyButton
-            onClick={props.onRequestNext}
-            label={t("Next Question")}
-          />
-        )}
+        {!nextSector &&
+          (!props.isRequired || (props.value?.sectors?.length || 0) > 0) && (
+            <SurveyButton
+              onClick={props.onRequestNext}
+              label={t("Next Question")}
+            />
+          )}
         <button
           className="underline"
           onClick={() => {
