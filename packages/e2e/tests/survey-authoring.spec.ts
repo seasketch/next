@@ -743,4 +743,161 @@ test.describe("survey authoring @admin @surveys", () => {
       await fisher.context.close();
     }
   });
+
+  test("a required Multiple Locations question cannot be skipped after canceling a drawn shape", async ({
+    page,
+    request,
+    browser,
+  }) => {
+    test.setTimeout(300_000);
+    const slug = projectSlug("mloc");
+    created.push(slug);
+    const locationsSurveyName = "Required Locations Survey";
+    await createSurvey(
+      page,
+      request,
+      slug,
+      "Required Locations Builder",
+      locationsSurveyName
+    );
+    await deleteElement(page, /Informed Consent/);
+    await removeStarterQuestion(page);
+
+    await addElement(page, "Multiple Locations");
+    await expect(
+      page.getByText("Where have you seen this species?").first()
+    ).toBeVisible();
+    await toggleSetting(page, "Required");
+
+    const surveyUrl = await publishSurvey(page, slug, locationsSurveyName);
+    const respondentSession = await openSurvey(browser, surveyUrl);
+    try {
+      const visitor = respondentSession.page;
+      await expect(
+        visitor.getByText("Where have you seen this species?")
+      ).toBeVisible();
+      await expect(visitor.getByTitle("Next Question")).toHaveClass(
+        /pointer-events-none/
+      );
+      await expect(
+        visitor.getByRole("button", { name: "Skip Question" })
+      ).toHaveCount(0);
+
+      await expect(
+        visitor.locator(".mapboxgl-map[data-map-loaded='true']")
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(
+        visitor.getByText("Click on the map to start a polygon")
+      ).toBeVisible({ timeout: 30_000 });
+
+      const drawPolygonOnMap = async () => {
+        await expect(
+          visitor.locator(".mapboxgl-map[data-map-loaded='true']")
+        ).toBeVisible({ timeout: 30_000 });
+        const maps = visitor.locator("canvas.mapboxgl-canvas");
+        const box = await maps.first().boundingBox();
+        if (!box) {
+          throw new Error("Survey map has no bounding box");
+        }
+        const ring: Array<[number, number]> = [
+          [0.44, 0.44],
+          [0.44, 0.56],
+          [0.56, 0.56],
+          [0.56, 0.44],
+          [0.44, 0.44],
+        ];
+        for (const [fx, fy] of ring) {
+          await visitor.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+          await visitor.waitForTimeout(150);
+        }
+      };
+
+      // Draw a shape, then cancel to delete it: should return to drawing intro
+      // rather than an empty shape list with an active Next Question button.
+      await drawPolygonOnMap();
+      await expect(visitor.getByRole("button", { name: /^Cancel$/ })).toBeVisible();
+      await visitor.getByRole("button", { name: /^Cancel$/ }).click();
+      await visitor.getByRole("button", { name: /^OK$/ }).click();
+
+      await expect(
+        visitor.getByText("Where have you seen this species?")
+      ).toBeVisible();
+      await expect(
+        visitor.getByText("Click on the map to start a polygon")
+      ).toBeVisible({ timeout: 15_000 });
+      await expect(
+        visitor.getByRole("button", { name: "Next Question" })
+      ).toHaveCount(0);
+      await expect(visitor.getByTitle("Next Question")).toHaveClass(
+        /pointer-events-none/
+      );
+
+      // Even navigating directly to SaveScreen should redirect back to the
+      // incomplete required spatial question instead of submitting empty data.
+      await visitor.goto(`${surveyUrl}/2/`);
+      await expect(visitor).toHaveURL(/\/1\/?$/);
+      await expect(
+        visitor.getByText("Where have you seen this species?")
+      ).toBeVisible();
+      await expect(
+        visitor.getByText("Click on the map to start a polygon")
+      ).toBeVisible({ timeout: 15_000 });
+
+      // Draw and save a shape, then delete that last saved shape: should also
+      // return to drawing intro and disable advancing until a shape is saved.
+      await drawPolygonOnMap();
+      await expect(visitor.getByRole("button", { name: /^Save$/ })).toBeVisible();
+      await visitor.locator('[name="FeatureName"]').fill("Reef Spot 1");
+      await visitor.getByRole("button", { name: /^Save$/ }).click();
+      await expect(visitor.getByText("Reef Spot 1")).toBeVisible();
+
+      await visitor.getByRole("button", { name: "Reef Spot 1" }).click();
+      const doneEditing = visitor.getByRole("button", { name: "Done Editing" });
+      await expect(doneEditing).toBeVisible();
+      await doneEditing.locator("../..").getByRole("button").first().click();
+      await visitor.getByRole("button", { name: /^OK$/ }).click();
+      await expect(
+        visitor.getByText("Click on the map to start a polygon")
+      ).toBeVisible({ timeout: 15_000 });
+      await expect(
+        visitor.getByRole("button", { name: "Next Question" })
+      ).toHaveCount(0);
+      await expect(visitor.getByTitle("Next Question")).toHaveClass(
+        /pointer-events-none/
+      );
+
+      // Draw and save a shape, then advance and confirm it persists in Postgres.
+      await drawPolygonOnMap();
+      await expect(visitor.getByRole("button", { name: /^Save$/ })).toBeVisible();
+      await visitor.locator('[name="FeatureName"]').fill("Reef Spot 2");
+      await visitor.getByRole("button", { name: /^Save$/ }).click();
+
+      await expect(visitor.getByText("Reef Spot 2")).toBeVisible();
+      await visitor.getByRole("button", { name: "Next Question" }).click();
+      await expect(
+        visitor.getByRole("heading", { name: "Thank You for Responding" })
+      ).toBeVisible({ timeout: 30_000 });
+
+      const client = new Client({ connectionString: databaseURL });
+      await client.connect();
+      try {
+        const res = await client.query(
+          `select sr.id, sr.data, count(sk.id)::int as sketch_count
+           from survey_responses sr
+           join surveys s on s.id = sr.survey_id
+           join projects p on p.id = s.project_id
+           left join sketches sk on sk.response_id = sr.id
+           where p.slug = $1 and s.name = $2
+           group by sr.id, sr.data`,
+          [slug, locationsSurveyName]
+        );
+        expect(res.rowCount).toBe(1);
+        expect(res.rows[0].sketch_count).toBe(1);
+      } finally {
+        await client.end();
+      }
+    } finally {
+      await respondentSession.context.close();
+    }
+  });
 });

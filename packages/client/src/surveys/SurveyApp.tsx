@@ -25,6 +25,12 @@ import {
 import { sortFormElements } from "../formElements/sortFormElements";
 import { components } from "../formElements";
 import { getSurveyPagingState } from "./paging";
+import {
+  canAdvanceFormElement,
+  extractSurveyAnswers,
+  findFirstIncompleteRequiredSpatialElement,
+  SurveyFormElementState,
+} from "./spatialValidation";
 import { Title, Meta } from "react-head";
 import { useLocalForage } from "../useLocalForage";
 import useMobileDeviceDetector from "./useMobileDeviceDetector";
@@ -50,12 +56,7 @@ import {
 
 require("./surveys.css");
 
-interface FormElementState {
-  touched?: boolean;
-  value: any;
-  errors: boolean;
-  submissionAttempted?: boolean;
-}
+type FormElementState = SurveyFormElementState;
 
 /**
  * Coordinates the rendering of FormElements, collection of user data, maintenance of response state,
@@ -129,15 +130,10 @@ function SurveyApp() {
    * @returns boolean
    */
   function canAdvance() {
-    if (!formElement.current) {
-      return false;
-    }
-    const state = responseState[formElement.current.id];
-    if (formElement.current.isRequired) {
-      return state?.value !== undefined && !state?.errors;
-    } else {
-      return !state?.errors;
-    }
+    return canAdvanceFormElement(
+      formElement.current,
+      formElement.current ? responseState[formElement.current.id] : undefined
+    );
   }
 
   let index = 0;
@@ -188,24 +184,7 @@ function SurveyApp() {
         index,
         elements,
         data.survey.form.logicRules || [],
-        Object.keys(responseState).reduce((answers, id) => {
-          if (
-            id !== "facilitated" &&
-            id !== "submitted" &&
-            id !== "groupResponse" &&
-            id !== "groupParticipantCount"
-          ) {
-            const n = parseInt(id);
-            if (
-              !isNaN(n) &&
-              n in responseState &&
-              (responseState[n].value || responseState[n].value === false)
-            ) {
-              answers[n] = responseState[n].value;
-            }
-          }
-          return answers;
-        }, {} as { [formElementId: number]: any })
+        extractSurveyAnswers(responseState)
       );
     } else {
       return null;
@@ -213,11 +192,11 @@ function SurveyApp() {
   }, [index, data?.survey?.form?.logicRules, elements, responseState]);
   const [autoAdvance, setAutoAdvance] = useState(false);
 
-  async function handleAdvance(e?: any) {
+  async function handleAdvance() {
     updateState(formElement.current!, {
       submissionAttempted: true,
     });
-    if (canAdvance() || e?.force) {
+    if (canAdvance()) {
       if (pagingState?.isLastQuestion) {
         setFormElement((prev) => ({ ...prev, exiting: prev.current }));
         window.scrollTo(0, 0);
@@ -244,7 +223,7 @@ function SurveyApp() {
 
   useEffect(() => {
     if (pagingState && autoAdvance) {
-      handleAdvance(pagingState);
+      handleAdvance();
       setAutoAdvance(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -262,6 +241,28 @@ function SurveyApp() {
   useEffect(() => {
     if (surveyId && elements.length && hasRestoredState) {
       const el = elements[parseInt(position)];
+      if (!el) {
+        return;
+      }
+      if (el.typeId === "SaveScreen" && !responseState.submitted) {
+        const incompleteSpatial = findFirstIncompleteRequiredSpatialElement(
+          elements,
+          data?.survey?.form?.logicRules || [],
+          responseState
+        );
+        if (incompleteSpatial) {
+          const targetIndex = elements.indexOf(incompleteSpatial);
+          if (targetIndex !== -1) {
+            history.replace(
+              // eslint-disable-next-line i18next/no-literal-string
+              `/${slug}/surveys/${surveyId}/${targetIndex}/${
+                practice ? "practice" : ""
+              }`
+            );
+            return;
+          }
+        }
+      }
       let stage = 0;
       if (components[el.typeId].getInitialStage) {
         stage = components[el.typeId].getInitialStage!(
@@ -390,24 +391,7 @@ function SurveyApp() {
       index,
       elements,
       data.survey.form.logicRules || [],
-      Object.keys(responseState).reduce((answers, id) => {
-        if (
-          id !== "facilitated" &&
-          id !== "submitted" &&
-          id !== "groupResponse" &&
-          id !== "groupParticipantCount"
-        ) {
-          const n = parseInt(id);
-          if (
-            !isNaN(n) &&
-            n in responseState &&
-            (responseState[n].value || responseState[n].value === false)
-          ) {
-            answers[n] = responseState[n].value;
-          }
-        }
-        return answers;
-      }, {} as { [formElementId: number]: any })
+      extractSurveyAnswers(responseState)
     );
 
     const state = responseState[formElement.current.id];
@@ -777,7 +761,7 @@ function SurveyApp() {
                         onSubmit={handleAdvance}
                         editable={false}
                         value={state?.value}
-                        onRequestNext={() => handleAdvance({ force: true })}
+                        onRequestNext={handleAdvance}
                         onRequestPrevious={() => {
                           setBackwards(true);
                           const url = `/${slug}/surveys/${surveyId}/${pagingState.sortedFormElements.indexOf(
