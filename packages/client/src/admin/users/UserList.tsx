@@ -17,10 +17,6 @@ import { downloadCsv, usersExportFilename, usersToCsv } from "./exportCsv";
 import Fuse from "fuse.js";
 import { useHotkeys } from "react-hotkeys-hook";
 import ListSearchInput from "./ListSearchInput";
-import {
-  displayedParticipantName,
-  duplicateDisplayedNames,
-} from "./accountIdentity";
 
 interface UserListProps {
   users: UserListDetailsFragment[];
@@ -102,10 +98,6 @@ export default function UserList(props: UserListProps) {
   const displayed = searchResults
     ? searchResults.map((result) => result.item)
     : participants;
-  const duplicateNames = useMemo(
-    () => duplicateDisplayedNames(displayed),
-    [displayed]
-  );
 
   const Row = useCallback(
     ({ index, style }: { index: number; style: any }) => {
@@ -131,9 +123,6 @@ export default function UserList(props: UserListProps) {
             isAdmin={!!user.isAdmin}
             canonicalEmail={user.canonicalEmail!}
             authProvider={user.authProvider}
-            nameIsDuplicated={duplicateNames.has(
-              displayedParticipantName(user)
-            )}
             groups={(user.groups || []).map((g) => g.name!)}
             onClick={() => setOpenModalUserId(user.id)}
             isBanned={user.bannedFromForums || false}
@@ -145,7 +134,7 @@ export default function UserList(props: UserListProps) {
         );
       }
     },
-    [displayed, duplicateNames, searchResults]
+    [displayed, searchResults]
   );
 
   const { prompt, confirmDelete } = useDialog();
