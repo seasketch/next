@@ -25,14 +25,14 @@ export default function AccountIdentity({
   const providerName = authProviderLabel(authProvider);
 
   return (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
-      <span className="truncate text-sm xl:text-base">
+    <span className="flex w-full min-w-0 items-center gap-1.5">
+      <span className="min-w-0 truncate text-sm xl:text-base">
         <HighlightedText text={displayName} match={match} />
       </span>
       <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild>
           <span
-            className="inline-flex flex-none items-center gap-1 rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs font-medium text-gray-600"
+            className="ml-auto inline-flex flex-none items-center gap-1 rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs font-medium text-gray-600"
             onMouseEnter={() => setOpen(true)}
             onMouseLeave={() => setOpen(false)}
             onFocus={() => setOpen(true)}
@@ -53,7 +53,7 @@ export default function AccountIdentity({
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content
-            side="right"
+            side="left"
             align="center"
             sideOffset={8}
             collisionPadding={8}
