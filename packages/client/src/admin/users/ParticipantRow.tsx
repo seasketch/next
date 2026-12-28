@@ -10,7 +10,7 @@ import {
 } from "@heroicons/react/outline";
 import Fuse from "fuse.js";
 import ProfilePhoto from "./ProfilePhoto";
-import HighlightedText from "./HighlightedText";
+import AccountIdentity from "./AccountIdentity";
 import { UserListDetailsFragment } from "../../generated/graphql";
 
 export default function ParticipantRow({
@@ -18,6 +18,8 @@ export default function ParticipantRow({
   fullname,
   email,
   canonicalEmail,
+  authProvider,
+  nameIsDuplicated,
   groups,
   isAdmin,
   style,
@@ -34,6 +36,8 @@ export default function ParticipantRow({
   fullname?: string;
   email?: string;
   canonicalEmail: string;
+  authProvider?: string | null;
+  nameIsDuplicated?: boolean;
   groups: string[];
   isAdmin: boolean;
   style?: React.CSSProperties;
@@ -46,6 +50,12 @@ export default function ParticipantRow({
   approved?: boolean;
   matches?: Fuse.FuseResult<UserListDetailsFragment>;
 }) {
+  const displayName = fullname || email || canonicalEmail;
+  const nameMatch = fullname
+    ? matches?.matches?.find((m) => m.key === "profile.fullname")
+    : email
+    ? matches?.matches?.find((m) => m.key === "profile.email")
+    : matches?.matches?.find((m) => m.key === "canonicalEmail");
   return (
     <button
       className={`${
@@ -69,19 +79,13 @@ export default function ParticipantRow({
           picture={picture}
         />
       </div>
-      <span
-        className="truncate text-sm xl:text-base flex-grow"
-        style={{ lineHeight: "1.5rem" }}
-      >
-        <HighlightedText
-          text={fullname || email || canonicalEmail}
-          match={
-            fullname
-              ? matches?.matches?.find((m) => m.key === "profile.fullname")
-              : email
-              ? matches?.matches?.find((m) => m.key === "profile.email")
-              : matches?.matches?.find((m) => m.key === "canonicalEmail")
-          }
+      <span className="min-w-0 flex-grow">
+        <AccountIdentity
+          displayName={displayName}
+          canonicalEmail={canonicalEmail}
+          authProvider={authProvider}
+          nameIsDuplicated={Boolean(nameIsDuplicated)}
+          match={nameMatch}
         />
       </span>
       <GroupList

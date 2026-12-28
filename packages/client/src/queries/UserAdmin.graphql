@@ -75,6 +75,7 @@ fragment UserListDetails on User {
   id
   isAdmin
   canonicalEmail
+  authProvider
   bannedFromForums
   groups {
     name

@@ -31078,6 +31078,35 @@ CREATE FUNCTION public.users_approved_or_denied_on(u public.users, project_id in
 
 
 --
+-- Name: users_auth_provider(public.users); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.users_auth_provider(u public.users) RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+  SELECT CASE
+    WHEN session_is_superuser()
+      OR EXISTS (
+        SELECT 1
+        FROM project_participants
+        WHERE project_participants.user_id = u.id
+          AND session_is_admin(project_participants.project_id)
+      )
+    THEN NULLIF(split_part(u.sub, '|', 1), '')
+    ELSE NULL
+  END;
+$$;
+
+
+--
+-- Name: FUNCTION users_auth_provider(u public.users); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.users_auth_provider(u public.users) IS 'Auth0 identity-provider prefix for this account, such as google-oauth2 or auth0. Visible to project admins of projects the user has joined.';
+
+
+--
 -- Name: users_banned_from_forums(public.users); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -50939,6 +50968,15 @@ GRANT ALL ON FUNCTION public.users_approved_by(u public.users, project_id intege
 
 REVOKE ALL ON FUNCTION public.users_approved_or_denied_on(u public.users, project_id integer) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.users_approved_or_denied_on(u public.users, project_id integer) TO seasketch_user;
+
+
+--
+-- Name: FUNCTION users_auth_provider(u public.users); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.users_auth_provider(u public.users) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.users_auth_provider(u public.users) TO seasketch_user;
+GRANT ALL ON FUNCTION public.users_auth_provider(u public.users) TO seasketch_superuser;
 
 
 --

@@ -534,6 +534,40 @@ describe("User session privileges", () => {
       }
     );
   });
+  test("users_auth_provider is visible to project admins and hidden from other participants", async () => {
+    await pool.transaction(async (conn) => {
+      const adminId = await createUser(conn);
+      const googleEmail = "google-user@example.com";
+      const googleId = await conn.oneFirst(
+        sql`select get_or_create_user_by_sub(${"google-oauth2|abc123"}, ${googleEmail})`
+      );
+      const passwordEmail = "password-user@example.com";
+      const passwordId = await conn.oneFirst(
+        sql`select get_or_create_user_by_sub(${"auth0|def456"}, ${passwordEmail})`
+      );
+      const projectId = await createProject(conn, adminId, "public");
+      await addParticipant(conn, googleId as number, projectId, false);
+      await addParticipant(conn, passwordId as number, projectId, false);
+
+      await createSession(conn, adminId, true, false, projectId);
+      const googleProvider = await conn.oneFirst(
+        sql`select users_auth_provider(users.*) from users where id = ${googleId}`
+      );
+      const passwordProvider = await conn.oneFirst(
+        sql`select users_auth_provider(users.*) from users where id = ${passwordId}`
+      );
+      expect(googleProvider).toBe("google-oauth2");
+      expect(passwordProvider).toBe("auth0");
+
+      await createSession(conn, googleId as number, true, false, projectId);
+      const hidden = await conn.oneFirst(
+        sql`select users_auth_provider(users.*) from users where id = ${passwordId}`
+      );
+      expect(hidden).toBe(null);
+      await conn.any(sql`ROLLBACK`);
+    });
+  });
+
   test("projects_session_has_privileged_access indicates if the user is an admin or belongs to groups in the current project", async () => {
     await projectTransaction(
       pool,
