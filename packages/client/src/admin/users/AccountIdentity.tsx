@@ -33,31 +33,30 @@ export default function AccountIdentity({
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <span
-          className="inline-flex items-center min-w-0 max-w-full gap-1.5"
+          className="inline-flex h-6 items-center min-w-0 max-w-full gap-1.5"
           onMouseEnter={() => setOpen(true)}
           onMouseLeave={() => setOpen(false)}
           onFocus={() => setOpen(true)}
           onBlur={() => setOpen(false)}
         >
-          <span
-            className="truncate text-sm xl:text-base"
-            style={{ lineHeight: "1.5rem" }}
-          >
+          <span className="truncate text-sm leading-6 xl:text-base">
             <HighlightedText text={displayName} match={match} />
           </span>
           {showPill && (
-            <span className="inline-flex items-center flex-none rounded-full border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-[11px] font-medium leading-none text-gray-600">
+            <span className="inline-flex h-5 flex-none items-center gap-1 rounded-full border border-gray-200 bg-gray-50 px-1.5 text-[11px] font-medium leading-none text-gray-600">
               <LockClosedIcon
-                className="mr-1 h-3 w-3 text-gray-500"
+                className="block h-3 w-3 shrink-0 text-gray-500"
                 aria-hidden
               />
-              {oauth ? (
-                // Brand names such as Google are not translated.
-                // eslint-disable-next-line i18next/no-literal-string
-                providerName
-              ) : (
-                <Trans ns="admin">email</Trans>
-              )}
+              <span className="leading-none">
+                {oauth ? (
+                  // Provider labels such as google are not translated.
+                  // eslint-disable-next-line i18next/no-literal-string
+                  providerName
+                ) : (
+                  <Trans ns="admin">email</Trans>
+                )}
+              </span>
             </span>
           )}
         </span>

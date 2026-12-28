@@ -79,7 +79,7 @@ export default function ParticipantRow({
           picture={picture}
         />
       </div>
-      <span className="min-w-0 flex-grow">
+      <span className="flex min-w-0 flex-grow items-center">
         <AccountIdentity
           displayName={displayName}
           canonicalEmail={canonicalEmail}
