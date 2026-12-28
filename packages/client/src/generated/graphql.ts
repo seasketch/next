@@ -18733,6 +18733,8 @@ export type User = Node & {
   apiKeysByCreatedByConnection: ApiKeysConnection;
   approvedBy?: Maybe<User>;
   approvedOrDeniedOn?: Maybe<Scalars['Datetime']>;
+  /** Auth0 identity-provider prefix for this account, such as google-oauth2 or auth0. Visible to project admins of projects the user has joined. */
+  authProvider?: Maybe<Scalars['String']>;
   /** Whether the user has been banned from the forums. Use `disableForumPosting()` and `enableForumPosting()` mutations to modify this state. Accessible only to admins. */
   bannedFromForums?: Maybe<Scalars['Boolean']>;
   /** Only visible to admins of projects a user has joined. Can be used for identification purposes since users will not gain any access control privileges until this email has been confirmed. */
@@ -26970,7 +26972,7 @@ export type GroupMembersQuery = (
 
 export type UserListDetailsFragment = (
   { __typename?: 'User' }
-  & Pick<User, 'id' | 'isAdmin' | 'canonicalEmail' | 'bannedFromForums' | 'needsAccessRequestApproval' | 'approvedOrDeniedOn' | 'onboarded'>
+  & Pick<User, 'id' | 'isAdmin' | 'canonicalEmail' | 'authProvider' | 'bannedFromForums' | 'needsAccessRequestApproval' | 'approvedOrDeniedOn' | 'onboarded'>
   & { groups?: Maybe<Array<(
     { __typename?: 'Group' }
     & Pick<Group, 'name' | 'id'>
@@ -29695,6 +29697,7 @@ export const UserListDetailsFragmentDoc = gql`
   id
   isAdmin
   canonicalEmail
+  authProvider
   bannedFromForums
   groups {
     name

@@ -21071,6 +21071,11 @@ type User implements Node {
   approvedOrDeniedOn(projectId: Int): Datetime
 
   """
+  Auth0 identity-provider prefix for this account, such as google-oauth2 or auth0. Visible to project admins of projects the user has joined.
+  """
+  authProvider: String
+
+  """
   Whether the user has been banned from the forums. Use `disableForumPosting()` and `enableForumPosting()` mutations to modify this state. Accessible only to admins.
   """
   bannedFromForums: Boolean
