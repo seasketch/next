@@ -24,6 +24,11 @@ WORKDIR /usr/src/app/next/packages/api
 RUN npm install -g \
   graphile-migrate@"$(node -p "require('./package.json').devDependencies['graphile-migrate']")" \
   dotenv@"$(node -p "require('./package.json').devDependencies['dotenv']")" \
+  pg@"$(node -p "require('./package.json').dependencies['pg']")" \
+  commander@"$(node -p "require('./package.json').dependencies['commander']")" \
+  @clack/prompts@"$(node -p "require('./package.json').dependencies['@clack/prompts']")" \
+  cli-table3@"$(node -p "require('./package.json').dependencies['cli-table3']")" \
+  picocolors@"$(node -p "require('./package.json').dependencies['picocolors']")" \
   --no-audit --no-fund
 # Fetch the current AWS RDS trust bundle so pg clients can verify TLS.
 RUN wget "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem" -O /root/rds-global-bundle.pem

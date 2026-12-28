@@ -40,7 +40,8 @@
     "dev": "nodemon",
     "tiles-acl:backfill": "bash ./scripts/enqueueTilesAclBackfill.sh",
     "overlay-engine:token": "bash ./scripts/enqueueOverlayEngineTokenRefresh.sh",
-    "overlay-engine:token:show": "bash ./scripts/showOverlayEngineAccessToken.sh"
+    "overlay-engine:token:show": "bash ./scripts/showOverlayEngineAccessToken.sh",
+    "users:consolidate": "node ./scripts/consolidate-users.js"
   },
   "bugs": {
     "url": "https://github.com/seasketch/next/issues"
@@ -58,6 +59,7 @@
     "@aws-sdk/client-s3": "^3.1151.0",
     "@aws-sdk/client-sqs": "^3.1151.0",
     "@aws-sdk/s3-request-presigner": "^3.1151.0",
+    "@clack/prompts": "^1.9.1",
     "@graphile/pg-pubsub": "4.14.1",
     "@mapbox/mapbox-gl-style-spec": "^14.3.0",
     "@mapbox/tilebelt": "^1.0.2",
@@ -98,8 +100,10 @@
     "blurhash": "^2.0.5",
     "bottleneck": "^2.19.5",
     "bytes": "^3.1.0",
+    "cli-table3": "^0.6.5",
     "cloudflare-images": "^1.2.1",
     "colord": "^2.9.3",
+    "commander": "^14.0.3",
     "cors": "^2.8.5",
     "d3-scale-chromatic": "2.0.0",
     "dataloader": "^2.1.0",
@@ -130,6 +134,7 @@
     "pg-format": "^1.0.4",
     "pg-mem": "^1.9.9",
     "pgmock2": "^2.0.6",
+    "picocolors": "^1.1.1",
     "piscina": "^5.1.1",
     "pluralize": "^8.0.0",
     "pmtiles": "^4.3.0",
