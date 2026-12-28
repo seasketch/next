@@ -19,7 +19,6 @@ export default function ParticipantRow({
   email,
   canonicalEmail,
   authProvider,
-  nameIsDuplicated,
   groups,
   isAdmin,
   style,
@@ -37,7 +36,6 @@ export default function ParticipantRow({
   email?: string;
   canonicalEmail: string;
   authProvider?: string | null;
-  nameIsDuplicated?: boolean;
   groups: string[];
   isAdmin: boolean;
   style?: React.CSSProperties;
@@ -84,7 +82,6 @@ export default function ParticipantRow({
           displayName={displayName}
           canonicalEmail={canonicalEmail}
           authProvider={authProvider}
-          nameIsDuplicated={Boolean(nameIsDuplicated)}
           match={nameMatch}
         />
       </span>
