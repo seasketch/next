@@ -5,6 +5,7 @@
 @import "./formElements/SAPRange.css";
 @import "./admin/data/styleEditor/layer-editor.css";
 @import "./dataLayers/sidebar-popup.css";
+@import "./dataLayers/map-popup.css";
 @import "./admin/data/GLStyleEditor/RadixDropdown.css";
 @import "./surveys/surveys.css";
 @import "./admin/data/arcgis/Accordion.css";
@@ -66,9 +67,12 @@ code {
 
 .mapboxgl-popup-close-button:focus {
   border: none;
-  outline: none;
   font-size: 1.25rem;
   font-weight: bold;
+}
+
+.mapboxgl-popup-close-button:focus:not(:focus-visible) {
+  outline: none;
 }
 
 /* .ZIndexEditor .rst__collapseButton {

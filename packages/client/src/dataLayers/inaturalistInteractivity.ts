@@ -149,10 +149,12 @@ export async function renderInaturalistPopup(
     header.style.lineHeight = "1.2";
     header.style.fontWeight = "600";
     header.style.marginBottom = "6px";
+    header.style.paddingRight = "4px";
     parent.appendChild(header);
   };
 
   if (dataset === "grid") {
+    container.className = "inat-grid-popup";
     container.style.backgroundColor = "#ff6600";
     container.style.color = "#ffffff";
     container.style.padding = "12px 16px";
@@ -355,7 +357,8 @@ export async function renderInaturalistPopup(
   const popup = new Popup({
     closeButton: true,
     closeOnClick: true,
-    className: "!max-w-128",
+    className: "SeaSketchPopup !max-w-128",
+    maxWidth: "24rem",
   })
     .setLngLat(lngLat)
     .setDOMContent(container)

@@ -57,6 +57,50 @@ const PopupNumberFormatter = Intl.NumberFormat(undefined, {
   maximumFractionDigits: 2,
 });
 
+const DATA_LAYER_POPUP_OPTIONS = {
+  closeOnClick: true,
+  closeButton: true,
+  className: "SeaSketchPopup",
+  maxWidth: "20rem",
+};
+
+function renderAllPropertiesPopupHtml(
+  layerLabel: string | undefined,
+  properties: { [key: string]: unknown } | null | undefined
+) {
+  const rows = Object.keys(properties || {})
+    .map((key) => {
+      const value = (properties || {})[key];
+      const isNumber = typeof value === "number";
+      const strValue = isNumber
+        ? PopupNumberFormatter.format(value)
+        : value == null
+        ? ""
+        : String(value);
+      return `
+        <div class="seasketch-popup-row">
+          <div class="seasketch-popup-key">${key}</div>
+          <div class="seasketch-popup-value${
+            isNumber ? " seasketch-popup-value-number" : ""
+          }">${strValue}</div>
+        </div>`;
+    })
+    .join("\n");
+
+  return `
+    <div class="seasketch-popup-body">
+      ${
+        layerLabel
+          ? `<h3 class="seasketch-popup-title">${layerLabel}</h3>`
+          : ""
+      }
+      <div class="seasketch-popup-rows zebra-stripe-child-div">
+        ${rows}
+      </div>
+    </div>
+  `;
+}
+
 type InteractiveRasterLayer = {
   layer: DataLayerDetailsFragment;
   source: DataSourceDetailsFragment;
@@ -727,7 +771,7 @@ export default class LayerInteractivityManager extends EventEmitter {
               this.tocIdOfLayer(rasterHit.layer.layer)
             );
           this.setActivePopup(
-            new Popup({ closeOnClick: true, closeButton: true })
+            new Popup(DATA_LAYER_POPUP_OPTIONS)
               .setLngLat([e.lngLat.lng, e.lngLat.lat])
               .setDOMContent(element)
               .addTo(this.map!),
@@ -782,7 +826,7 @@ export default class LayerInteractivityManager extends EventEmitter {
               top
             );
           this.setActivePopup(
-            new Popup({ closeOnClick: true, closeButton: true })
+            new Popup(DATA_LAYER_POPUP_OPTIONS)
               .setLngLat([e.lngLat.lng, e.lngLat.lat])
               .setDOMContent(element)
               .addTo(this.map!),
@@ -813,39 +857,9 @@ export default class LayerInteractivityManager extends EventEmitter {
         const lyr = this.layers[top.layer.id];
         // @ts-ignore
         const layerLabel = (this.tocItemLabels || {})[lyr?.tocId]?.label;
-        const allPropsContent = Mustache.render(
-                `
-              <div class="">
-              ${
-                layerLabel
-                  ? `<h3 class="font-medium p-1">${layerLabel}</h3>`
-                  : ""
-              }
-              <div class="zebra-stripe-child-div max-h-72 overflow-y-auto">
-              ${Object.keys(top.properties || {})
-                .map((key) => {
-                  const value = (top.properties || {})[key];
-                  const isNumber = typeof value === "number";
-                  const strValue = isNumber
-                    ? PopupNumberFormatter.format(value)
-                    : value.toString();
-                  return `
-                      <div class="flex space-x-3 px-1 py-0.5">
-                        <div class="flex-1 truncate">${key}</div>
-                        <div class="truncate ${
-                          isNumber ? "font-mono" : ""
-                        }">${strValue}
-                        </div>
-                      </div>`;
-                })
-                .join("\n")}
-                </div>
-              </div>
-            `,
-          {
-            ...mustacheHelpers,
-            properties: top.properties,
-          }
+        const allPropsContent = renderAllPropertiesPopupHtml(
+          layerLabel,
+          top.properties
         );
         const { element, footerTarget } = this.popupContentWithDataTablesFooter(
           allPropsContent,
@@ -853,7 +867,7 @@ export default class LayerInteractivityManager extends EventEmitter {
           top
         );
         this.setActivePopup(
-          new Popup({ closeOnClick: true, closeButton: true })
+          new Popup(DATA_LAYER_POPUP_OPTIONS)
             .setLngLat([e.lngLat.lng, e.lngLat.lat])
             .setDOMContent(element)
             .addTo(this.map!),
@@ -1041,49 +1055,14 @@ export default class LayerInteractivityManager extends EventEmitter {
 
             const properties = sublayerData[0]?.attributes || {};
             this.setActivePopup(
-              new Popup({ closeOnClick: true, closeButton: true })
+              new Popup(DATA_LAYER_POPUP_OPTIONS)
                 .setLngLat(position)
-                .setHTML(
-                  Mustache.render(
-                    `
-                  ${
-                    layerLabel
-                      ? `<h3 class="font-medium p-1">${layerLabel}</h3>`
-                      : ""
-                  }    
-              <div class="">
-              <div class="zebra-stripe-child-div max-h-72 overflow-y-auto">
-              ${Object.keys(properties)
-                .map((key) => {
-                  const value = properties[key];
-                  const isNumber = typeof value === "number";
-                  const strValue = isNumber
-                    ? PopupNumberFormatter.format(value)
-                    : value.toString();
-                  return `
-                      <div class="flex space-x-3 px-1 py-0.5">
-                        <div class="flex-1 truncate">${key}</div>
-                        <div class="truncate ${
-                          isNumber ? "font-mono" : ""
-                        }">${strValue}
-                        </div>
-                      </div>`;
-                })
-                .join("\n")}
-                </div>
-              </div>
-            `,
-                    {
-                      ...mustacheHelpers,
-                      properties,
-                    }
-                  )
-                )
+                .setHTML(renderAllPropertiesPopupHtml(layerLabel, properties))
                 .addTo(this.map!)
             );
           } else {
             this.setActivePopup(
-              new Popup({ closeOnClick: true, closeButton: true })
+              new Popup(DATA_LAYER_POPUP_OPTIONS)
                 .setLngLat(position)
                 .setHTML(
                   Mustache.render(interactivitySetting!.longTemplate || "", {
