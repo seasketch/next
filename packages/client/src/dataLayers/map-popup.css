@@ -169,12 +169,12 @@
 .sketch-popup-actions {
   @apply flex items-center gap-2 bg-gray-50 border-t border-black border-opacity-10;
   margin: 12px -12px -12px;
-  padding: 10px 12px;
+  padding: 8px 12px;
 }
 
 .sketch-popup-button {
   @apply rounded border border-gray-300 bg-white font-medium text-gray-700 shadow-sm;
-  padding: 5px 10px;
+  padding: 2px 10px;
   line-height: 16px;
 }
 
@@ -186,7 +186,7 @@
   @apply rounded font-medium text-gray-500;
   margin-left: auto;
   margin-right: -6px;
-  padding: 6px;
+  padding: 3px 6px;
   line-height: 16px;
 }
 
@@ -205,6 +205,15 @@
 
 .sketch-popup button:focus-visible {
   @apply ring-2 ring-gray-400;
+}
+
+/* When the tip points down it extends the gray footer, so it matches it. */
+.SketchPopup[class*="anchor-bottom"] .mapboxgl-popup-tip,
+.mapboxgl-popup[class*="anchor-bottom"]:has(
+    .seasketch-data-tables-popup-footer > *
+  )
+  .mapboxgl-popup-tip {
+  @apply border-t-gray-50;
 }
 
 /* iNaturalist grid cells: the popup itself takes the brand color. */
