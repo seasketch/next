@@ -8,6 +8,7 @@ import useRecentDataServers from "./useRecentServers";
 import { Trans } from "react-i18next";
 import Spinner from "../../../components/Spinner";
 import { ArcGISRESTServiceRequestManager } from "@seasketch/mapbox-gl-esri-sources";
+import { catalogSelectionFromArcGISLocation } from "./parseArcGISCatalogUrl";
 
 export default function ArcGISSearchPage({
   onResult,
@@ -51,32 +52,25 @@ export default function ArcGISSearchPage({
         if (serviceResponse.currentVersion) {
           addServer({ location: location.servicesRoot, type: "arcgis" });
           if (onResult) {
-            let catalogItem: CatalogItem | undefined;
-            let folder: CatalogItem | undefined;
-            if (/\d[\/]*$/.test(location.location)) {
-              location.location = location.location.replace(/\/\d[\/]*$/, "");
-            }
-            if (location.location.split("/").length > 3) {
-              const folderName = location.location.split("/")[1];
-              folder = {
-                name: folderName,
-                type: "Folder",
-                url: location.servicesRoot + "/" + folderName,
-              };
-            }
-            if (/MapServer/.test(location.location)) {
-              catalogItem = {
-                name: location.location.split("/")[1],
-                type: "MapServer",
-                url: location.servicesRoot + location.location,
-              };
-            } else if (/FeatureServer/.test(location.location)) {
-              catalogItem = {
-                name: location.location.split("/")[1],
-                type: "FeatureServer",
-                url: location.servicesRoot + location.location,
-              };
-            }
+            const selection = catalogSelectionFromArcGISLocation({
+              servicesRoot: location.servicesRoot,
+              location: location.location,
+            });
+            location.location = selection.catalogLocation;
+            const folder: CatalogItem | undefined = selection.folder
+              ? {
+                  name: selection.folder.path,
+                  type: "Folder",
+                  url: selection.folder.url,
+                }
+              : undefined;
+            const catalogItem: CatalogItem | undefined = selection.service
+              ? {
+                  name: selection.service.name,
+                  type: selection.service.type,
+                  url: selection.service.url,
+                }
+              : undefined;
             onResult({
               location,
               version: serviceResponse.currentVersion.toString(),
