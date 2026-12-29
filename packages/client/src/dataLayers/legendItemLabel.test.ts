@@ -6,8 +6,11 @@ import {
 
 function getTranslatedProp(
   propName: string,
-  record: { title?: unknown; name?: unknown; translatedProps?: unknown }
+  record?: { title?: string; name?: string; translatedProps: unknown }
 ) {
+  if (!record) {
+    return "";
+  }
   const translatedProps = record.translatedProps;
   if (!isTranslatedProps(translatedProps)) {
     const fallback = record[propName as "title" | "name"];

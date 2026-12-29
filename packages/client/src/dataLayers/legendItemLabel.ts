@@ -10,14 +10,17 @@ export type TranslatableLegendRecord = {
   translatedProps?: unknown;
 };
 
+type TranslatedPropLookup = {
+  title?: string;
+  name?: string;
+  translatedProps: unknown;
+};
+
 export function localizedLegendLabel(
   fallback: string,
   record: TranslatableLegendRecord | null | undefined,
   propName: "title" | "name",
-  getTranslatedProp: (
-    propName: string,
-    record: TranslatableLegendRecord
-  ) => string
+  getTranslatedProp: (propName: string, record?: TranslatedPropLookup) => string
 ): string {
   if (!record || !isTranslatedProps(record.translatedProps)) {
     return fallback;
@@ -28,11 +31,14 @@ export function localizedLegendLabel(
       : propName === "name" && typeof record.name === "string"
       ? record.name
       : fallback;
-  const translated = getTranslatedProp(propName, {
-    title: typeof record.title === "string" ? record.title : undefined,
-    name: typeof record.name === "string" ? record.name : undefined,
+  const lookup: TranslatedPropLookup = {
     translatedProps: record.translatedProps,
-    [propName]: defaultValue,
-  });
+  };
+  if (propName === "title") {
+    lookup.title = defaultValue;
+  } else {
+    lookup.name = defaultValue;
+  }
+  const translated = getTranslatedProp(propName, lookup);
   return translated || fallback;
 }
