@@ -25661,7 +25661,7 @@ export type ReportContextSketchDetailsFragment = (
 
 export type ReportContextSketchClassDetailsFragment = (
   { __typename?: 'SketchClass' }
-  & Pick<SketchClass, 'id' | 'projectId' | 'geometryType' | 'useGeographyClipping' | 'previewNewReports'>
+  & Pick<SketchClass, 'id' | 'projectId' | 'geometryType' | 'isGeographyClippingEnabled' | 'useGeographyClipping' | 'previewNewReports'>
   & { report?: Maybe<(
     { __typename?: 'Report' }
     & Pick<Report, 'id'>
@@ -29317,6 +29317,7 @@ export const ReportContextSketchClassDetailsFragmentDoc = /*#__PURE__*/ gql`
   id
   projectId
   geometryType
+  isGeographyClippingEnabled
   useGeographyClipping
   previewNewReports
   report {

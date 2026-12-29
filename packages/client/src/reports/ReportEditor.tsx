@@ -56,6 +56,7 @@ import {
 import { useCalculationDetailsModalState } from "./components/CalculationDetailsModal";
 import { BaseReportContext } from "./context/BaseReportContext";
 import { useSubjectReportContext } from "./context/SubjectReportContext";
+import { sketchClassIsMissingClippingGeography } from "./utils/missingClippingGeography";
 import { ReportUIStateContext } from "./context/ReportUIStateContext";
 import getSlug from "../getSlug";
 import ReportFullPrintBridge from "./ReportFullPrintBridge";
@@ -843,6 +844,17 @@ export default function ReportEditor({
             <div className="shrink-0 overflow-hidden bg-white">
               <ReportTabs />
             </div>
+            {sketchClassIsMissingClippingGeography(
+              subjectContext.data?.sketch?.sketchClass
+            ) ? (
+              <div className="px-4 pt-3">
+                <Warning level="error">
+                  {t(
+                    "Reports cannot run because no clipping geography is specified for this sketch class. Select a clipping geography in the sketch class settings."
+                  )}
+                </Warning>
+              </div>
+            ) : null}
             {/* report cards */}
             <div
               ref={cardsScrollAreaRef}

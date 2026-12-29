@@ -32,6 +32,8 @@ import {
 } from "../../reports/context/SubjectReportContext";
 import { useSubjectReportContextQuery } from "../../generated/graphql";
 import { ReportWindowActionsMenu } from "../../reports/components/ReportWindowActionsMenu";
+import Warning from "../../components/Warning";
+import { sketchClassIsMissingClippingGeography } from "../../reports/utils/missingClippingGeography";
 // import { registerCards } from "../../reports/cards/cards";
 
 // registerCards();
@@ -110,6 +112,7 @@ function SketchReportWindowInner({
 }) {
   const calcDetailsModalState = useCalculationDetailsModalState();
   const { closeModal, openModal } = calcDetailsModalState;
+  const { t } = useTranslation("admin:sketching");
   const baseReportContext = useContext(BaseReportContext);
   const baseReady =
     !baseReportContext.loading && Boolean(baseReportContext.data);
@@ -254,6 +257,18 @@ function SketchReportWindowInner({
               </button>
             </div>
             <ReportTabs />
+            {subjectQueryData?.sketch?.sketchClass?.project?.sessionIsAdmin &&
+            sketchClassIsMissingClippingGeography(
+              subjectQueryData.sketch.sketchClass
+            ) ? (
+              <div className="px-4 pt-3 bg-gray-100">
+                <Warning level="error">
+                  {t(
+                    "Reports cannot run because no clipping geography is specified for this sketch class. Select a clipping geography in the sketch class settings."
+                  )}
+                </Warning>
+              </div>
+            ) : null}
             <div
               ref={reportBodyScrollRef}
               className="flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-gray-100"
