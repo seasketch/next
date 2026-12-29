@@ -60,6 +60,7 @@ import useAccessToken from "../../useAccessToken";
 import useLocalStorage from "../../useLocalStorage";
 import { currentSidebarState } from "../ProjectAppSidebar";
 import SketchEditorModal from "./SketchEditorModal";
+import sketchPopupContent from "./sketchPopupContent";
 import LegacySketchReportWindow, {
   ReportWindowUIState,
 } from "./LegacySketchReportWindow";
@@ -837,7 +838,6 @@ export default function SketchUIStateContextProvider({
           if (sketch) {
             setTimeout(() => {
               focusOnTableOfContentsItem("Sketch", sketch.id);
-              const name = sketch.name;
               const itMe =
                 projectMetadata.data?.me?.id &&
                 (projectMetadata.data.me.id === sketch.userId ||
@@ -857,9 +857,12 @@ export default function SketchUIStateContextProvider({
                   "Unknown";
               }
 
-              const editLabel = t("edit");
-              const viewReportsLabel = t("view reports");
-              const hideLabel = t("hide");
+              const action = sketch.sharedInForum
+                ? t("shared this sketch on")
+                : wasUpdated
+                ? t("last updated this sketch on")
+                : t("created this sketch on");
+              const topic = post?.topic;
 
               const popup = new Popup({
                 closeOnClick: true,
@@ -868,216 +871,53 @@ export default function SketchUIStateContextProvider({
                 maxWidth: "18rem",
               })
                 .setLngLat([e.lngLat.lng, e.lngLat.lat])
-                .setHTML(
-                  `
-                  <div class="w-72">
-                    <div class="pb-2 -mt-2">
-                      <h2 class="truncate text-sm font-semibold">${name}</h2>
-                      <p class="">
-                        <span>
-                        ${itMe ? t("You") : userSlug}
-                        </span> 
-                        ${
-                          sketch.sharedInForum
-                            ? t("shared this sketch on")
-                            : wasUpdated
-                            ? t("last updated this sketch on")
-                            : t("created this sketch on")
-                        } ${dateString}
-                      </p>
-                      ${
-                        post && post.topic
-                          ? `<p>
-                            ${t(
-                              "in"
-                            )} <button data-url="/${getSlug()}/app/forums/${
-                              post.topic.forumId
-                            }/${
-                              post.topicId
-                            }" class="underline text-primary-500">${
-                              post.topic.title
-                            }</button>
-                          </p>`
-                          : ""
-                      }
-                    </div>
-                    <div class="-mx-3 py-2 space-x-1 bg-gray-50 p-2 border-t">
-                      ${
-                        sketch.sharedInForum === true
-                          ? ""
-                          : `<button class="bg-white border px-2 py-0 shadow-sm rounded" id="popup-edit-sketch" class="underline">${editLabel}</button>`
-                      }
-                      <button class="bg-white border px-2 py-0 shadow-sm rounded" id="popup-view-sketch" class="underline">${viewReportsLabel}</button>
-                      <button class="bg-white border px-2 py-0 shadow-sm rounded" id="popup-hide-sketch" class="underline">${hideLabel}</button>
-                    </div>
-                  </div>
-                `
+                .setDOMContent(
+                  sketchPopupContent({
+                    name: sketch.name,
+                    byline: `${
+                      itMe ? t("You") : userSlug
+                    } ${action} ${dateString}`,
+                    topic: topic
+                      ? {
+                          prefix: t("in"),
+                          title: topic.title,
+                          onClick: () =>
+                            history.replace(
+                              `/${getSlug()}/app/forums/${topic.forumId}/${
+                                topic.id
+                              }`
+                            ),
+                        }
+                      : undefined,
+                    viewReports: {
+                      label: t("View Reports"),
+                      onClick: () => {
+                        popup.remove();
+                        openSketchReport(sketch.id);
+                      },
+                    },
+                    edit: sketch.sharedInForum
+                      ? undefined
+                      : {
+                          label: t("Edit"),
+                          onClick: () => {
+                            popup.remove();
+                            editSketch(sketch.id);
+                          },
+                        },
+                    hide: {
+                      label: t("hide"),
+                      onClick: () => {
+                        hideSketches([treeItemId(sketch.id, "Sketch")]);
+                        popup.remove();
+                      },
+                    },
+                  })
                 )
                 .addTo(map);
-              const el = popup.getElement();
-              const edit = el.querySelector("button[id=popup-edit-sketch]");
-              if (edit) {
-                edit.addEventListener("click", () => {
-                  popup.remove();
-                  editSketch(sketch.id);
-                });
-              }
-              const view = el.querySelector("button[id=popup-view-sketch]");
-              if (view) {
-                view.addEventListener("click", () => {
-                  openSketchReport(sketch.id);
-                });
-              }
-              const topicLink = el.querySelector("button[data-url]");
-              if (topicLink) {
-                topicLink.addEventListener("click", () => {
-                  const url = topicLink.getAttribute("data-url");
-                  if (url && url.length) {
-                    history.replace(url);
-                  }
-                });
-              }
-              const hide = el.querySelector("button[id=popup-hide-sketch]");
-              if (hide) {
-                hide.addEventListener("click", () => {
-                  hideSketches([`Sketch:${sketch.id}`]);
-                  popup.remove();
-                });
-              }
               setSelectedIds([treeItemId(sketch.id, "Sketch")]);
             }, 1);
           }
-        }
-        if (feature.id) {
-          const id = parseInt(feature.id.toString());
-          // setTimeout(() => {
-          //   const props = feature.properties!;
-          //   focusOnTableOfContentsItem("Sketch", id);
-          //   const name = feature.properties?.name;
-          //   const itMe =
-          //     projectMetadata.data?.me?.id &&
-          //     projectMetadata.data?.me.id ===
-          //       parseInt(feature.properties!.userId);
-          //   const wasUpdated =
-          //     props.updatedAt &&
-          //     new Date(props.updatedAt) > new Date(props.createdAt);
-          //   const dateString = new Date(
-          //     wasUpdated ? props.updatedAt : props.createdAt
-          //   ).toLocaleDateString();
-          //   let post: PopupShareDetailsFragment | null | undefined;
-          //   if (feature.properties!.postId) {
-          //     const postId = parseInt(feature.properties!.postId);
-          //     post = client.cache.readFragment<PopupShareDetailsFragment>({
-          //       // eslint-disable-next-line i18next/no-literal-string
-          //       id: `Post:${postId}`,
-          //       // eslint-disable-next-line i18next/no-literal-string
-          //       fragment: gql`
-          //         fragment PopupShareDetails on Post {
-          //           id
-          //           topicId
-          //           topic {
-          //             id
-          //             title
-          //             forumId
-          //           }
-          //         }
-          //       `,
-          //     });
-          //   }
-          //   const editLabel = t("edit");
-          //   const viewReportsLabel = t("view reports");
-          //   const hideLabel = t("hide");
-
-          //   const popup = new Popup({
-          //     closeOnClick: true,
-          //     closeButton: true,
-          //     className: "SketchPopup",
-          //     maxWidth: "18rem",
-          //   })
-          //     .setLngLat([e.lngLat.lng, e.lngLat.lat])
-          //     .setHTML(
-          //       `
-          //       <div class="w-72">
-          //         <div class="pb-2 -mt-2">
-          //           <h2 class="truncate text-sm font-semibold">${name}</h2>
-          //           <p class="">
-          //             <span>
-          //             ${
-          //               itMe
-          //                 ? t("You")
-          //                 : feature.properties!.userSlug ||
-          //                   feature.properties!.user_slug
-          //             }
-          //             </span>
-          //             ${
-          //               feature.properties!.sharedInForum
-          //                 ? t("shared this sketch on")
-          //                 : wasUpdated
-          //                 ? t("last updated this sketch on")
-          //                 : t("created this sketch on")
-          //             } ${dateString}
-          //           </p>
-          //           ${
-          //             post && post.topic
-          //               ? `<p>
-          //                 ${t(
-          //                   "in"
-          //                 )} <button data-url="/${getSlug()}/app/forums/${
-          //                   post.topic.forumId
-          //                 }/${
-          //                   post.topicId
-          //                 }" class="underline text-primary-500">${
-          //                   post.topic.title
-          //                 }</button>
-          //               </p>`
-          //               : ""
-          //           }
-          //         </div>
-          //         <div class="-mx-3 py-2 space-x-1 bg-gray-50 p-2 border-t">
-          //           ${
-          //             feature.properties!.sharedInForum === true
-          //               ? ""
-          //               : `<button class="bg-white border px-2 py-0 shadow-sm rounded" id="popup-edit-sketch" class="underline">${editLabel}</button>`
-          //           }
-          //           <button class="bg-white border px-2 py-0 shadow-sm rounded" id="popup-view-sketch" class="underline">${viewReportsLabel}</button>
-          //           <button class="bg-white border px-2 py-0 shadow-sm rounded" id="popup-hide-sketch" class="underline">${hideLabel}</button>
-          //         </div>
-          //       </div>
-          //     `
-          //     )
-          //     .addTo(map);
-          //   const el = popup.getElement();
-          //   const edit = el.querySelector("button[id=popup-edit-sketch]");
-          //   if (edit) {
-          //     edit.addEventListener("click", () => {
-          //       popup.remove();
-          //       editSketch(id);
-          //     });
-          //   }
-          //   const view = el.querySelector("button[id=popup-view-sketch]");
-          //   if (view) {
-          //     view.addEventListener("click", () => {
-          //       openSketchReport(id);
-          //     });
-          //   }
-          //   const topicLink = el.querySelector("button[data-url]");
-          //   if (topicLink) {
-          //     topicLink.addEventListener("click", () => {
-          //       const url = topicLink.getAttribute("data-url");
-          //       if (url && url.length) {
-          //         history.replace(url);
-          //       }
-          //     });
-          //   }
-          //   const hide = el.querySelector("button[id=popup-hide-sketch]");
-          //   if (hide) {
-          //     hide.addEventListener("click", () => {
-          //       hideSketches([`Sketch:${id}`]);
-          //       popup.remove();
-          //     });
-          //   }
-          //   setSelectedIds([treeItemId(id, "Sketch")]);
-          // }, 1);
         }
       };
       interactivityManager.on("click:sketch", handler);

@@ -5,6 +5,7 @@
 @import "./formElements/SAPRange.css";
 @import "./admin/data/styleEditor/layer-editor.css";
 @import "./dataLayers/sidebar-popup.css";
+@import "./dataLayers/map-popup.css";
 @import "./admin/data/GLStyleEditor/RadixDropdown.css";
 @import "./surveys/surveys.css";
 @import "./admin/data/arcgis/Accordion.css";
@@ -62,13 +63,6 @@ code {
 
 .CodeMirror {
   height: auto !important;
-}
-
-.mapboxgl-popup-close-button:focus {
-  border: none;
-  outline: none;
-  font-size: 12px;
-  font-weight: bold;
 }
 
 /* .ZIndexEditor .rst__collapseButton {
@@ -502,15 +496,6 @@ input[type="checkbox"][indeterminate="true"]:checked {
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='8' height='2' x='4' y='7' rx='1'/%3E%3C/svg%3E");
 }
 
-.SketchPopup .mapboxgl-popup-close-button {
-  padding-left: 8px;
-  padding-right: 8px;
-}
-
-.SketchPopup .mapboxgl-popup-content {
-  padding: 0;
-}
-
 /* .topic-blurb {
   position: relative;
 }
@@ -527,15 +512,6 @@ input[type="checkbox"][indeterminate="true"]:checked {
   background-image: linear-gradient(to left, rgb(249, 250, 251), transparent);
   z-index: 10;
 } */
-
-.mapboxgl-popup-close-button {
-  @apply px-0.5 bg-white z-10 flex items-center;
-  border-radius: 100%;
-}
-
-.mapboxgl-popup-content {
-  @apply px-3 pt-4 overflow-x-hidden !important;
-}
 
 /* Inline metric loading dots */
 .metric-dots {

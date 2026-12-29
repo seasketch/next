@@ -1,5 +1,6 @@
 /* eslint-disable i18next/no-literal-string */
 import i18next from "i18next";
+import clsx from "clsx";
 import mapboxgl, { Map, Popup } from "mapbox-gl";
 import { MapMouseEvent } from "mapbox-gl";
 import {
@@ -153,12 +154,6 @@ export async function renderInaturalistPopup(
   };
 
   if (dataset === "grid") {
-    container.style.backgroundColor = "#ff6600";
-    container.style.color = "#ffffff";
-    container.style.padding = "12px 16px";
-    container.style.borderRadius = "4px";
-    container.style.textAlign = "center";
-
     appendHeader(container);
 
     const count =
@@ -172,10 +167,8 @@ export async function renderInaturalistPopup(
     const countLabel =
       count.toLocaleString() +
       " " +
-      (typeof count === "number"
-        ? count === 1
-          ? t("Observation", { ns: "admin:data" })
-          : t("Observations", { count, ns: "admin:data" })
+      (count === 1
+        ? t("Observation", { ns: "admin:data" })
         : t("Observations", { ns: "admin:data" }));
     text.textContent = countLabel;
     container.appendChild(text);
@@ -355,7 +348,10 @@ export async function renderInaturalistPopup(
   const popup = new Popup({
     closeButton: true,
     closeOnClick: true,
-    className: "!max-w-128",
+    className: clsx(
+      "!max-w-128",
+      dataset === "grid" && "InaturalistGridPopup"
+    ),
   })
     .setLngLat(lngLat)
     .setDOMContent(container)

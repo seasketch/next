@@ -1,0 +1,247 @@
+/*
+ * Chrome shared by every mapbox-gl popup: data layers (default property lists
+ * and author-written HTML), iNaturalist, sketches, and the homepage maps.
+ *
+ * Content has the full width of the popup. A float the size of the close
+ * button sits in the top right corner, so only the first line makes room for
+ * it. This works for author HTML too, which can't be restructured.
+ */
+.mapboxgl-popup-content {
+  padding: 12px !important;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.16),
+    0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
+.mapboxgl-popup-content::before {
+  content: "";
+  float: right;
+  width: 22px;
+  height: 18px;
+}
+
+.mapboxgl-popup-close-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+  top: 7px;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  color: #6b7280;
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.mapboxgl-popup-close-button:hover {
+  background-color: #f3f4f6;
+  color: #111827;
+}
+
+.mapboxgl-popup-close-button:focus {
+  outline: none;
+}
+
+.mapboxgl-popup-close-button:focus-visible {
+  outline: 2px solid #9ca3af;
+  outline-offset: -2px;
+}
+
+/* In the base layer so that classes and inline styles in author HTML win. */
+@layer base {
+  .mapboxgl-popup-content h1,
+  .mapboxgl-popup-content h2,
+  .mapboxgl-popup-content h3 {
+    font-weight: 600;
+    color: #111827;
+  }
+}
+
+.seasketch-popup-title {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* Rows run edge to edge, with their text aligned to the title. The max height
+   isn't a multiple of the 26px row, so a cut-off row shows there is more. */
+.seasketch-popup-rows {
+  margin: 8px -12px -12px;
+  padding-bottom: 6px;
+  max-height: 17rem;
+  overflow-y: auto;
+  border-top: 1px solid #f3f4f6;
+}
+
+.seasketch-popup-row {
+  display: flex;
+  gap: 16px;
+  padding: 4px 12px;
+  line-height: 18px;
+}
+
+.seasketch-popup-row:nth-child(even) {
+  background-color: #f9fafb;
+}
+
+.seasketch-popup-key {
+  flex: 0 1 auto;
+  color: #6b7280;
+}
+
+.seasketch-popup-value {
+  flex: 1 1 0%;
+  min-width: 45%;
+  text-align: right;
+  color: #111827;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The "insert property list" template, and lists authors derived from it. */
+.mapboxgl-popup-content dl {
+  max-height: 18rem;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+
+.mapboxgl-popup-content dl > div {
+  padding: 5px 12px;
+}
+
+.mapboxgl-popup-content dl > div:nth-child(even) {
+  background-color: #f9fafb;
+}
+
+.mapboxgl-popup-content dt {
+  line-height: 16px;
+  color: #6b7280;
+}
+
+.mapboxgl-popup-content dd {
+  line-height: 18px;
+  color: #111827;
+}
+
+/* Only full-bleed when the list is at the top level of the popup. Inside an
+   author's own wrapper these margins could be clipped. */
+.mapboxgl-popup-content > dl,
+.mapboxgl-popup-content > .seasketch-popup-html > dl {
+  margin-left: -12px;
+  margin-right: -12px;
+  border-top: 1px solid #f3f4f6;
+}
+
+.mapboxgl-popup-content > .seasketch-popup-html > dl:last-child,
+.mapboxgl-popup-content
+  > .seasketch-popup-html
+  > dl:has(+ .seasketch-data-tables-popup-footer) {
+  margin-bottom: -12px;
+  padding-bottom: 6px;
+}
+
+.SketchPopup .mapboxgl-popup-content {
+  width: 18rem;
+}
+
+.sketch-popup-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.sketch-popup-byline {
+  margin-top: 2px;
+  line-height: 16px;
+  color: #6b7280;
+}
+
+.sketch-popup-topic {
+  @apply text-primary-500 underline text-left;
+}
+
+.sketch-popup-actions {
+  @apply flex items-center gap-2 bg-gray-50 border-t border-black border-opacity-10;
+  margin: 12px -12px -12px;
+  padding: 8px 12px;
+}
+
+.sketch-popup-button {
+  @apply rounded border border-gray-300 bg-white font-medium text-gray-700 shadow-sm;
+  padding: 2px 10px;
+  line-height: 16px;
+}
+
+.sketch-popup-button:hover {
+  @apply bg-gray-100 border-gray-400;
+}
+
+.sketch-popup-hide {
+  @apply rounded font-medium text-gray-500;
+  margin-left: auto;
+  margin-right: -6px;
+  padding: 3px 6px;
+  line-height: 16px;
+}
+
+/* The translated label is lowercase. */
+.sketch-popup-hide::first-letter {
+  text-transform: uppercase;
+}
+
+.sketch-popup-hide:hover {
+  @apply text-gray-900;
+}
+
+.sketch-popup button:focus {
+  outline: none;
+}
+
+.sketch-popup button:focus-visible {
+  @apply ring-2 ring-gray-400;
+}
+
+/* When the tip points down it extends the gray footer, so it matches it. */
+.SketchPopup[class*="anchor-bottom"] .mapboxgl-popup-tip,
+.mapboxgl-popup[class*="anchor-bottom"]:has(
+    .seasketch-data-tables-popup-footer > *
+  )
+  .mapboxgl-popup-tip {
+  @apply border-t-gray-50;
+}
+
+/* iNaturalist grid cells: the popup itself takes the brand color. */
+.InaturalistGridPopup .mapboxgl-popup-content {
+  background-color: #ff6600;
+  color: #fff;
+}
+
+.InaturalistGridPopup .mapboxgl-popup-close-button {
+  color: #fff;
+}
+
+.InaturalistGridPopup .mapboxgl-popup-close-button:hover {
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+.InaturalistGridPopup[class*="anchor-top"] .mapboxgl-popup-tip {
+  border-bottom-color: #ff6600;
+}
+
+.InaturalistGridPopup[class*="anchor-bottom"] .mapboxgl-popup-tip {
+  border-top-color: #ff6600;
+}
+
+.InaturalistGridPopup.mapboxgl-popup-anchor-left .mapboxgl-popup-tip {
+  border-right-color: #ff6600;
+}
+
+.InaturalistGridPopup.mapboxgl-popup-anchor-right .mapboxgl-popup-tip {
+  border-left-color: #ff6600;
+}
