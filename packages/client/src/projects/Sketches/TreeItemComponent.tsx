@@ -540,7 +540,7 @@ export default function TreeItemComponent({
                   strokeWidth={1}
                   onContextMenu={contextMenuHandler}
                   onClick={updateSelectionOnClick}
-                  className="relative -right-0.5 w-6 h-6 text-primary-700"
+                  className="relative -right-0.5 w-6 h-6 flex-none text-primary-700"
                 />
               </ContextMenu.Trigger>
             ) : (
@@ -551,7 +551,7 @@ export default function TreeItemComponent({
                   strokeWidth={1}
                   onContextMenu={contextMenuHandler}
                   onClick={updateSelectionOnClick}
-                  className="relative -right-0.5 w-6 h-6 text-primary-700"
+                  className="relative -right-0.5 w-6 h-6 flex-none text-primary-700"
                 />
               </ContextMenu.Trigger>
             ))}
@@ -565,7 +565,7 @@ export default function TreeItemComponent({
                 onContextMenu={contextMenuHandler}
                 onClick={updateSelectionOnClick}
                 style={{ height: 22 }}
-                className="-mt-1 w-6 text-primary-700"
+                className="-mt-1 w-6 flex-none text-primary-700"
               />
             </ContextMenu.Trigger>
           )}
