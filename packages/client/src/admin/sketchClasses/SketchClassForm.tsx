@@ -419,7 +419,11 @@ export default function SketchClassForm({
         </div>
       </div>
       <div
-        className="bg-white flex-1 shadow z-0 overflow-x-hidden w-full"
+        className={
+          selectedTab === "style"
+            ? "bg-white flex-1 min-h-0 overflow-hidden shadow z-0 w-full"
+            : "bg-white flex-1 shadow z-0 overflow-x-hidden w-full"
+        }
         style={{
           background: `
             linear-gradient(150deg, 
