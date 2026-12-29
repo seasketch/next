@@ -101,9 +101,9 @@ export default function SamplingUnitChecks({
                           }
                         )
                       : t(
-                          "Varies in {{count}} of {{total}} {{units}} ({{pct}}) · {{kind}}",
+                          "Varies in {{n}} of {{total}} {{units}} ({{pct}}) · {{kind}}",
                           {
-                            count: formatCount(detail.varyingReplicateCount),
+                            n: formatCount(detail.varyingReplicateCount),
                             total: formatCount(detail.totalReplicateCount),
                             units,
                             pct: formatShare(share),

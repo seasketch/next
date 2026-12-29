@@ -203,9 +203,9 @@ export default function SamplingUnitsSection({
     if (allSpeciesOnEveryUnit) {
       zeroPopFlags.push(
         t(
-          "All {{count}} {{subjects}} appear on every {{unit}} — check for statewide zero-filling",
+          "All {{n}} {{subjects}} appear on every {{unit}} — check for statewide zero-filling",
           {
-            count: formatCount(coverage.distinctSubjects),
+            n: formatCount(coverage.distinctSubjects),
             subjects: subjectsNoun,
             unit,
           }
@@ -559,11 +559,11 @@ export default function SamplingUnitsSection({
                   {draft.zeroPopulationMode === "any_missing_subjects"
                     ? preview && preview.funnel.nullUnsurveyedPairs > 0
                       ? t(
-                          "Missing rows will be filled as 0 across all {{replicates}} {{units}} for all {{count}} {{subjects}} ({{pairs}} explicit blank pairs stay null).",
+                          "Missing rows will be filled as 0 across all {{replicates}} {{units}} for all {{n}} {{subjects}} ({{pairs}} explicit blank pairs stay null).",
                           {
                             replicates: formatCount(preview.funnel.replicates),
                             units,
-                            count: formatCount(coverage.distinctSubjects),
+                            n: formatCount(coverage.distinctSubjects),
                             subjects: subjectsNoun,
                             pairs: formatCount(
                               preview.funnel.nullUnsurveyedPairs
@@ -572,28 +572,28 @@ export default function SamplingUnitsSection({
                         )
                       : preview && preview.funnel.replicates > 0
                       ? t(
-                          "Missing rows will be filled as 0 across all {{replicates}} {{units}} for all {{count}} {{subjects}}.",
+                          "Missing rows will be filled as 0 across all {{replicates}} {{units}} for all {{n}} {{subjects}}.",
                           {
                             replicates: formatCount(preview.funnel.replicates),
                             units,
-                            count: formatCount(coverage.distinctSubjects),
+                            n: formatCount(coverage.distinctSubjects),
                             subjects: subjectsNoun,
                           }
                         )
                       : t(
-                          "Missing rows will be filled as 0 across every {{unit}} for all {{count}} {{subjects}}.",
+                          "Missing rows will be filled as 0 across every {{unit}} for all {{n}} {{subjects}}.",
                           {
                             unit,
-                            count: formatCount(coverage.distinctSubjects),
+                            n: formatCount(coverage.distinctSubjects),
                             subjects: subjectsNoun,
                           }
                         )
                     : shareQuantiles
                     ? shareQuantiles.min >= 1
                       ? t(
-                          "All {{count}} {{subjects}} have recorded rows on every {{unit}}.",
+                          "All {{n}} {{subjects}} have recorded rows on every {{unit}}.",
                           {
-                            count: formatCount(coverage.distinctSubjects),
+                            n: formatCount(coverage.distinctSubjects),
                             subjects: subjectsNoun,
                             unit,
                           }
@@ -601,18 +601,18 @@ export default function SamplingUnitsSection({
                       : Math.round(shareQuantiles.min * 100) ===
                         Math.round(shareQuantiles.max * 100)
                       ? t(
-                          "All {{count}} {{subjects}} have recorded rows on {{share}} of {{units}}.",
+                          "All {{n}} {{subjects}} have recorded rows on {{share}} of {{units}}.",
                           {
-                            count: formatCount(coverage.distinctSubjects),
+                            n: formatCount(coverage.distinctSubjects),
                             subjects: subjectsNoun,
                             share: formatShare(shareQuantiles.p50),
                             units,
                           }
                         )
                       : t(
-                          "Across {{count}} {{subjects}}, a typical {{subject}} is recorded as surveyed on {{median}} of {{units}} (range {{min}} to {{max}}).",
+                          "Across {{n}} {{subjects}}, a typical {{subject}} is recorded as surveyed on {{median}} of {{units}} (range {{min}} to {{max}}).",
                           {
-                            count: formatCount(coverage.distinctSubjects),
+                            n: formatCount(coverage.distinctSubjects),
                             subjects: subjectsNoun,
                             subject: subjectNoun,
                             median: formatShare(shareQuantiles.p50),
@@ -621,8 +621,8 @@ export default function SamplingUnitsSection({
                             units,
                           }
                         )
-                    : t("{{count}} {{subjects}} in this file.", {
-                        count: formatCount(coverage.distinctSubjects),
+                    : t("{{n}} {{subjects}} in this file.", {
+                        n: formatCount(coverage.distinctSubjects),
                         subjects: subjectsNoun,
                       })}
                 </p>

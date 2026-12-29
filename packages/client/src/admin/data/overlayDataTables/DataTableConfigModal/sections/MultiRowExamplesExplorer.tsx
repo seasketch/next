@@ -88,7 +88,7 @@ function LowCardinalityLocationsInline({
   const label =
     joinKeyCount === 1
       ? t("1 location")
-      : t("{{count}} locations", { count: formatCount(joinKeyCount) });
+      : t("{{n}} locations", { n: formatCount(joinKeyCount) });
 
   if (!joinKeys || joinKeys.length === 0) {
     return (
@@ -141,8 +141,8 @@ function LowCardinalityLocationsInline({
                     <span className="shrink-0 tabular-nums text-gray-400">
                       {entry.replicateCount === 1
                         ? t("1 {{unit}}", { unit })
-                        : t("{{count}} {{units}}", {
-                            count: formatCount(entry.replicateCount),
+                        : t("{{n}} {{units}}", {
+                            n: formatCount(entry.replicateCount),
                             units,
                           })}
                     </span>

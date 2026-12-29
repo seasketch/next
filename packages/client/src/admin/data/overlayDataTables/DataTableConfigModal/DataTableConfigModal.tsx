@@ -1424,9 +1424,9 @@ export default function DataTableConfigModal({
         description:
           detail.totalReplicateCount > 0
             ? t(
-                "Varies in {{count}} of {{total}} {{units}} ({{pct}}). Highlighted columns show the current {{unit}} identifiers alongside {{column}}.",
+                "Varies in {{n}} of {{total}} {{units}} ({{pct}}). Highlighted columns show the current {{unit}} identifiers alongside {{column}}.",
                 {
-                  count: detail.varyingReplicateCount.toLocaleString(),
+                  n: detail.varyingReplicateCount.toLocaleString(),
                   total: detail.totalReplicateCount.toLocaleString(),
                   units,
                   pct,

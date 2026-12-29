@@ -259,9 +259,9 @@ export default function ZeroPopulationDetails({
     notes.push({
       key: "universal",
       text: t(
-        "All {{count}} {{subjects}} have a row on every {{unit}}. If different regions, years, or programs used different checklists, zeros may have been filled in outside where a {{subject}} was actually surveyed.",
+        "All {{n}} {{subjects}} have a row on every {{unit}}. If different regions, years, or programs used different checklists, zeros may have been filled in outside where a {{subject}} was actually surveyed.",
         {
-          count: formatCount(coverage.distinctSubjects),
+          n: formatCount(coverage.distinctSubjects),
           subjects: subjectsNoun,
           subject: subjectNoun,
           unit,
@@ -290,8 +290,8 @@ export default function ZeroPopulationDetails({
               { subject: subjectNoun }
             )
           : t(
-              "{{count}} {{subjects}} appear in the file but are never recorded above zero. Check whether any are sentinel codes or empty checklist entries.",
-              { count: formatCount(count), subjects: subjectsNoun }
+              "{{n}} {{subjects}} appear in the file but are never recorded above zero. Check whether any are sentinel codes or empty checklist entries.",
+              { n: formatCount(count), subjects: subjectsNoun }
             ),
     });
   }
