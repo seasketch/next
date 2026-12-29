@@ -1,11 +1,14 @@
 /* eslint-disable i18next/no-literal-string */
 import {
-  ActivityStatsPeriod,
-  UserActivityPeriod,
   useDashboardBannerStatsQuery,
   useDashboardStatsQuery,
   useUserIsSuperuserQuery,
 } from "./generated/graphql";
+import {
+  DashboardPeriod,
+  toActivityStatsPeriod,
+  toUserActivityPeriod,
+} from "./dashboardPeriod";
 import bytes from "bytes";
 import logo from "./header/seasketch-logo.png";
 import bgBlur from "./bg-blur.jpg";
@@ -22,37 +25,6 @@ import { ChatIcon } from "@heroicons/react/outline";
 import { useRef, useEffect } from "react";
 import * as d3 from "d3";
 import Warning from "./components/Warning";
-
-export type DashboardPeriod = "24h" | "7d" | "30d" | "90d" | "180d";
-
-export function toActivityStatsPeriod(p: DashboardPeriod): ActivityStatsPeriod {
-  switch (p) {
-    case "24h":
-      return ActivityStatsPeriod["24Hrs"];
-    case "7d":
-      return ActivityStatsPeriod["7Days"];
-    case "30d":
-      return ActivityStatsPeriod["30Days"];
-    case "90d":
-    case "180d":
-      return ActivityStatsPeriod["30Days"];
-  }
-}
-
-export function toUserActivityPeriod(p: DashboardPeriod): UserActivityPeriod {
-  switch (p) {
-    case "24h":
-      return UserActivityPeriod.H24;
-    case "7d":
-      return UserActivityPeriod.D7;
-    case "30d":
-      return UserActivityPeriod.D30;
-    case "90d":
-      return UserActivityPeriod.D90;
-    case "180d":
-      return UserActivityPeriod.D180;
-  }
-}
 
 export default function Dashboard() {
   const [period, setPeriod] = useState<DashboardPeriod>("24h");
