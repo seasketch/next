@@ -371,7 +371,16 @@ export default function MapBookmarkDetailsOverlay({
       }
       label={t("Map bookmark")}
       footer={
-        slug ? <CopyLinkField url={mapBookmarkUrl(slug, bookmarkId)} /> : undefined
+        slug ? (
+          <div>
+            <p className="mb-2 text-xs leading-relaxed text-slate-500">
+              <Trans ns="mapBookmarks">
+                Anyone with this link can open this map view.
+              </Trans>
+            </p>
+            <CopyLinkField url={mapBookmarkUrl(slug, bookmarkId)} />
+          </div>
+        ) : undefined
       }
       onDisplay={
         showPrimaryDisplay

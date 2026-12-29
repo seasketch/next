@@ -417,6 +417,10 @@ test("MapBookmarkDetailsOverlay: copies the bookmark link from the card footer",
 
   // eslint-disable-next-line i18next/no-literal-string
   const expectedUrl = `${window.location.origin}/mpatt/bookmarks/${mockState.bookmark.id}`;
+  expect(
+    // eslint-disable-next-line i18next/no-literal-string
+    screen.getByText("Anyone with this link can open this map view.")
+  ).toBeInTheDocument();
   const link = screen.getByRole("textbox", { name: "Link" });
   expect(link).toHaveValue(expectedUrl);
 
