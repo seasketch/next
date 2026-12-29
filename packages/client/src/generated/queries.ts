@@ -24007,7 +24007,10 @@ export type SelectivePublishDetailsQuery = (
     )>>, draftTableOfContentsItems?: Maybe<Array<(
       { __typename?: 'TableOfContentsItem' }
       & Pick<TableOfContentsItem, 'id' | 'stableId' | 'title' | 'isFolder' | 'parentStableId'>
-      & { dataLayer?: Maybe<(
+      & { unresolvedComment?: Maybe<(
+        { __typename?: 'ResolvableLayerComment' }
+        & ResolvableLayerCommentThreadFragment
+      )>, dataLayer?: Maybe<(
         { __typename?: 'DataLayer' }
         & Pick<DataLayer, 'id'>
         & { dataSource?: Maybe<(
@@ -32930,6 +32933,9 @@ export const SelectivePublishDetailsDocument = /*#__PURE__*/ gql`
       title
       isFolder
       parentStableId
+      unresolvedComment {
+        ...ResolvableLayerCommentThread
+      }
       dataLayer {
         id
         dataSource {
@@ -32950,7 +32956,8 @@ export const SelectivePublishDetailsDocument = /*#__PURE__*/ gql`
     }
   }
 }
-    ${ChangeLogDetailsFragmentDoc}`;
+    ${ResolvableLayerCommentThreadFragmentDoc}
+${ChangeLogDetailsFragmentDoc}`;
 export const PublishTableOfContentsItemsDocument = /*#__PURE__*/ gql`
     mutation PublishTableOfContentsItems($projectId: Int!, $stableIds: [String!]) {
   publishTableOfContentsItems(

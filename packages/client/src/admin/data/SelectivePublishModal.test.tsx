@@ -272,6 +272,71 @@ test("the empty state says the lists match when nothing differs", async () => {
   expect(notice.textContent).toContain("matches the draft");
 });
 
+test("a pending layer with an unresolved comment shows the comment thread", async () => {
+  const withComment = {
+    ...details,
+    result: {
+      data: {
+        projectBySlug: {
+          ...details.result.data.projectBySlug,
+          draftTableOfContentsItems: [
+            {
+              id: 11,
+              stableId: "coral",
+              title: "Coral cover",
+              isFolder: false,
+              parentStableId: "habitats",
+              unresolvedComment: {
+                __typename: "ResolvableLayerComment",
+                id: 90,
+                projectId: 2,
+                tableOfContentsItemId: 11,
+                comment: {
+                  type: "doc",
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [
+                        {
+                          type: "text",
+                          text: "Check with project partners first",
+                        },
+                      ],
+                    },
+                  ],
+                },
+                createdAt: "2026-01-02T00:00:00.000Z",
+                resolvedAt: null,
+                authorProfile: null,
+                resolvedById: null,
+                resolvedByProfile: null,
+                replies: [],
+              },
+              dataLayer: null,
+            },
+          ],
+        },
+      },
+    },
+  };
+  renderModal([withComment, metadata]);
+  const comment = await waitFor(() => {
+    const element = document.querySelector(
+      "[data-testid='selective-publish-unresolved-comment-coral']"
+    );
+    expect(element).toBeTruthy();
+    return element as HTMLElement;
+  });
+  await waitFor(() => {
+    expect(comment.textContent).toContain("Check with project partners first");
+  });
+  expect(
+    document.querySelector(
+      "[data-testid='selective-publish-unresolved-comment-habitats']"
+    )
+  ).toBeNull();
+});
+
 test("a server error is shown with its message", async () => {
   jest.spyOn(console, "error").mockImplementation(() => {});
   const failure = {

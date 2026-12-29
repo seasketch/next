@@ -21,6 +21,9 @@ query SelectivePublishDetails($slug: String!) {
       title
       isFolder
       parentStableId
+      unresolvedComment {
+        ...ResolvableLayerCommentThread
+      }
       dataLayer {
         id
         dataSource {
