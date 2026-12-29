@@ -464,11 +464,7 @@ export default function FullSidebar({
                 rel="noreferrer"
                 href="https://github.com/seasketch/next"
               >
-                {
-                  // eslint-disable-next-line i18next/no-literal-string
-                  "Build "
-                }
-                {process.env.REACT_APP_BUILD || "local"}
+                {t("Build")} {process.env.REACT_APP_BUILD || "local"}
               </a>
             </nav>
           </div>
