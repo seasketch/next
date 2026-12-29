@@ -49,6 +49,9 @@ import DataTableLegendPanel from "./legends/DataTableLegendPanel";
 import { ClientOverlayDataTableFragment } from "../generated/graphql";
 import { DataTableAggregation } from "./dataTableQueryApi";
 import useCurrentProjectMetadata from "../useCurrentProjectMetadata";
+import { useTranslatedProps } from "../components/TranslatedPropControl";
+import { MapOverlayContext } from "./MapContextManager";
+import { localizedLegendLabel } from "./legendItemLabel";
 
 export interface LegendFocusRequest {
   layerId: string;
@@ -286,9 +289,23 @@ const LegendListItem = memo(function LegendListItem({
 }) {
   const [contextMenuIsOpen, setContextMenuIsOpen] = useState(false);
   const { data: projectMeta } = useCurrentProjectMetadata();
+  const { tableOfContentsItems } = useContext(MapOverlayContext);
+  const getTranslatedProp = useTranslatedProps();
   const dataTablesFeatureEnabled = Boolean(
     projectMeta?.project?.featureFlags?.dataTables
   );
+  const tocItem = item.isSketchClass
+    ? undefined
+    : tableOfContentsItems?.find((toc) => toc.stableId === item.id);
+  const sketchClassId = item.isSketchClass
+    ? parseInt(item.id.split("sketch-class-")[1], 10)
+    : NaN;
+  const sketchClass = Number.isFinite(sketchClassId)
+    ? projectMeta?.project?.sketchClasses?.find((sc) => sc.id === sketchClassId)
+    : undefined;
+  const label = item.isSketchClass
+    ? localizedLegendLabel(item.label, sketchClass, "name", getTranslatedProp)
+    : localizedLegendLabel(item.label, tocItem, "title", getTranslatedProp);
   const isSingleSymbol =
     item.type !== "DataTableLegendItem" &&
     ((item.type === "GLStyleLegendItem" &&
@@ -324,8 +341,8 @@ const LegendListItem = memo(function LegendListItem({
             </div>
           )}
           {/* Title */}
-          <span title={item.label} className="truncate flex-1">
-            {item.label}
+          <span title={label} className="truncate flex-1">
+            {label}
           </span>
           {/* Buttons */}
           <div
