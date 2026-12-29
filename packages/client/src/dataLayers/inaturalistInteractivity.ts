@@ -174,10 +174,8 @@ export async function renderInaturalistPopup(
     const countLabel =
       count.toLocaleString() +
       " " +
-      (typeof count === "number"
-        ? count === 1
-          ? t("Observation", { ns: "admin:data" })
-          : t("Observations", { count, ns: "admin:data" })
+      (count === 1
+        ? t("Observation", { ns: "admin:data" })
         : t("Observations", { ns: "admin:data" }));
     text.textContent = countLabel;
     container.appendChild(text);
