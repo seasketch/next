@@ -31,6 +31,10 @@ describe("isImageFile", () => {
 });
 
 describe("shouldInlineSurveyImage", () => {
+  it("uses an 8 KiB inline threshold", () => {
+    expect(SURVEY_INLINE_IMAGE_MAX_BYTES).toBe(8 * 1024);
+  });
+
   it("keeps images at or under the inline threshold as data URIs", () => {
     expect(
       shouldInlineSurveyImage(

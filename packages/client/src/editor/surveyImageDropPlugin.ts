@@ -6,7 +6,7 @@ import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
 
 /** Images at or under this size stay inline as data URIs. Larger files upload. */
-export const SURVEY_INLINE_IMAGE_MAX_BYTES = 32 * 1024;
+export const SURVEY_INLINE_IMAGE_MAX_BYTES = 8 * 1024;
 
 /** Matches the About page / Cloudflare Images upload limit. */
 export const SURVEY_IMAGE_UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
