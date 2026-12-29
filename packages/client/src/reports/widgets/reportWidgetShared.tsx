@@ -214,7 +214,14 @@ export function TableHeadingsEditor({
         </button>
       </Popover.Trigger>
       <TooltipPopoverContent title={t("Headings")}>
-        <div className="space-y-3 px-1">
+        {/* Keep every heading field reachable when the popover is taller than the viewport. */}
+        <div
+          className="space-y-3 overflow-y-auto overscroll-contain px-1"
+          style={{
+            maxHeight:
+              "calc(var(--radix-popover-content-available-height, 100dvh) - 3rem)",
+          }}
+        >
           {labelKeys.map((key, index) => (
             <div key={key}>
               {/* eslint-disable-next-line i18next/no-literal-string */}
