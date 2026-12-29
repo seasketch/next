@@ -6,6 +6,10 @@ import type { ProgressUpdater, ResponseOutput } from "./uploadPipelineShared";
 import { parse as parsePath, join as pathJoin } from "path";
 import { statSync } from "fs";
 import { rasterInfoForBands } from "./rasterInfoForBands";
+import {
+  hasRasterNodata,
+  nodataAlphaCalcExpression,
+} from "./rasterNodata";
 import { Logger } from "./logger";
 import {
   generateColumnIntelligence,
@@ -391,8 +395,8 @@ async function encodeValuesToRGB(
     `,
   };
 
-  if (noDataValue !== null && !isNaN(noDataValue)) {
-    operations["temp_a.tif"] = `255*(A!=${noDataValue})`;
+  if (hasRasterNodata(noDataValue)) {
+    operations["temp_a.tif"] = nodataAlphaCalcExpression(noDataValue);
   }
 
   for (const [output, formula] of Object.entries(operations)) {
@@ -420,16 +424,20 @@ async function encodeValuesToRGB(
 
   // Step 2: Merge Bands into a Single RGB TIFF
   const vrtInputs = [rel("temp_r.tif"), rel("temp_g.tif"), rel("temp_b.tif")];
-  if (noDataValue !== null) {
+  if (hasRasterNodata(noDataValue)) {
     vrtInputs.push(rel("temp_a.tif"));
   }
-  const vrtFname = rel(noDataValue === null ? "temp_rgb.vrt" : "temp_rgba.vrt");
+  const vrtFname = rel(
+    hasRasterNodata(noDataValue) ? "temp_rgba.vrt" : "temp_rgb.vrt",
+  );
   await logger.exec(
     ["gdalbuildvrt", ["-separate", vrtFname, ...vrtInputs]],
     "Problem building VRT",
   );
   const encodedFname = rel(
-    noDataValue === null ? "output_encoded_rgb.tif" : "output_encoded_rgba.tif",
+    hasRasterNodata(noDataValue)
+      ? "output_encoded_rgba.tif"
+      : "output_encoded_rgb.tif",
   );
   await logger.exec(
     ["gdal_translate", ["-co", "COMPRESS=DEFLATE", vrtFname, encodedFname]],
