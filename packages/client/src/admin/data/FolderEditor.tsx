@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   useUpdateTableOfContentsItemMutation,
   useGetFolderQuery,
@@ -16,6 +16,9 @@ import { CopyIcon } from "@radix-ui/react-icons";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import LayerSettingsChangeLogList from "../changelogs/LayerSettingsChangeLogList";
 import { layerSettingsChangeLogRefetchQueries } from "../changelogs/layerSettingsChangeLogRefetch";
+import OverlayMetataEditor from "./OverlayMetadataEditor";
+import LayerEditorTabs from "./TableOfContentsItemEditor/LayerEditorTabs";
+import useDialog from "../../components/useDialog";
 
 export default function FolderEditor({
   id,
@@ -25,6 +28,7 @@ export default function FolderEditor({
   onRequestClose?: () => void;
 }) {
   const { t } = useTranslation("admin");
+  const { confirm } = useDialog();
   const { data } = useGetFolderQuery({
     variables: {
       id,
@@ -74,38 +78,109 @@ export default function FolderEditor({
   };
 
   const [copied, setCopied] = useState(false);
+  const [selectedTab, setSelectedTab] = useState("settings");
+  const [preventUnloadMessages, setPreventUnloadMessages] = useState<{
+    [component: string]: string;
+  }>({});
+  const showMetadataTab = Boolean(folder?.hideChildren);
+  const activeTab = showMetadataTab ? selectedTab : "settings";
+
+  useEffect(() => {
+    if (!showMetadataTab && selectedTab !== "settings") {
+      setSelectedTab("settings");
+    }
+  }, [showMetadataTab, selectedTab]);
+
+  const registerPreventUnload = useCallback(
+    (componentId: string, message?: string) => {
+      setPreventUnloadMessages((prev) => {
+        if (message) {
+          return { ...prev, [componentId]: message };
+        } else {
+          const n = { ...prev };
+          delete n[componentId];
+          return n;
+        }
+      });
+    },
+    []
+  );
+
+  const handleClose = useCallback(async () => {
+    for (const message of Object.values(preventUnloadMessages)) {
+      if (!(await confirm(message))) {
+        return;
+      }
+    }
+    if (onRequestClose) {
+      onRequestClose();
+    }
+  }, [preventUnloadMessages, confirm, onRequestClose]);
+
+  const tabs = useMemo(
+    () => [
+      {
+        name: t("Settings"),
+        id: "settings",
+        current: activeTab === "settings",
+      },
+      {
+        name: t("Metadata"),
+        id: "metadata",
+        current: activeTab === "metadata",
+      },
+    ],
+    [activeTab, t]
+  );
 
   return (
     <div
       className="bg-white z-30 absolute bottom-0 w-128 flex flex-col"
       style={{ height: "calc(100vh)" }}
     >
-      <div className="flex-0 p-4 shadow-sm bg-gray-700 text-primary-300 flex items-center">
-        <h4 className="font-medium text-indigo-100 flex-1">
-          {t("Edit Folder")}
-        </h4>
-        <button
-          className="bg-gray-300 bg-opacity-25 float-right rounded-full p-1 cursor-pointer focus:ring-blue-300"
-          onClick={onRequestClose}
+      <div
+        className={
+          showMetadataTab
+            ? "flex-0 shrink-0 border-b border-gray-600 bg-gray-700 text-primary-300 shadow-sm"
+            : "flex-0 p-4 shadow-sm bg-gray-700 text-primary-300 flex items-center"
+        }
+      >
+        <div
+          className={
+            showMetadataTab
+              ? "flex items-center gap-2 px-3 pt-3 pb-3"
+              : "flex items-center w-full"
+          }
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            className="w-5 h-5 text-white"
+          <h4 className="font-medium text-indigo-100 flex-1">
+            {t("Edit Folder")}
+          </h4>
+          <button
+            className="bg-gray-300 bg-opacity-25 float-right rounded-full p-1 cursor-pointer focus:ring-blue-300"
+            onClick={handleClose}
           >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M6 18L18 6M6 6l12 12"
-            />
-          </svg>
-        </button>
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              className="w-5 h-5 text-white"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M6 18L18 6M6 6l12 12"
+              />
+            </svg>
+          </button>
+        </div>
+        {showMetadataTab && (
+          <LayerEditorTabs tabs={tabs} onSelect={setSelectedTab} />
+        )}
       </div>
       {!folder && <Spinner />}
-      {folder && (
+      {folder && activeTab === "settings" && (
         <div className="flex-1 overflow-y-auto px-4 pb-4">
           <div className="md:max-w-sm mt-5 relative">
             <MutableAutosaveInput
@@ -302,6 +377,20 @@ export default function FolderEditor({
             </div>
           )}
           <LayerSettingsChangeLogList tableOfContentsItemId={folder.id} />
+        </div>
+      )}
+      {folder && showMetadataTab && (
+        <div
+          className={
+            activeTab !== "metadata"
+              ? "hidden"
+              : "flex-1 flex flex-col overflow-y-hidden"
+          }
+        >
+          <OverlayMetataEditor
+            id={folder.id}
+            registerPreventUnload={registerPreventUnload}
+          />
         </div>
       )}
     </div>
