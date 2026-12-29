@@ -14238,7 +14238,7 @@ code {
 .mapboxgl-popup-close-button:focus {
   border: none;
   outline: none;
-  font-size: 12px;
+  font-size: 1.25rem;
   font-weight: bold;
 }
 
@@ -14684,11 +14684,6 @@ input[type="checkbox"][indeterminate="true"]:checked {
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='8' height='2' x='4' y='7' rx='1'/%3E%3C/svg%3E");
 }
 
-.SketchPopup .mapboxgl-popup-close-button {
-  padding-left: 8px;
-  padding-right: 8px;
-}
-
 .SketchPopup .mapboxgl-popup-content {
   padding: 0;
 }
@@ -14714,10 +14709,15 @@ input[type="checkbox"][indeterminate="true"]:checked {
   z-index:10;
   display:flex;
   align-items:center;
+  justify-content:center;
   --tw-bg-opacity:1;
   background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1));
-  padding-left:0.125rem;
-  padding-right:0.125rem;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin: 0.25rem;
+  padding: 0;
+  font-size: 1.25rem;
+  line-height: 1;
   border-radius: 100%
 }
 
@@ -14725,7 +14725,7 @@ input[type="checkbox"][indeterminate="true"]:checked {
   overflow-x:hidden !important;
   padding-left:0.75rem !important;
   padding-right:0.75rem !important;
-  padding-top:1rem !important
+  padding-top:2rem !important
 }
 
 /* Inline metric loading dots */
