@@ -1,8 +1,9 @@
 /* eslint-disable i18next/no-literal-string */
+import { DOMParser, DOMSerializer, Node, Slice } from "prosemirror-model";
 import { EditorState } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { formElements } from "./config";
-import {
+import surveyImageDropPlugin, {
   findImageInsertTarget,
   imageFilesFromList,
   insertImageDataURL,
@@ -11,6 +12,10 @@ import {
   shouldInlineSurveyImage,
   SURVEY_INLINE_IMAGE_MAX_BYTES,
 } from "./surveyImageDropPlugin";
+
+/** Larger than both the old 32 KiB cutoff and the current 8 KiB cutoff. */
+const LEGACY_FIREFOX_DATA_URI =
+  "data:image/png;base64," + "A".repeat(40 * 1024);
 
 function makeFile(name: string, type: string, size = 3): File {
   return new File([new Uint8Array(size)], name, { type });
@@ -228,6 +233,167 @@ describe("insertImageFiles", () => {
     expect(uploadFile).toHaveBeenCalledTimes(1);
     expect(view.state.doc.child(1).child(0).attrs.src).toBe(
       "https://images.example/legend"
+    );
+    view.destroy();
+    root.remove();
+  });
+});
+
+describe("legacy Firefox data URI images", () => {
+  function legacyQuestionDocJSON() {
+    return {
+      type: "doc",
+      content: [
+        {
+          type: "question",
+          content: [{ type: "text", text: "Where do you fish?" }],
+        },
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Reference the legend below." },
+            {
+              type: "image",
+              attrs: {
+                src: LEGACY_FIREFOX_DATA_URI,
+                alt: "legend",
+                title: null,
+              },
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  it("loads, serializes, and roundtrips a stored data URI larger than the inline threshold", () => {
+    const schema = formElements.questions.schema;
+    const doc = Node.fromJSON(schema, legacyQuestionDocJSON());
+    expect(doc.child(1).child(1).attrs.src).toBe(LEGACY_FIREFOX_DATA_URI);
+    expect(doc.child(1).child(1).attrs.src.length).toBeGreaterThan(
+      SURVEY_INLINE_IMAGE_MAX_BYTES
+    );
+
+    const serialized = DOMSerializer.fromSchema(schema).serializeFragment(
+      doc.content
+    );
+    const container = document.createElement("div");
+    container.appendChild(serialized);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      LEGACY_FIREFOX_DATA_URI
+    );
+
+    const roundtrip = Node.fromJSON(schema, doc.toJSON());
+    expect(roundtrip.child(1).child(1).attrs.src).toBe(LEGACY_FIREFOX_DATA_URI);
+    expect(roundtrip.eq(doc)).toBe(true);
+  });
+
+  it("parses Firefox-style HTML that stores the image as a data URI", () => {
+    const schema = formElements.questions.schema;
+    const wrap = document.createElement("div");
+    wrap.innerHTML = `<h1 data-question="yes">Where do you fish?</h1><p>Reference the legend below.<img src="${LEGACY_FIREFOX_DATA_URI}" alt="legend"></p>`;
+    const doc = DOMParser.fromSchema(schema).parse(wrap);
+    const image = doc.child(1).child(1);
+    expect(image.type.name).toBe("image");
+    expect(image.attrs.src).toBe(LEGACY_FIREFOX_DATA_URI);
+    expect(image.attrs.alt).toBe("legend");
+  });
+
+  it("does not rewrite a stored data URI when the document is edited", () => {
+    const schema = formElements.questions.schema;
+    const doc = Node.fromJSON(schema, legacyQuestionDocJSON());
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const view = new EditorView(root, {
+      state: EditorState.create({
+        schema,
+        doc,
+        plugins: [surveyImageDropPlugin({ schema })],
+      }),
+    });
+    view.dispatch(view.state.tr.insertText("!", 2));
+    expect(view.state.doc.child(1).child(1).attrs.src).toBe(
+      LEGACY_FIREFOX_DATA_URI
+    );
+    view.destroy();
+    root.remove();
+  });
+
+  it("leaves in-editor image moves to ProseMirror even if the drag carries a file", () => {
+    const schema = formElements.questions.schema;
+    const doc = Node.fromJSON(schema, legacyQuestionDocJSON());
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const plugin = surveyImageDropPlugin({ schema });
+    const view = new EditorView(root, {
+      state: EditorState.create({
+        schema,
+        doc,
+        plugins: [plugin],
+      }),
+    });
+    const file = makeFile("legend.png", "image/png", 64);
+    const event = {
+      dataTransfer: { files: [file] },
+      preventDefault: jest.fn(),
+      clientX: 0,
+      clientY: 0,
+    };
+    view.dragging = {
+      slice: new Slice(doc.child(1).child(1), 0, 0),
+      move: true,
+    };
+    const handleDrop = plugin.props.handleDrop;
+    expect(handleDrop).toBeDefined();
+    const handled = handleDrop!.call(
+      plugin,
+      view,
+      event as unknown as DragEvent,
+      view.dragging.slice,
+      true
+    );
+    expect(handled).toBe(false);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(view.state.doc.child(1).child(1).attrs.src).toBe(
+      LEGACY_FIREFOX_DATA_URI
+    );
+    view.destroy();
+    root.remove();
+  });
+
+  it("does not intercept paste of HTML that already contains a data URI image", () => {
+    const schema = formElements.questions.schema;
+    const doc = Node.fromJSON(schema, legacyQuestionDocJSON());
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const plugin = surveyImageDropPlugin({ schema });
+    const view = new EditorView(root, {
+      state: EditorState.create({
+        schema,
+        doc,
+        plugins: [plugin],
+      }),
+    });
+    const event = {
+      clipboardData: {
+        types: ["text/html", "Files"],
+        files: [makeFile("legend.png", "image/png", 64)],
+        getData: () =>
+          `<img src="${LEGACY_FIREFOX_DATA_URI}" alt="legend">`,
+      },
+      preventDefault: jest.fn(),
+    };
+    const handlePaste = plugin.props.handlePaste;
+    expect(handlePaste).toBeDefined();
+    const handled = handlePaste!.call(
+      plugin,
+      view,
+      event as unknown as ClipboardEvent
+    );
+    expect(handled).toBe(false);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(view.state.doc.child(1).child(1).attrs.src).toBe(
+      LEGACY_FIREFOX_DATA_URI
     );
     view.destroy();
     root.remove();

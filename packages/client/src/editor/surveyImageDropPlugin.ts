@@ -247,7 +247,8 @@ function clipboardHasTextOrHtml(clipboardData: DataTransfer): boolean {
  * Chrome does not insert dropped image files into contentEditable, while
  * Firefox does. This plugin handles those files in both browsers: small
  * images stay inline as data URIs, and larger images upload through the
- * provided Cloudflare Images uploader.
+ * provided Cloudflare Images uploader. Existing image nodes, including
+ * data URIs already stored in survey documents, are left unchanged.
  */
 export default function surveyImageDropPlugin(
   schemaOrOptions?: Schema | SurveyImageDropOptions
@@ -298,7 +299,13 @@ export default function surveyImageDropPlugin(
       decorations(state) {
         return surveyImageDropPluginKey.getState(state);
       },
-      handleDrop(view, event) {
+      handleDrop(view, event, _slice, moved) {
+        // In-editor drags of an existing image, including legacy Firefox
+        // data URIs, can also put a file on the dataTransfer. Leave those
+        // to ProseMirror so the stored src is moved rather than re-inserted.
+        if (moved || view.dragging) {
+          return false;
+        }
         const dropped = event as DragEvent;
         const files = imageFilesFromList(dropped.dataTransfer?.files);
         if (files.length === 0) {
