@@ -300,5 +300,5 @@ export type TocMenuItemType = Pick<
   | "primaryDownloadUrl"
   | "dataSourceType"
 > & {
-  hideChildren?: boolean | null;
+  hideChildren?: boolean;
 };
