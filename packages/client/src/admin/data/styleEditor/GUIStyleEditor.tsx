@@ -65,13 +65,18 @@ export default function GUIStyleEditor({
 
   const [styleJSON, setStyleJSON] = useState(JSON.parse(style) as Layer[]);
 
+  // Reload from CodeMirror after undo/redo. Do not key this off
+  // editorRef.current?.view: the view is often missing on the first render and
+  // only shows up after the first GUI edit. Re-reading CodeMirror at that
+  // moment restored the previous document and dropped the first change.
   useEffect(() => {
     const view = editorRef.current?.view;
     if (view) {
       const doc = view.state.doc.toString();
       setStyleJSON(JSON.parse(doc) as Layer[]);
     }
-  }, [editorRef.current?.view, setStyleJSON, undoRedoCounter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [undoRedoCounter]);
 
   const visualizationType = useMemo(
     () => determineVisualizationType(geostats, supportedTypes, styleJSON),
