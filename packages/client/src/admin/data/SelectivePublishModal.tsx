@@ -18,6 +18,7 @@ import {
   LayersAndSourcesForItemsDocument,
   ProjectMetadataDocument,
   PublishedTableOfContentsDocument,
+  ResolvableLayerCommentThreadFragment,
   SelectivePublishDetailsQuery,
   usePublishTableOfContentsItemsMutation,
   useSelectivePublishDetailsQuery,
@@ -25,6 +26,7 @@ import {
 import useProjectId from "../../useProjectId";
 import LayerCartographyRevisionModal from "./LayerCartographyRevisionModal";
 import LayerMetadataRevisionModal from "./LayerMetadataRevisionModal";
+import ResolvableComment from "./TableOfContentsItemEditor/ResolvableComment";
 import {
   PublishBadge,
   SummaryMetaRow,
@@ -225,6 +227,9 @@ export default function SelectivePublishModal({
     tocId: number;
     initialId?: string;
   } | null>(null);
+  const [recentlyResolvedThreads, setRecentlyResolvedThreads] = useState<
+    Map<number, ResolvableLayerCommentThreadFragment>
+  >(() => new Map());
 
   const project = detailsQuery.data?.projectBySlug;
   const units = useMemo(
@@ -356,6 +361,29 @@ export default function SelectivePublishModal({
     );
   };
 
+  const unresolvedCommentByDraftId = useMemo(() => {
+    const comments = new Map<number, ResolvableLayerCommentThreadFragment>();
+    for (const item of project?.draftTableOfContentsItems || []) {
+      if (item.isFolder || !item.unresolvedComment) {
+        continue;
+      }
+      comments.set(item.id, item.unresolvedComment);
+    }
+    for (const [draftId, thread] of recentlyResolvedThreads) {
+      comments.set(draftId, thread);
+    }
+    return comments;
+  }, [project?.draftTableOfContentsItems, recentlyResolvedThreads]);
+
+  const unresolvedCommentFor = (
+    unit: SelectiveUnit
+  ): ResolvableLayerCommentThreadFragment | undefined => {
+    if (unit.isFolder || unit.draftId == null) {
+      return undefined;
+    }
+    return unresolvedCommentByDraftId.get(unit.draftId);
+  };
+
   const groupsFor = (kind: PublishKind) =>
     units
       .filter((unit) => unit.kind === kind && !unit.includedInBundle)
@@ -476,6 +504,23 @@ export default function SelectivePublishModal({
                         highlighted={highlighted}
                         crumbsById={crumbsById}
                         summaryFor={summaryFor}
+                        unresolvedCommentFor={unresolvedCommentFor}
+                        onResolvedThread={(draftId, resolvedThread) => {
+                          setRecentlyResolvedThreads((prev) => {
+                            const next = new Map(prev);
+                            next.set(draftId, resolvedThread);
+                            return next;
+                          });
+                          void detailsQuery.refetch();
+                        }}
+                        onReopenedThread={(draftId) => {
+                          setRecentlyResolvedThreads((prev) => {
+                            const next = new Map(prev);
+                            next.delete(draftId);
+                            return next;
+                          });
+                          void detailsQuery.refetch();
+                        }}
                         t={t}
                         onToggleSection={(checked) => {
                           const ids = groupsFor(kind).map(
@@ -579,6 +624,9 @@ function UnitSection({
   highlighted,
   crumbsById,
   summaryFor,
+  unresolvedCommentFor,
+  onResolvedThread,
+  onReopenedThread,
   t,
   onToggleSection,
   onCheck,
@@ -596,6 +644,14 @@ function UnitSection({
   highlighted: Set<string>;
   crumbsById: Map<string, CrumbSource>;
   summaryFor: (unit: SelectiveUnit) => PublishSummaryRow | undefined;
+  unresolvedCommentFor: (
+    unit: SelectiveUnit
+  ) => ResolvableLayerCommentThreadFragment | undefined;
+  onResolvedThread: (
+    draftId: number,
+    resolvedThread: ResolvableLayerCommentThreadFragment
+  ) => void;
+  onReopenedThread: (draftId: number) => void;
   t: (key: string, options?: Record<string, unknown>) => string;
   onToggleSection: (checked: boolean) => void;
   onCheck: (stableId: string) => void;
@@ -646,12 +702,15 @@ function UnitSection({
                 crumbsById
               ).filter((crumb) => !crumb.added)}
               summary={summaryFor(group.leader)}
+              unresolvedComment={unresolvedCommentFor(group.leader)}
               t={t}
               onCheck={() => onCheck(group.leader.stableId)}
               onUncheck={() => onUncheck(group.leader.stableId)}
               onPromote={() => onPromote(group.leader.stableId)}
               onOpenMetadata={onOpenMetadata}
               onOpenCartography={onOpenCartography}
+              onResolvedThread={onResolvedThread}
+              onReopenedThread={onReopenedThread}
             />
             {shared
               ? group.mates.map((mate) => (
@@ -659,6 +718,9 @@ function UnitSection({
                     key={mate.stableId}
                     mate={mate}
                     together={coPublishGroup(mate.stableId, explicit, units)}
+                    unresolvedComment={unresolvedCommentFor(mate)}
+                    onResolvedThread={onResolvedThread}
+                    onReopenedThread={onReopenedThread}
                   />
                 ))
               : null}
@@ -678,12 +740,15 @@ function UnitRow({
   inside,
   crumbs,
   summary,
+  unresolvedComment,
   t,
   onCheck,
   onUncheck,
   onPromote,
   onOpenMetadata,
   onOpenCartography,
+  onResolvedThread,
+  onReopenedThread,
 }: {
   unit: SelectiveUnit;
   implied: boolean;
@@ -693,12 +758,18 @@ function UnitRow({
   inside: SelectiveUnit[];
   crumbs: { stableId: string; title: string; added: boolean }[];
   summary?: PublishSummaryRow;
+  unresolvedComment?: ResolvableLayerCommentThreadFragment;
   t: (key: string, options?: Record<string, unknown>) => string;
   onCheck: () => void;
   onUncheck: () => void;
   onPromote: () => void;
   onOpenMetadata: (tocId: number, initialId?: string) => void;
   onOpenCartography: (tocId: number, initialId?: string) => void;
+  onResolvedThread: (
+    draftId: number,
+    resolvedThread: ResolvableLayerCommentThreadFragment
+  ) => void;
+  onReopenedThread: (draftId: number) => void;
 }) {
   // eslint-disable-next-line i18next/no-literal-string
   const inputId = `selective-publish-${unit.stableId}`;
@@ -828,6 +899,21 @@ function UnitRow({
               >
                 {t("Other changes")}
               </span>
+            </div>
+          ) : null}
+          {unresolvedComment && unit.draftId != null ? (
+            <div
+              data-testid={`selective-publish-unresolved-comment-${unit.stableId}`}
+            >
+              <ResolvableComment
+                comment={unresolvedComment}
+                onResolved={(resolvedComment) => {
+                  onResolvedThread(unit.draftId as number, resolvedComment);
+                }}
+                onReopened={() => {
+                  onReopenedThread(unit.draftId as number);
+                }}
+              />
             </div>
           ) : null}
         </div>
@@ -984,9 +1070,18 @@ function InsideItemsPopover({
 function NestedMate({
   mate,
   together,
+  unresolvedComment,
+  onResolvedThread,
+  onReopenedThread,
 }: {
   mate: SelectiveUnit;
   together: SelectiveUnit[];
+  unresolvedComment?: ResolvableLayerCommentThreadFragment;
+  onResolvedThread: (
+    draftId: number,
+    resolvedThread: ResolvableLayerCommentThreadFragment
+  ) => void;
+  onReopenedThread: (draftId: number) => void;
 }) {
   const removed = mate.kind === "removed";
   return (
@@ -1006,6 +1101,22 @@ function NestedMate({
         ) : null}
         <span className="min-w-0">{mate.title}</span>
       </p>
+      {unresolvedComment && mate.draftId != null ? (
+        <div
+          className="mt-2"
+          data-testid={`selective-publish-unresolved-comment-${mate.stableId}`}
+        >
+          <ResolvableComment
+            comment={unresolvedComment}
+            onResolved={(resolvedComment) => {
+              onResolvedThread(mate.draftId as number, resolvedComment);
+            }}
+            onReopened={() => {
+              onReopenedThread(mate.draftId as number);
+            }}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
