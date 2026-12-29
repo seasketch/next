@@ -7,7 +7,10 @@ import {
 import { sortFormElements } from "./sortFormElements";
 import { Feature, FeatureCollection, Geometry } from "geojson";
 import { componentExportHelpers } from ".";
-import { getUnskippedInputElementsForCompletedResponse } from "../surveys/paging";
+import {
+  getAlwaysSkippedInputElements,
+  getUnskippedInputElementsForCompletedResponse,
+} from "../surveys/paging";
 
 export function getAnswers(
   componentName: string,
@@ -36,7 +39,14 @@ type ExportRow = { [key: string]: string | boolean | number | null } & {
 
 type FormElement = Pick<
   FormElementDetailsFragment,
-  "typeId" | "componentSettings" | "exportId" | "position" | "id" | "isInput"
+  | "typeId"
+  | "componentSettings"
+  | "exportId"
+  | "position"
+  | "id"
+  | "isInput"
+  | "jumpToId"
+  | "subordinateTo"
 >;
 
 export function getDataForExport(
@@ -81,6 +91,10 @@ export function getDataForExport(
       );
     }
   }
+  const alwaysSkippedElements = getAlwaysSkippedInputElements(
+    sortedElements,
+    rules
+  );
   for (const response of responses.filter((r) => !r.archived)) {
     // meta columns
     const row: ExportRow = {
@@ -97,11 +111,17 @@ export function getDataForExport(
       archived: response.archived || false,
     };
     // answer data
-    const elements = getUnskippedInputElementsForCompletedResponse(
+    const unskippedElements = getUnskippedInputElementsForCompletedResponse(
       sortedElements,
       rules,
       response.data
     );
+    const elements = [
+      ...unskippedElements,
+      ...alwaysSkippedElements.filter(
+        (el) => !unskippedElements.some((shown) => shown.id === el.id)
+      ),
+    ];
     const answers = getAnswersAsProperties(elements, response.data);
     rows.push({ ...row, ...answers });
   }
