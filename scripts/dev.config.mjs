@@ -17,6 +17,7 @@
 //
 // Which data services actually start also depends on packages/api/.env; see
 // scripts/dev.data.mjs.
+import { composeBuildSpecs } from "./dev.compose.mjs";
 import { dataStack, invokePath } from "./dev.data.mjs";
 
 const dev = dataStack("dev");
@@ -50,14 +51,29 @@ export const e2eStack = {
   },
 };
 
-// Compose commands for a data container. `--build` picks up source changes
-// since the last start (a cache hit when nothing changed), then the entry
-// follows the container's log. CI starts once.
+// Compose commands for a data container. In dev mode, buildable containers
+// (spatial-uploads, subdivision) only pass `--build` when the local image is
+// missing, its Dockerfile/manifests changed, or `--rebuild` was passed; live
+// code edits are synced in by `compose-watch` (`x-initialSync: true`). CI does
+// not run `compose-watch`, so `--ci` always passes `--build` for buildable
+// containers. Prebuilt images (elasticmq) never need `--build`.
 function composeService(name) {
-  const up = `docker compose --profile data up -d --build --wait ${name}`;
+  const buildable = name in composeBuildSpecs;
+  const up = (withBuild) =>
+    `docker compose --profile data up -d${withBuild ? " --build" : ""} --wait ${name}`;
+  if (!buildable) {
+    return {
+      command: `${up(false)} && docker compose --profile data logs -f --no-log-prefix ${name}`,
+      ciCommand: up(false),
+    };
+  }
   return {
-    command: `${up} && docker compose --profile data logs -f --no-log-prefix ${name}`,
-    ciCommand: up,
+    command: (_started, options = {}) => {
+      const withBuild = Boolean(options.rebuildServices?.has(name));
+      const stamp = withBuild ? ` && node scripts/dev.compose.mjs stamp ${name}` : "";
+      return `${up(withBuild)}${stamp} && docker compose --profile data logs -f --no-log-prefix ${name}`;
+    },
+    ciCommand: up(true),
   };
 }
 

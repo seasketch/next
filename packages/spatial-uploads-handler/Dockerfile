@@ -313,10 +313,19 @@ COPY packages/geostats-types/package.json ./packages/geostats-types/
 COPY packages/metadata-parser/package.json ./packages/metadata-parser/
 COPY packages/ai-data-analyst/package.json ./packages/ai-data-analyst/
 RUN npm install --no-audit --no-fund
-COPY packages/spatial-uploads-handler ./packages/spatial-uploads-handler
 COPY packages/geostats-types ./packages/geostats-types
 COPY packages/metadata-parser ./packages/metadata-parser
 COPY packages/ai-data-analyst ./packages/ai-data-analyst
+# Copy spatial-uploads-handler source and config explicitly rather than the
+# whole directory: .dockerignore exempts packages/spatial-uploads-handler/dist
+# for Compose Watch, so copying the directory would pull host dist/ into the
+# context and bust this build layer whenever spatial-uploads-tsc emits.
+COPY packages/spatial-uploads-handler/tsconfig.json \
+     packages/spatial-uploads-handler/handler.ts \
+     packages/spatial-uploads-handler/*.d.ts \
+     ./packages/spatial-uploads-handler/
+COPY packages/spatial-uploads-handler/src ./packages/spatial-uploads-handler/src
+COPY packages/spatial-uploads-handler/bin ./packages/spatial-uploads-handler/bin
 RUN npm run build --workspace=spatial-uploads-handler
 
 FROM runtime

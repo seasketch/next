@@ -14,6 +14,7 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import concurrently from "concurrently";
 import { createStream } from "rotating-file-stream";
+import { selectComposeRebuilds } from "./dev.compose.mjs";
 import {
   defaultProfile,
   e2eStack,
@@ -39,12 +40,15 @@ let ignoredProductionVariables = [];
 
 function usage() {
   console.error(
-    `Usage: npm run dev -- [--profile ${profileNames.join("|")}] [--local-data] [--ci] [--only <service>]`
+    `Usage: npm run dev -- [--profile ${profileNames.join("|")}] [--local-data] [--rebuild] [--ci] [--only <service>]`
   );
   console.error(`Services: ${services.map((service) => service.name).join(", ")}`);
   console.error(`The default profile is ${defaultProfile}.`);
   console.error(
     "--local-data starts every data service and ignores the production values in packages/api/.env."
+  );
+  console.error(
+    "--rebuild forces docker compose to rebuild local container images (spatial-uploads, subdivision)."
   );
   process.exit(1);
 }
@@ -54,12 +58,15 @@ function parseArgs(argv) {
   let ci = false;
   let only = null;
   let localData = false;
+  let rebuild = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--ci") {
       ci = true;
     } else if (arg === "--local-data") {
       localData = true;
+    } else if (arg === "--rebuild") {
+      rebuild = true;
     } else if (arg === "--profile") {
       profile = argv[++i];
       if (!profile || profile.startsWith("--")) {
@@ -85,7 +92,7 @@ function parseArgs(argv) {
     console.error("--local-data starts the data services; it does not combine with --profile core");
     usage();
   }
-  return { profile, ci, only, localData };
+  return { profile, ci, only, localData, rebuild };
 }
 
 function serviceByName(name) {
@@ -133,13 +140,13 @@ function envFor(service, profile, localScreenshotter, started, apiEnv) {
   return env;
 }
 
-function resolveCommand(service, ci, started) {
+function resolveCommand(service, ci, started, options) {
   const command = ci ? service.ciCommand : service.command;
-  return typeof command === "function" ? command(started) : command;
+  return typeof command === "function" ? command(started, options) : command;
 }
 
-function commandFor(service, ci, profile, started) {
-  const command = resolveCommand(service, ci, started);
+function commandFor(service, ci, profile, started, options) {
+  const command = resolveCommand(service, ci, started, options);
   if (!command) {
     return command;
   }
@@ -167,8 +174,8 @@ function commandFor(service, ci, profile, started) {
   return `"${waitOnBin}" ${urls.join(" ")} && ${command}`;
 }
 
-function runOne(service, started, apiEnv) {
-  const command = resolveCommand(service, false, started);
+function runOne(service, started, apiEnv, options) {
+  const command = resolveCommand(service, false, started, options);
   if (!command) {
     report(`${service.name} has nothing to start with the current selection`);
     process.exit(1);
@@ -308,7 +315,7 @@ function unbuiltPackages() {
   return missing;
 }
 
-const { profile, ci, only, localData } = parseArgs(process.argv.slice(2));
+const { profile, ci, only, localData, rebuild } = parseArgs(process.argv.slice(2));
 if (profile === "e2e") {
   logsDir = path.join(root, ".logs", "e2e");
 }
@@ -351,10 +358,18 @@ if (only) {
       `${only} is pointed at production by packages/api/.env. Starting it anyway; the API will not use it.`
     );
   }
-  runOne(service, started, apiEnv);
+  const { rebuildServices, reasons } = await selectComposeRebuilds([service], rebuild);
+  for (const [name, reason] of reasons) {
+    report(`[${name}] rebuilding container image (${reason})`);
+  }
+  runOne(service, started, apiEnv, { rebuildServices });
 } else {
+  const { rebuildServices, reasons } = ci
+    ? { rebuildServices: new Set(), reasons: new Map() }
+    : await selectComposeRebuilds(selectedServices, rebuild);
+  const commandOptions = { rebuildServices };
   const selected = selectedServices.flatMap((service) => {
-    const command = commandFor(service, ci, profile, started);
+    const command = commandFor(service, ci, profile, started, commandOptions);
     if (!command) {
       return [];
     }
@@ -392,6 +407,9 @@ if (only) {
   }
   for (const line of dataNotices(profile, started, apiEnv)) {
     report(line);
+  }
+  for (const [name, reason] of reasons) {
+    report(`[${name}] rebuilding container image (${reason})`);
   }
   if (profile === "e2e") {
     report(`Service logs: ${logsDir}`);

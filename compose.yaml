@@ -213,10 +213,15 @@ services:
       start_period: 30s
     develop:
       watch:
+        # Match spatial-uploads: reconcile local .py edits into a reused
+        # container on startup so dev mode does not need --build on every boot.
         - action: sync+restart
           path: ./packages/subdivision-worker
           target: /var/task
+          x-initialSync: true
           ignore:
             - README.md
             - Dockerfile
             - requirements.txt
+            - __pycache__
+            - "*.pyc"
