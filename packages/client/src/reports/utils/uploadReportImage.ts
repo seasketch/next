@@ -2,6 +2,12 @@ import { ApolloClient } from "@apollo/client";
 import { CreateFileUploadForAboutPageDocument } from "../../generated/graphql";
 import axios from "axios";
 
+type UploadImageOptions = {
+  /** Fraction of bytes sent, or null once sent and awaiting a response. */
+  onProgress?: (fraction: number | null) => void;
+  signal?: AbortSignal;
+};
+
 /**
  * Upload an image file to Cloudflare Images and return the hosted URL.
  * Reuses the same upload infrastructure as the About Page editor.
@@ -9,7 +15,8 @@ import axios from "axios";
 export async function uploadReportImage(
   client: ApolloClient<any>,
   projectId: number,
-  file: File
+  file: File,
+  { onProgress, signal }: UploadImageOptions = {}
 ): Promise<string> {
   const response = await client
     .mutate({
@@ -25,21 +32,26 @@ export async function uploadReportImage(
       throw new Error(`Failed to create file upload. ${e.message}`);
     });
 
-  const uploadUrl =
-    response?.data?.createFileUpload?.cloudflareImagesUploadUrl;
+  const uploadUrl = response?.data?.createFileUpload?.cloudflareImagesUploadUrl;
   if (!uploadUrl) {
     throw new Error("Failed to get upload URL");
   }
 
   const formData = new FormData();
   formData.append("file", file);
-  const res = await axios({ url: uploadUrl, method: "POST", data: formData });
+  const res = await axios({
+    url: uploadUrl,
+    method: "POST",
+    data: formData,
+    signal,
+    onUploadProgress:
+      onProgress &&
+      (({ loaded, total }: ProgressEvent) =>
+        onProgress(loaded < total ? loaded / total : null)),
+  });
   const resData = res.data as Record<string, any> | undefined;
 
-  if (
-    resData?.result?.variants &&
-    Array.isArray(resData.result.variants)
-  ) {
+  if (resData?.result?.variants && Array.isArray(resData.result.variants)) {
     const variants = resData.result.variants as string[];
     const prosemirrorEmbed = variants.find((v: string) =>
       /prosemirrorEmbed/.test(v)
@@ -81,9 +93,9 @@ export function createReportImageUploader(
   projectId: number,
   onError?: (e: Error) => void
 ) {
-  return async (file: File): Promise<string> => {
+  return async (file: File, options?: UploadImageOptions): Promise<string> => {
     try {
-      return await uploadReportImage(client, projectId, file);
+      return await uploadReportImage(client, projectId, file, options);
     } catch (e) {
       onError?.(e as Error);
       throw e;

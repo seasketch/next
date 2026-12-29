@@ -25,6 +25,7 @@ import { createPortal } from "react-dom";
 import { TFunction, useTranslation } from "react-i18next";
 import { getActiveMarks } from "./EditorMenuBar";
 import ImageTooltipControls from "../reports/widgets/ImageTooltipControls";
+import SurveyImageTooltipControls from "./SurveyImageTooltipControls";
 import { formElements } from "./config";
 import {
   CaretDownIcon,
@@ -378,6 +379,8 @@ export default function TooltipMenu({
   );
 
   const isSurveyQuestionSchema = schema === formElements.questions.schema;
+  const isSurveySchema =
+    isSurveyQuestionSchema || schema === formElements.content.schema;
   // Calculate position function
   const calculatePosition = useCallback(() => {
     if (suppressOnce) {
@@ -1156,7 +1159,16 @@ export default function TooltipMenu({
               }
             }}
           >
-            {selectedImage && view && imageUploadFile && (
+            {selectedImage && view && isSurveySchema && (
+              <div className="flex overflow-hidden items-center space-x-1">
+                <SurveyImageTooltipControls
+                  node={selectedImage.node}
+                  pos={selectedImage.pos}
+                  view={view}
+                />
+              </div>
+            )}
+            {selectedImage && view && imageUploadFile && !isSurveySchema && (
               <div className="flex overflow-hidden items-center space-x-1">
                 <ImageTooltipControls
                   node={selectedImage.node}

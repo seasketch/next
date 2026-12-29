@@ -2,7 +2,7 @@ import { EditorState } from "prosemirror-state";
 import { Node } from "prosemirror-model";
 import { formElements as editorConfig } from "../editor/config";
 import { EditorView } from "prosemirror-view";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   useUpdateAlternateLanguageSettingsMutation,
   useUpdateComponentSettingsMutation,
@@ -20,6 +20,9 @@ import {
 } from "../editor/blurSelectionPlugin";
 import { FormLanguageContext, SurveyContext } from "./FormElement";
 import EditorLanguageSelector from "../surveys/EditorLanguageSelector";
+import surveyImageDropPlugin from "../editor/surveyImageDropPlugin";
+import { createReportImageUploader } from "../reports/utils/uploadReportImage";
+import useSurveyImageUploadMessages from "../editor/useSurveyImageUploadMessages";
 
 export default function BodyEditor({
   formElementId,
@@ -74,17 +77,32 @@ export default function BodyEditor({
   const [updateAlternateLanguageSettings] =
     useUpdateAlternateLanguageSettingsMutation();
   const client = useApolloClient();
+  const getImageUploadMessages = useSurveyImageUploadMessages();
   const viewRef = useRef<EditorView>();
   const root = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<EditorState>();
   const saveRef = useRef<((doc: any) => void) | null>(null);
+  const projectId = surveyContext?.projectId;
+  const uploadFile = useMemo(() => {
+    if (!projectId) {
+      return undefined;
+    }
+    return createReportImageUploader(client, projectId);
+  }, [client, projectId]);
 
   useEffect(() => {
     const doc = body ? Node.fromJSON(schema, body) : undefined;
     const view = new EditorView(root.current!, {
       state: EditorState.create({
         schema,
-        plugins: [...plugins, createBlurSelectionPlugin()],
+        plugins: [
+          ...plugins,
+          createBlurSelectionPlugin(),
+          surveyImageDropPlugin({
+            uploadFile,
+            getMessages: getImageUploadMessages,
+          }),
+        ],
         doc,
       }),
       dispatchTransaction: (transaction) => {
@@ -151,7 +169,7 @@ export default function BodyEditor({
     return () => {
       view.destroy();
     };
-  }, [formElementId, selectedLanguage]);
+  }, [formElementId, selectedLanguage, uploadFile, getImageUploadMessages]);
 
   const save = useDebouncedFn(
     (doc: any) => {

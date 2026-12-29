@@ -611,3 +611,158 @@ div[attachments="forumAttachments"] {
     margin-bottom: 0.5rem;
   }
 }
+
+/* Preview of a survey image while it uploads. See surveyImageUploadPreview.ts */
+.survey-image-upload {
+  display: block;
+  user-select: none;
+}
+
+.survey-image-upload-frame {
+  display: block;
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.survey-image-upload-clip {
+  display: block;
+  overflow: hidden;
+}
+
+.survey-image-upload-clip.no-preview {
+  width: 16rem;
+  max-width: 100%;
+  height: 8rem;
+  background: rgba(156, 163, 175, 0.4);
+}
+
+/* Delayed so that images stored inline, which are ready at once, don't flash. */
+.survey-image-upload-clip img {
+  animation: survey-image-upload-blur 0.3s 0.1s both;
+}
+
+.survey-image-upload-progress,
+.survey-image-upload-cancel {
+  position: absolute;
+  top: calc(50% - 1.75rem);
+  left: calc(50% - 1.75rem);
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 9999px;
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: survey-image-upload-fade 0.3s 0.1s both;
+}
+
+.survey-image-upload-progress {
+  background: rgba(17, 24, 39, 0.75);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.survey-image-upload-progress svg {
+  position: absolute;
+  inset: 0.25rem;
+  transform: rotate(-90deg);
+}
+
+.survey-image-upload-progress circle {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.25);
+  stroke-width: 4;
+}
+
+.survey-image-upload-progress circle.value {
+  stroke: white;
+  stroke-linecap: round;
+  stroke-dasharray: 25 100;
+  transition: stroke-dasharray 0.2s linear;
+}
+
+.survey-image-upload.indeterminate svg {
+  animation: survey-image-upload-spin 1s linear infinite;
+}
+
+/* The ring becomes a cancel button when pointed at or focused. */
+.survey-image-upload-cancel {
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.survey-image-upload-cancel:not(:hover):not(:focus-visible) {
+  color: transparent;
+}
+
+.survey-image-upload-frame:has(
+    .survey-image-upload-cancel:is(:hover, :focus-visible)
+  )
+  .percent {
+  visibility: hidden;
+}
+
+/* Stacks the message over the image, where the progress ring was. */
+.survey-image-upload.failed {
+  display: grid;
+  place-items: center;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.survey-image-upload.failed > * {
+  grid-area: 1 / 1;
+}
+
+.survey-image-upload.failed .survey-image-upload-clip {
+  opacity: 0.5;
+}
+
+.survey-image-upload.failed .survey-image-upload-clip img {
+  animation: none;
+}
+
+.survey-image-upload.failed .survey-image-upload-progress,
+.survey-image-upload.failed .survey-image-upload-cancel {
+  display: none;
+}
+
+.survey-image-upload-error {
+  @apply relative flex flex-wrap items-center gap-x-4 gap-y-1 m-2 px-4 py-3 rounded bg-white text-gray-900 text-sm shadow-lg;
+  max-width: 24rem;
+  border-left: 4px solid #dc2626;
+}
+
+.survey-image-upload-error .message {
+  flex-basis: 100%;
+}
+
+.survey-image-upload-error button {
+  @apply font-semibold underline;
+}
+
+@keyframes survey-image-upload-blur {
+  from {
+    filter: none;
+  }
+  to {
+    filter: blur(6px);
+  }
+}
+
+@keyframes survey-image-upload-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes survey-image-upload-spin {
+  from {
+    transform: rotate(-90deg);
+  }
+  to {
+    transform: rotate(270deg);
+  }
+}
