@@ -1,9 +1,26 @@
 /* eslint-disable i18next/no-literal-string */
 import { Schema } from "prosemirror-model";
-import { EditorState, Plugin } from "prosemirror-state";
-import { EditorView } from "prosemirror-view";
+import { EditorState, Plugin, PluginKey } from "prosemirror-state";
+import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 
 const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
+
+/** Images at or under this size stay inline as data URIs. Larger files upload. */
+export const SURVEY_INLINE_IMAGE_MAX_BYTES = 32 * 1024;
+
+/** Matches the About page / Cloudflare Images upload limit. */
+export const SURVEY_IMAGE_UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+
+export const surveyImageDropPluginKey = new PluginKey("surveyImageDropPlugin");
+
+export type SurveyImageUploadFn = (file: File) => Promise<string>;
+
+export type SurveyImageDropOptions = {
+  schema?: Schema;
+  uploadFile?: SurveyImageUploadFn;
+  onError?: (error: Error) => void;
+  inlineMaxBytes?: number;
+};
 
 export function isImageFile(file: File): boolean {
   if (file.type && file.type.startsWith("image/")) {
@@ -19,6 +36,13 @@ export function imageFilesFromList(
     return [];
   }
   return Array.from(files).filter(isImageFile);
+}
+
+export function shouldInlineSurveyImage(
+  file: File,
+  inlineMaxBytes: number = SURVEY_INLINE_IMAGE_MAX_BYTES
+): boolean {
+  return file.size <= inlineMaxBytes;
 }
 
 export function readFileAsDataURL(file: File): Promise<string> {
@@ -90,7 +114,7 @@ export function findImageInsertTarget(
   return null;
 }
 
-export function insertImageDataURL(
+export function insertImageSrc(
   view: EditorView,
   src: string,
   alt: string,
@@ -129,25 +153,87 @@ export function insertImageDataURL(
   return true;
 }
 
+/** @deprecated Use insertImageSrc. Kept for existing tests. */
+export const insertImageDataURL = insertImageSrc;
+
+let placeholderCounter = 0;
+
+function addPlaceholder(view: EditorView, pos: number, id: string) {
+  if (view.isDestroyed) {
+    return;
+  }
+  view.dispatch(
+    view.state.tr.setMeta(surveyImageDropPluginKey, {
+      type: "add",
+      pos,
+      id,
+    })
+  );
+}
+
+function removePlaceholder(view: EditorView, id: string) {
+  if (view.isDestroyed) {
+    return;
+  }
+  view.dispatch(
+    view.state.tr.setMeta(surveyImageDropPluginKey, {
+      type: "remove",
+      id,
+    })
+  );
+}
+
+async function resolveImageSrc(
+  file: File,
+  options: SurveyImageDropOptions
+): Promise<string> {
+  const inlineMaxBytes =
+    options.inlineMaxBytes ?? SURVEY_INLINE_IMAGE_MAX_BYTES;
+  if (shouldInlineSurveyImage(file, inlineMaxBytes)) {
+    return readFileAsDataURL(file);
+  }
+  if (file.size > SURVEY_IMAGE_UPLOAD_MAX_BYTES) {
+    throw new Error("File must be less than 10MB");
+  }
+  if (!options.uploadFile) {
+    throw new Error("Image upload is unavailable");
+  }
+  return options.uploadFile(file);
+}
+
 export async function insertImageFiles(
   view: EditorView,
   files: File[],
-  pos: number
+  pos: number,
+  options: SurveyImageDropOptions = {}
 ): Promise<void> {
   let insertPos = pos;
   for (const file of files) {
+    const inline = shouldInlineSurveyImage(
+      file,
+      options.inlineMaxBytes ?? SURVEY_INLINE_IMAGE_MAX_BYTES
+    );
+    const placeholderId = inline
+      ? null
+      : `survey-img-upload-${++placeholderCounter}`;
     try {
-      const src = await readFileAsDataURL(file);
-      const alt = file.name.replace(/\.[^.]+$/, "");
-      const inserted = insertImageDataURL(view, src, alt, insertPos);
-      if (inserted) {
-        insertPos = Math.min(
-          insertPos + 1,
-          view.state.doc.content.size
-        );
+      if (placeholderId) {
+        addPlaceholder(view, insertPos, placeholderId);
       }
-    } catch {
-      // Skip files the browser cannot read.
+      const src = await resolveImageSrc(file, options);
+      if (placeholderId) {
+        removePlaceholder(view, placeholderId);
+      }
+      const alt = file.name.replace(/\.[^.]+$/, "");
+      const inserted = insertImageSrc(view, src, alt, insertPos);
+      if (inserted) {
+        insertPos = Math.min(insertPos + 1, view.state.doc.content.size);
+      }
+    } catch (e) {
+      if (placeholderId) {
+        removePlaceholder(view, placeholderId);
+      }
+      options.onError?.(e instanceof Error ? e : new Error(String(e)));
     }
   }
 }
@@ -159,20 +245,66 @@ function clipboardHasTextOrHtml(clipboardData: DataTransfer): boolean {
 
 /**
  * Chrome does not insert dropped image files into contentEditable, while
- * Firefox does. Survey BodyEditor relies on that native path today, so this
- * plugin reads dropped/pasted image files and inserts them as data-URL images
- * to match the Firefox result.
+ * Firefox does. This plugin handles those files in both browsers: small
+ * images stay inline as data URIs, and larger images upload through the
+ * provided Cloudflare Images uploader.
  */
-export default function surveyImageDropPlugin(schema?: Schema): Plugin {
+export default function surveyImageDropPlugin(
+  schemaOrOptions?: Schema | SurveyImageDropOptions
+): Plugin {
+  const options: SurveyImageDropOptions =
+    schemaOrOptions && "nodes" in schemaOrOptions
+      ? { schema: schemaOrOptions }
+      : schemaOrOptions || {};
+
   return new Plugin({
+    key: surveyImageDropPluginKey,
+    state: {
+      init() {
+        return DecorationSet.empty;
+      },
+      apply(tr, set) {
+        set = set.map(tr.mapping, tr.doc);
+        const action = tr.getMeta(surveyImageDropPluginKey);
+        if (action?.type === "add") {
+          const widget = Decoration.widget(
+            action.pos,
+            () => {
+              const placeholder = document.createElement("div");
+              placeholder.className = "survey-image-placeholder";
+              placeholder.style.cssText =
+                "display: flex; align-items: center; justify-content: center; " +
+                "padding: 1.5em; margin: 0.5em 0; " +
+                "border: 2px dashed #d1d5db; border-radius: 0.5rem; " +
+                "background: #f9fafb; color: #6b7280; font-size: 0.875rem;";
+              placeholder.textContent = "Uploading image…";
+              return placeholder;
+            },
+            { id: action.id }
+          );
+          set = set.add(tr.doc, [widget]);
+        } else if (action?.type === "remove") {
+          const found = set.find(
+            undefined,
+            undefined,
+            (spec) => spec.id === action.id
+          );
+          set = set.remove(found);
+        }
+        return set;
+      },
+    },
     props: {
+      decorations(state) {
+        return surveyImageDropPluginKey.getState(state);
+      },
       handleDrop(view, event) {
         const dropped = event as DragEvent;
         const files = imageFilesFromList(dropped.dataTransfer?.files);
         if (files.length === 0) {
           return false;
         }
-        if (schema && !schema.nodes.image) {
+        if (options.schema && !options.schema.nodes.image) {
           return false;
         }
         dropped.preventDefault();
@@ -181,7 +313,7 @@ export default function surveyImageDropPlugin(schema?: Schema): Plugin {
           top: dropped.clientY,
         });
         const pos = coords ? coords.pos : view.state.selection.from;
-        void insertImageFiles(view, files, pos);
+        void insertImageFiles(view, files, pos, options);
         return true;
       },
       handlePaste(view, event) {
@@ -189,8 +321,6 @@ export default function surveyImageDropPlugin(schema?: Schema): Plugin {
         if (!clipboardData) {
           return false;
         }
-        // Leave HTML/text pastes to ProseMirror so copied <img> markup still
-        // parses through the schema.
         if (clipboardHasTextOrHtml(clipboardData)) {
           return false;
         }
@@ -199,7 +329,7 @@ export default function surveyImageDropPlugin(schema?: Schema): Plugin {
           return false;
         }
         event.preventDefault();
-        void insertImageFiles(view, files, view.state.selection.from);
+        void insertImageFiles(view, files, view.state.selection.from, options);
         return true;
       },
     },

@@ -6,11 +6,14 @@ import {
   findImageInsertTarget,
   imageFilesFromList,
   insertImageDataURL,
+  insertImageFiles,
   isImageFile,
+  shouldInlineSurveyImage,
+  SURVEY_INLINE_IMAGE_MAX_BYTES,
 } from "./surveyImageDropPlugin";
 
-function makeFile(name: string, type: string): File {
-  return new File(["img"], name, { type });
+function makeFile(name: string, type: string, size = 3): File {
+  return new File([new Uint8Array(size)], name, { type });
 }
 
 describe("isImageFile", () => {
@@ -24,6 +27,24 @@ describe("isImageFile", () => {
 
   it("rejects non-image files", () => {
     expect(isImageFile(makeFile("notes.txt", "text/plain"))).toBe(false);
+  });
+});
+
+describe("shouldInlineSurveyImage", () => {
+  it("keeps images at or under the inline threshold as data URIs", () => {
+    expect(
+      shouldInlineSurveyImage(
+        makeFile("tiny.png", "image/png", SURVEY_INLINE_IMAGE_MAX_BYTES)
+      )
+    ).toBe(true);
+  });
+
+  it("uploads images above the inline threshold", () => {
+    expect(
+      shouldInlineSurveyImage(
+        makeFile("legend.png", "image/png", SURVEY_INLINE_IMAGE_MAX_BYTES + 1)
+      )
+    ).toBe(false);
   });
 });
 
@@ -139,6 +160,71 @@ describe("insertImageDataURL", () => {
     expect(paragraph.child(0).type.name).toBe("image");
     expect(paragraph.child(0).attrs.src).toBe("data:image/png;base64,aaa");
     expect(root.querySelector("img")).not.toBeNull();
+    view.destroy();
+    root.remove();
+  });
+});
+
+describe("insertImageFiles", () => {
+  function makeView() {
+    const schema = formElements.questions.schema;
+    const doc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: "question",
+          content: [{ type: "text", text: "Where do you fish?" }],
+        },
+        {
+          type: "paragraph",
+          content: [{ type: "text", text: "Reference the legend below." }],
+        },
+      ],
+    });
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const view = new EditorView(root, {
+      state: EditorState.create({ schema, doc }),
+    });
+    return { view, root, paragraphPos: doc.child(0).nodeSize + 1 };
+  }
+
+  it("stores a small image as a data URI", async () => {
+    const { view, root, paragraphPos } = makeView();
+    const uploadFile = jest.fn();
+    await insertImageFiles(
+      view,
+      [makeFile("tiny.png", "image/png", 16)],
+      paragraphPos,
+      { uploadFile }
+    );
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(view.state.doc.child(1).child(0).attrs.src).toMatch(
+      /^data:image\/png/
+    );
+    view.destroy();
+    root.remove();
+  });
+
+  it("uploads a larger image through the provided uploader", async () => {
+    const { view, root, paragraphPos } = makeView();
+    const uploadFile = jest.fn(async () => "https://images.example/legend");
+    await insertImageFiles(
+      view,
+      [
+        makeFile(
+          "legend.png",
+          "image/png",
+          SURVEY_INLINE_IMAGE_MAX_BYTES + 8
+        ),
+      ],
+      paragraphPos,
+      { uploadFile }
+    );
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+    expect(view.state.doc.child(1).child(0).attrs.src).toBe(
+      "https://images.example/legend"
+    );
     view.destroy();
     root.remove();
   });

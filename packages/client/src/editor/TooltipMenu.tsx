@@ -25,6 +25,7 @@ import { createPortal } from "react-dom";
 import { TFunction, useTranslation } from "react-i18next";
 import { getActiveMarks } from "./EditorMenuBar";
 import ImageTooltipControls from "../reports/widgets/ImageTooltipControls";
+import SurveyImageTooltipControls from "./SurveyImageTooltipControls";
 import { formElements } from "./config";
 import {
   CaretDownIcon,
@@ -329,12 +330,14 @@ export default function TooltipMenu({
   schema,
   view,
   imageUploadFile,
+  onImageError,
 }: {
   schema: Schema;
   view?: EditorView;
   state?: EditorState;
   /** When provided, enables image-specific tooltip controls */
   imageUploadFile?: (file: File) => Promise<string>;
+  onImageError?: (error: Error) => void;
 }) {
   const { t } = useTranslation("admin:reports");
   const [position, setPosition] = useState<{
@@ -378,6 +381,8 @@ export default function TooltipMenu({
   );
 
   const isSurveyQuestionSchema = schema === formElements.questions.schema;
+  const isSurveySchema =
+    isSurveyQuestionSchema || schema === formElements.content.schema;
   // Calculate position function
   const calculatePosition = useCallback(() => {
     if (suppressOnce) {
@@ -1156,7 +1161,18 @@ export default function TooltipMenu({
               }
             }}
           >
-            {selectedImage && view && imageUploadFile && (
+            {selectedImage && view && isSurveySchema && (
+              <div className="flex overflow-hidden items-center space-x-1">
+                <SurveyImageTooltipControls
+                  node={selectedImage.node}
+                  pos={selectedImage.pos}
+                  view={view}
+                  uploadFile={imageUploadFile}
+                  onError={onImageError}
+                />
+              </div>
+            )}
+            {selectedImage && view && imageUploadFile && !isSurveySchema && (
               <div className="flex overflow-hidden items-center space-x-1">
                 <ImageTooltipControls
                   node={selectedImage.node}
