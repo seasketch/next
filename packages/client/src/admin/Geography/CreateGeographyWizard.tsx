@@ -1201,12 +1201,16 @@ function buildGeographyInputForCustomLayer(
 }
 
 export function labelForEEZ(props: {
-  UNION: string;
-  SOVEREIGN1: string;
+  UNION?: string | null;
+  SOVEREIGN1?: string | null;
 }): string {
-  let label = `${props.UNION || props.SOVEREIGN1}`;
-  // if (props.SOVEREIGN1 && props.UNION !== props.SOVEREIGN1) {
-  //   label += ` - ${props.UNION}`;
-  // }
-  return label;
+  const union = (props.UNION || "").trim();
+  const sovereign = (props.SOVEREIGN1 || "").trim();
+  // Marine Regions stores island groups and overseas territories in UNION
+  // (Gilbert Islands, Hawaii) while SOVEREIGN1 holds the country. Include both
+  // so the picker label and search match the country name.
+  if (union && sovereign && union !== sovereign) {
+    return `${union} (${sovereign})`;
+  }
+  return union || sovereign;
 }
