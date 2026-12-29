@@ -854,16 +854,14 @@ export default class LayerInteractivityManager extends EventEmitter {
         interactivitySetting.type === InteractivityType.AllPropertiesPopup
       ) {
         this.clearSidebarPopup();
-        const lyr = this.layers[top.layer.id];
-        // @ts-ignore
-        const layerLabel = (this.tocItemLabels || {})[lyr?.tocId]?.label;
+        const tocId = this.tocIdForFeature(top);
         const allPropsContent = renderAllPropertiesPopupHtml(
-          layerLabel,
+          tocId ? this.tocItemLabels[tocId]?.label : undefined,
           top.properties
         );
         const { element, footerTarget } = this.popupContentWithDataTablesFooter(
           allPropsContent,
-          this.tocIdForFeature(top),
+          tocId,
           top
         );
         this.setActivePopup(
