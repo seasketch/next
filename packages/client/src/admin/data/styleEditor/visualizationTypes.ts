@@ -1237,6 +1237,28 @@ export function extractValueRange(
   }
 }
 
+/**
+ * Domain Mapbox should tabulate `raster-color` over. Uses every stop, including
+ * transparent padding from "hide values outside range", so the 256-step ramp
+ * matches the palette instead of the original raster min/max.
+ */
+export function rasterColorRangeFromExpression(
+  expression: unknown
+): [number, number] | null {
+  if (!Array.isArray(expression) || expression.length < 3) {
+    return null;
+  }
+  const range = extractValueRange(expression as Expression, false);
+  if (
+    !Number.isFinite(range[0]) ||
+    !Number.isFinite(range[1]) ||
+    range[1] <= range[0]
+  ) {
+    return null;
+  }
+  return range;
+}
+
 export function buildStepExpression(
   buckets: Bucket[],
   palette: string | string[],
