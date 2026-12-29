@@ -72,6 +72,27 @@ export function getColumnTotalFromGeostats(
 }
 
 /**
+ * Overlapping sum as a fraction of the full-dataset column total.
+ * Returns null when the total is missing or the sum is not finite.
+ * A zero total yields 0 so empty layers do not divide by zero.
+ */
+export function overlappingSumPercentOfColumnTotal(
+  overlappingSum: number,
+  columnTotal: number | null
+): number | null {
+  if (columnTotal === null || !Number.isFinite(columnTotal)) {
+    return null;
+  }
+  if (!Number.isFinite(overlappingSum)) {
+    return null;
+  }
+  if (columnTotal === 0) {
+    return 0;
+  }
+  return overlappingSum / columnTotal;
+}
+
+/**
  * Numeric attribute names that have a recoverable full-dataset total in
  * geostats (finite avg and positive count).
  */

@@ -2182,7 +2182,7 @@ export function buildReportCommandGroups({
                 id: `overlay-layer-${tocId}-inline-column-stats`,
                 label: "Column Statistic",
                 description:
-                  "Summarize numeric columns with a mean, min, max, or distinct value count.",
+                  "Summarize numeric columns with a mean, min, max, sum, full-dataset total, or distinct value count.",
                 screenshotSrc: "/slashCommands/column-stats-inline.png",
                 run: (state, dispatch, view) => {
                   return insertInlineMetric(view, state.selection.ranges[0], {
@@ -2213,7 +2213,7 @@ export function buildReportCommandGroups({
                 id: `overlay-layer-${tocId}-column-stats-table`,
                 label: "Column Statistics Table",
                 description:
-                  "Show key statistics for a column such as min, max, mean, sum, and distinct value count.",
+                  "Show key statistics for a column such as min, max, mean, sum, full-dataset total, percent of total, and distinct value count.",
                 screenshotSrc: "/slashCommands/column-stats-table.png",
                 run: (state, dispatch, view) => {
                   return insertBlockMetric(view, state.selection.ranges[0], {

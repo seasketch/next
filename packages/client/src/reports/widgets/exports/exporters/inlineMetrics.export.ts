@@ -421,6 +421,13 @@ function extractInlineRawValue(
         ) as ColumnValuesMetric;
         const prop = (componentSettings.column as string) || "";
         const statKey = (componentSettings.stat as string) || "mean";
+        if (statKey === "total") {
+          const source =
+            opts.sources && opts.dependencies
+              ? filterSourcesForDeps(opts.sources, opts.dependencies)[0]
+              : undefined;
+          return getColumnTotalFromGeostats(source?.geostats, prop);
+        }
         return numberColumnStatOrZero(
           combined.value["*"],
           prop,

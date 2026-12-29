@@ -914,4 +914,104 @@ describe("widget export helpers", () => {
     expect(sections[0].rows[0].measure).toBe(50);
     expect(sections[0].rows[0].fractionOfGeography).toBe(0.25);
   });
+
+  test("buildInlineMetricsSection column_values total uses the full-dataset geostats sum", () => {
+    const dep: MetricDependency = {
+      type: "column_values",
+      subjectType: "fragments",
+      stableId: "layerA",
+      parameters: { includedColumns: ["Population"] },
+    };
+    const h = hashMetricDependency(dep, urlMap);
+    const metric = {
+      id: 1,
+      type: "column_values",
+      state: SpatialMetricState.Complete,
+      value: {
+        "*": {
+          Population: {
+            type: "number",
+            count: 4,
+            min: 10,
+            max: 40,
+            mean: 25,
+            stdDev: 5,
+            histogram: [],
+            countDistinct: 4,
+            sum: 6250,
+          },
+        },
+      },
+      dependencyHash: h,
+      sourceUrl: "https://example.com/a.geojson",
+      subject: {
+        __typename: "FragmentSubject",
+        geographies: [1],
+        sketches: [10],
+        hash: "frag1",
+      },
+    } as CardExportInput["metrics"][0];
+
+    const section = buildInlineMetricsSection({
+      ...minimalCardInput({
+        metrics: [metric],
+        sources: [
+          {
+            stableId: "layerA",
+            sourceUrl: "https://example.com/a.geojson",
+            tableOfContentsItem: { title: "Layer A" },
+            geostats: {
+              layerCount: 1,
+              layers: [
+                {
+                  layer: "test",
+                  count: 10,
+                  geometry: "Polygon",
+                  attributeCount: 1,
+                  attributes: [
+                    {
+                      attribute: "Population",
+                      type: "number",
+                      count: 100,
+                      values: {},
+                      min: 0,
+                      max: 100,
+                      stats: {
+                        avg: 250,
+                        stdev: 1,
+                        equalInterval: {},
+                        naturalBreaks: {},
+                        quantiles: [],
+                        geometricInterval: {},
+                        standardDeviations: {},
+                        histogram: [],
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          } as CardExportInput["sources"][0],
+        ],
+      }),
+      inlineNodes: [
+        {
+          walkIndex: 0,
+          dependencies: [dep],
+          componentSettings: {
+            presentation: "column_values",
+            stat: "total",
+            column: "Population",
+          },
+        },
+      ],
+      sourceUrlMap: urlMap,
+    });
+
+    expect(section).not.toBeNull();
+    const dataCols = section!.columns
+      .map((c) => c.key)
+      .filter((k) => !["scope", "sketchId", "sketchName"].includes(k));
+    expect(section!.rows[0][dataCols[0]]).toBe(25000);
+  });
 });
