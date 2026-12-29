@@ -385,3 +385,44 @@ test("MapBookmarkDetailsOverlay: waits for layersAndSources, blocks Escape/Close
   fireEvent.keyDown(document, { key: "Escape" });
   expect(onRequestClose).toHaveBeenCalledTimes(1);
 });
+
+test("MapBookmarkDetailsOverlay: copies the bookmark link from the card footer", async () => {
+  mockState.bookmark = {
+    id: "33333333-3333-4333-8333-333333333333",
+    kind: MapBookmarkKind.Forum,
+    visibleDataLayers: ["reef_1"],
+    layerNames: { reef_1: "Protected Sponge Reefs" },
+    restrictedLayerIds: [],
+    imageRestricted: false,
+    imageId: "img-3",
+    screenshotJobStatus: WorkerJobStatus.Finished,
+    creator: { fullname: "Ada Lovelace" },
+    createdAt: "2026-01-01T00:00:00Z",
+    basemapName: "Ocean",
+  };
+  const writeText = jest.fn().mockResolvedValue(undefined);
+  Object.assign(navigator, { clipboard: { writeText } });
+
+  renderWithProviders(
+    <MapBookmarkDetailsOverlay
+      bookmarkId={mockState.bookmark.id}
+      onRequestClose={() => undefined}
+    />,
+    {
+      manager: createFakeManager(),
+      ready: true,
+      overlay: { layersAndSourcesLoaded: true },
+    }
+  );
+
+  // eslint-disable-next-line i18next/no-literal-string
+  const expectedUrl = `${window.location.origin}/mpatt/bookmarks/${mockState.bookmark.id}`;
+  const link = screen.getByRole("textbox", { name: "Link" });
+  expect(link).toHaveValue(expectedUrl);
+
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  await waitFor(() => {
+    expect(writeText).toHaveBeenCalledWith(expectedUrl);
+    expect(screen.getByRole("status")).toHaveTextContent("Copied");
+  });
+});

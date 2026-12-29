@@ -22,6 +22,8 @@ import {
   WorkerJobStatus,
 } from "../generated/graphql";
 import LayerLinkModal from "../dataLayers/LayerLinkModal";
+import CopyLinkField from "../dataLayers/CopyLinkField";
+import { mapBookmarkUrl } from "../dataLayers/mapViewBookmark";
 import MapViewBookmarkBody from "../dataLayers/MapViewBookmarkBody";
 import { useGlobalErrorHandler } from "./GlobalErrorHandler";
 import { accessSupportReason } from "./contactEmail";
@@ -368,6 +370,9 @@ export default function MapBookmarkDetailsOverlay({
           : undefined
       }
       label={t("Map bookmark")}
+      footer={
+        slug ? <CopyLinkField url={mapBookmarkUrl(slug, bookmarkId)} /> : undefined
+      }
       onDisplay={
         showPrimaryDisplay
           ? () => {
