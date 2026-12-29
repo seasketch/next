@@ -1,5 +1,6 @@
 /* eslint-disable i18next/no-literal-string */
 import i18next from "i18next";
+import clsx from "clsx";
 import mapboxgl, { Map, Popup } from "mapbox-gl";
 import { MapMouseEvent } from "mapbox-gl";
 import {
@@ -149,18 +150,10 @@ export async function renderInaturalistPopup(
     header.style.lineHeight = "1.2";
     header.style.fontWeight = "600";
     header.style.marginBottom = "6px";
-    header.style.paddingRight = "4px";
     parent.appendChild(header);
   };
 
   if (dataset === "grid") {
-    container.className = "inat-grid-popup";
-    container.style.backgroundColor = "#ff6600";
-    container.style.color = "#ffffff";
-    container.style.padding = "12px 16px";
-    container.style.borderRadius = "4px";
-    container.style.textAlign = "center";
-
     appendHeader(container);
 
     const count =
@@ -355,8 +348,10 @@ export async function renderInaturalistPopup(
   const popup = new Popup({
     closeButton: true,
     closeOnClick: true,
-    className: "SeaSketchPopup !max-w-128",
-    maxWidth: "24rem",
+    className: clsx(
+      "!max-w-128",
+      dataset === "grid" && "InaturalistGridPopup"
+    ),
   })
     .setLngLat(lngLat)
     .setDOMContent(container)

@@ -60,7 +60,6 @@ const PopupNumberFormatter = Intl.NumberFormat(undefined, {
 const DATA_LAYER_POPUP_OPTIONS = {
   closeOnClick: true,
   closeButton: true,
-  className: "SeaSketchPopup",
   maxWidth: "20rem",
 };
 
@@ -71,32 +70,24 @@ function renderAllPropertiesPopupHtml(
   const rows = Object.keys(properties || {})
     .map((key) => {
       const value = (properties || {})[key];
-      const isNumber = typeof value === "number";
-      const strValue = isNumber
-        ? PopupNumberFormatter.format(value)
-        : value == null
-        ? ""
-        : String(value);
+      const strValue =
+        typeof value === "number"
+          ? PopupNumberFormatter.format(value)
+          : value == null
+          ? ""
+          : String(value);
       return `
         <div class="seasketch-popup-row">
           <div class="seasketch-popup-key">${key}</div>
-          <div class="seasketch-popup-value${
-            isNumber ? " seasketch-popup-value-number" : ""
-          }">${strValue}</div>
+          <div class="seasketch-popup-value">${strValue}</div>
         </div>`;
     })
     .join("\n");
 
   return `
-    <div class="seasketch-popup-body">
-      ${
-        layerLabel
-          ? `<h3 class="seasketch-popup-title">${layerLabel}</h3>`
-          : ""
-      }
-      <div class="seasketch-popup-rows zebra-stripe-child-div">
-        ${rows}
-      </div>
+    <h3 class="seasketch-popup-title">${layerLabel?.trim() || "&nbsp;"}</h3>
+    <div class="seasketch-popup-rows">
+      ${rows}
     </div>
   `;
 }
@@ -552,6 +543,7 @@ export default class LayerInteractivityManager extends EventEmitter {
     footerTarget?: DataTablesPopupFooterTarget;
   } {
     const container = document.createElement("div");
+    container.className = "seasketch-popup-html";
     container.innerHTML = html;
     if (
       tocStableId &&

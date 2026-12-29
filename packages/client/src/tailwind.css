@@ -65,16 +65,6 @@ code {
   height: auto !important;
 }
 
-.mapboxgl-popup-close-button:focus {
-  border: none;
-  font-size: 1.25rem;
-  font-weight: bold;
-}
-
-.mapboxgl-popup-close-button:focus:not(:focus-visible) {
-  outline: none;
-}
-
 /* .ZIndexEditor .rst__collapseButton {
   display: none;
 } */
@@ -506,10 +496,6 @@ input[type="checkbox"][indeterminate="true"]:checked {
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='8' height='2' x='4' y='7' rx='1'/%3E%3C/svg%3E");
 }
 
-.SketchPopup .mapboxgl-popup-content {
-  padding: 0;
-}
-
 /* .topic-blurb {
   position: relative;
 }
@@ -526,21 +512,6 @@ input[type="checkbox"][indeterminate="true"]:checked {
   background-image: linear-gradient(to left, rgb(249, 250, 251), transparent);
   z-index: 10;
 } */
-
-.mapboxgl-popup-close-button {
-  @apply bg-white z-10 flex items-center justify-center;
-  width: 1.75rem;
-  height: 1.75rem;
-  margin: 0.25rem;
-  padding: 0;
-  font-size: 1.25rem;
-  line-height: 1;
-  border-radius: 100%;
-}
-
-.mapboxgl-popup-content {
-  @apply px-3 pt-8 overflow-x-hidden !important;
-}
 
 /* Inline metric loading dots */
 .metric-dots {

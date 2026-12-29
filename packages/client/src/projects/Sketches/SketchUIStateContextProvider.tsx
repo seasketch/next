@@ -870,8 +870,8 @@ export default function SketchUIStateContextProvider({
                 .setLngLat([e.lngLat.lng, e.lngLat.lat])
                 .setHTML(
                   `
-                  <div class="w-72">
-                    <div class="pb-2 -mt-2">
+                  <div>
+                    <div class="pb-2">
                       <h2 class="truncate text-sm font-semibold">${name}</h2>
                       <p class="">
                         <span>
@@ -901,7 +901,7 @@ export default function SketchUIStateContextProvider({
                           : ""
                       }
                     </div>
-                    <div class="-mx-3 py-2 space-x-1 bg-gray-50 p-2 border-t">
+                    <div class="-mx-3 px-3 py-2 space-x-1 bg-gray-50 border-t">
                       ${
                         sketch.sharedInForum === true
                           ? ""

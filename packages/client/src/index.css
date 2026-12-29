@@ -3360,13 +3360,11 @@ input::-webkit-inner-spin-button {
   line-height:1.5rem
 }
 
-.sidebar-popup dl,
-.mapboxgl-popup-content dl{
+.sidebar-popup dl{
   margin-top:0.5rem
 }
 
-.sidebar-popup dl > :not([hidden]) ~ :not([hidden]),
-.mapboxgl-popup-content dl > :not([hidden]) ~ :not([hidden]){
+.sidebar-popup dl > :not([hidden]) ~ :not([hidden]){
   --tw-divide-y-reverse:0;
   border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));
   border-bottom-width:calc(1px * var(--tw-divide-y-reverse));
@@ -3374,162 +3372,216 @@ input::-webkit-inner-spin-button {
   border-color:rgb(243 244 246 / var(--tw-divide-opacity, 1))
 }
 
-.sidebar-popup dl,
-.mapboxgl-popup-content dl{
+.sidebar-popup dl{
   border-radius:0.25rem;
   border-width:1px;
   --tw-border-opacity:1;
   border-color:rgb(243 244 246 / var(--tw-border-opacity, 1))
 }
 
-.sidebar-popup dt,
-.mapboxgl-popup-content dt{
-  font-weight:500;
-  line-height:1.5rem;
-  --tw-text-opacity:1;
-  color:rgb(17 24 39 / var(--tw-text-opacity, 1))
-}
-
 .sidebar-popup dt{
+  font-weight:500;
+  --tw-text-opacity:1;
+  color:rgb(17 24 39 / var(--tw-text-opacity, 1));
   font-size:0.875rem;
   line-height:1.25rem
 }
 
-.sidebar-popup dd,
-.mapboxgl-popup-content dd{
-  line-height:1.5rem;
-  --tw-text-opacity:1;
-  color:rgb(55 65 81 / var(--tw-text-opacity, 1))
-}
-
 .sidebar-popup dd{
+  --tw-text-opacity:1;
+  color:rgb(55 65 81 / var(--tw-text-opacity, 1));
   margin-top:0.25rem;
   font-size:0.875rem;
   line-height:1.25rem
 }
 
-.sidebar-popup dl > div,
-.mapboxgl-popup-content dl div{
-  padding-left:0.5rem;
-  padding-right:0.5rem
-}
-
 .sidebar-popup dl > div{
+  padding-left:0.5rem;
+  padding-right:0.5rem;
   padding-top:0.5rem;
   padding-bottom:0.5rem
 }
 
-.sidebar-popup dl > div:nth-child(even),
-.mapboxgl-popup-content dl > div:nth-child(even){
+.sidebar-popup dl > div:nth-child(even){
   --tw-bg-opacity:1;
   background-color:rgb(249 250 251 / var(--tw-bg-opacity, 1))
 }
 
-.mapboxgl-popup-content dl{
-  max-height:18rem;
-  overflow-y:auto
-}
+/*
+ * Chrome shared by every mapbox-gl popup: data layers (default property lists
+ * and author-written HTML), iNaturalist, sketches, and the homepage maps.
+ *
+ * Content has the full width of the popup. A float the size of the close
+ * button sits in the top right corner, so only the first line makes room for
+ * it. This works for author HTML too, which can't be restructured.
+ */
 
-/* Shared chrome for data-layer, raster, and iNaturalist map popups.
-   Custom HTML templates and default property lists both render inside this frame. */
-
-.SeaSketchPopup .mapboxgl-popup-content {
-  padding: 12px 36px 14px 12px !important;
-  border-radius: 6px;
-  box-shadow:
-    0 8px 24px rgba(15, 23, 42, 0.12),
-    0 1px 2px rgba(15, 23, 42, 0.08);
+.mapboxgl-popup-content {
+  padding: 12px !important;
+  overflow-x: hidden;
   overflow-wrap: anywhere;
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.16),
+    0 1px 2px rgba(15, 23, 42, 0.12);
 }
 
-.SeaSketchPopup .mapboxgl-popup-close-button {
-  top: 6px;
-  right: 6px;
-  margin: 0;
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 0;
-  background-color: transparent;
-  color: #4b5563;
-  font-size: 1.25rem;
+.mapboxgl-popup-content::before {
+  content: "";
+  float: right;
+  width: 22px;
+  height: 18px;
+}
+
+.mapboxgl-popup-close-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+  top: 7px;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  color: #6b7280;
+  font-size: 20px;
+  font-weight: 400;
   line-height: 1;
-  border-radius: 9999px;
 }
 
-.SeaSketchPopup .mapboxgl-popup-close-button:hover {
+.mapboxgl-popup-close-button:hover {
   background-color: #f3f4f6;
   color: #111827;
 }
 
-.SeaSketchPopup .mapboxgl-popup-close-button:focus-visible {
-  outline: 2px solid #9ca3af;
-  outline-offset: 1px;
+.mapboxgl-popup-close-button:focus {
+  outline: none;
 }
 
-.SeaSketchPopup .mapboxgl-popup-tip {
-  z-index: 1;
+.mapboxgl-popup-close-button:focus-visible {
+  outline: 2px solid #9ca3af;
+  outline-offset: -2px;
 }
+
+/* In the base layer so that classes and inline styles in author HTML win. */
 
 .seasketch-popup-title {
-  margin: 0 0 8px;
-  padding: 0;
   font-size: 13px;
-  line-height: 1.3;
-  font-weight: 600;
-  color: #111827;
+  line-height: 18px;
 }
 
+/* Rows run edge to edge, with their text aligned to the title. The max height
+   isn't a multiple of the 26px row, so a cut-off row shows there is more. */
+
 .seasketch-popup-rows {
-  max-height: 18rem;
+  margin: 8px -12px -12px;
+  padding-bottom: 6px;
+  max-height: 17rem;
   overflow-y: auto;
+  border-top: 1px solid #f3f4f6;
 }
 
 .seasketch-popup-row {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
-  padding: 5px 6px;
+  gap: 16px;
+  padding: 4px 12px;
+  line-height: 18px;
+}
+
+.seasketch-popup-row:nth-child(even) {
+  background-color: #f9fafb;
 }
 
 .seasketch-popup-key {
-  flex: 0 1 42%;
-  min-width: 0;
-  color: #4b5563;
+  flex: 0 1 auto;
+  color: #6b7280;
 }
 
 .seasketch-popup-value {
-  flex: 1 1 58%;
-  min-width: 0;
+  flex: 1 1 0%;
+  min-width: 45%;
   text-align: right;
   color: #111827;
-}
-
-.seasketch-popup-value-number {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
 
-.SeaSketchPopup .mapboxgl-popup-content h2,
-.SeaSketchPopup .mapboxgl-popup-content h3,
-.SeaSketchPopup .mapboxgl-popup-content h5 {
-  padding-right: 0;
+/* The "insert property list" template, and lists authors derived from it. */
+
+.mapboxgl-popup-content dl {
+  max-height: 18rem;
+  overflow-y: auto;
+  margin-top: 8px;
 }
 
-.SeaSketchPopup .mapboxgl-popup-content dl {
-  margin-top: 6px;
+.mapboxgl-popup-content dl > div {
+  padding: 5px 12px;
 }
 
-.SeaSketchPopup .mapboxgl-popup-content dd,
-.SeaSketchPopup .mapboxgl-popup-content a {
-  overflow-wrap: anywhere;
+.mapboxgl-popup-content dl > div:nth-child(even) {
+  background-color: #f9fafb;
 }
 
-.SeaSketchPopup .mapboxgl-popup-content:has(.inat-grid-popup) {
-  padding: 8px 36px 8px 8px !important;
+.mapboxgl-popup-content dt {
+  line-height: 16px;
+  color: #6b7280;
 }
 
-.SketchPopup .mapboxgl-popup-content h2 {
-  padding-right: 1.75rem;
+.mapboxgl-popup-content dd {
+  line-height: 18px;
+  color: #111827;
+}
+
+/* Only full-bleed when the list is at the top level of the popup. Inside an
+   author's own wrapper these margins could be clipped. */
+
+.mapboxgl-popup-content > dl,
+.mapboxgl-popup-content > .seasketch-popup-html > dl {
+  margin-left: -12px;
+  margin-right: -12px;
+  border-top: 1px solid #f3f4f6;
+}
+
+.mapboxgl-popup-content > .seasketch-popup-html > dl:last-child,
+.mapboxgl-popup-content
+  > .seasketch-popup-html
+  > dl:has(+ .seasketch-data-tables-popup-footer) {
+  margin-bottom: -12px;
+  padding-bottom: 6px;
+}
+
+.SketchPopup .mapboxgl-popup-content {
+  width: 18rem;
+  padding-bottom: 0 !important;
+}
+
+/* iNaturalist grid cells: the popup itself takes the brand color. */
+
+.InaturalistGridPopup .mapboxgl-popup-content {
+  background-color: #ff6600;
+  color: #fff;
+}
+
+.InaturalistGridPopup .mapboxgl-popup-close-button {
+  color: #fff;
+}
+
+.InaturalistGridPopup .mapboxgl-popup-close-button:hover {
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+.InaturalistGridPopup[class*="anchor-top"] .mapboxgl-popup-tip {
+  border-bottom-color: #ff6600;
+}
+
+.InaturalistGridPopup[class*="anchor-bottom"] .mapboxgl-popup-tip {
+  border-top-color: #ff6600;
+}
+
+.InaturalistGridPopup.mapboxgl-popup-anchor-left .mapboxgl-popup-tip {
+  border-right-color: #ff6600;
+}
+
+.InaturalistGridPopup.mapboxgl-popup-anchor-right .mapboxgl-popup-tip {
+  border-left-color: #ff6600;
 }
 
 .RadixDropdownItem[data-state="open"]:not(:hover) {
@@ -4968,6 +5020,13 @@ select{
 [type='file']:focus{
   outline:1px solid ButtonText;
   outline:1px auto -webkit-focus-ring-color
+}
+
+.mapboxgl-popup-content h1,
+  .mapboxgl-popup-content h2,
+  .mapboxgl-popup-content h3 {
+  font-weight: 600;
+  color: #111827;
 }
 
 .\!container{
@@ -6857,6 +6916,10 @@ select{
   margin-bottom:-0.5rem
 }
 
+.-mb-3{
+  margin-bottom:-0.75rem
+}
+
 .-mb-4{
   margin-bottom:-1rem
 }
@@ -6867,10 +6930,6 @@ select{
 
 .-mb-8{
   margin-bottom:-2rem
-}
-
-.-mb-\[14px\]{
-  margin-bottom:-14px
 }
 
 .-mb-\[3px\]{
@@ -6959,10 +7018,6 @@ select{
 
 .-mr-5{
   margin-right:-1.25rem
-}
-
-.-mr-9{
-  margin-right:-2.25rem
 }
 
 .-mr-\[50vw\]{
@@ -7079,10 +7134,6 @@ select{
 
 .mb-8{
   margin-bottom:2rem
-}
-
-.mb-\[-14px\]{
-  margin-bottom:-14px
 }
 
 .ml-0\.5{
@@ -14341,16 +14392,6 @@ code {
   height: auto !important;
 }
 
-.mapboxgl-popup-close-button:focus {
-  border: none;
-  font-size: 1.25rem;
-  font-weight: bold;
-}
-
-.mapboxgl-popup-close-button:focus:not(:focus-visible) {
-  outline: none;
-}
-
 /* .ZIndexEditor .rst__collapseButton {
   display: none;
 } */
@@ -14793,10 +14834,6 @@ input[type="checkbox"][indeterminate="true"]:checked {
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='8' height='2' x='4' y='7' rx='1'/%3E%3C/svg%3E");
 }
 
-.SketchPopup .mapboxgl-popup-content {
-  padding: 0;
-}
-
 /* .topic-blurb {
   position: relative;
 }
@@ -14813,29 +14850,6 @@ input[type="checkbox"][indeterminate="true"]:checked {
   background-image: linear-gradient(to left, rgb(249, 250, 251), transparent);
   z-index: 10;
 } */
-
-.mapboxgl-popup-close-button{
-  z-index:10;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  --tw-bg-opacity:1;
-  background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1));
-  width: 1.75rem;
-  height: 1.75rem;
-  margin: 0.25rem;
-  padding: 0;
-  font-size: 1.25rem;
-  line-height: 1;
-  border-radius: 100%
-}
-
-.mapboxgl-popup-content{
-  overflow-x:hidden !important;
-  padding-left:0.75rem !important;
-  padding-right:0.75rem !important;
-  padding-top:2rem !important
-}
 
 /* Inline metric loading dots */
 
