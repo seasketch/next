@@ -1,17 +1,39 @@
 /* eslint-disable i18next/no-literal-string */
-import { DOMParser, DOMSerializer, Node, Slice } from "prosemirror-model";
+import {
+  DOMParser,
+  DOMSerializer,
+  Fragment,
+  Node,
+  Slice,
+} from "prosemirror-model";
 import { EditorState } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { formElements } from "./config";
 import surveyImageDropPlugin, {
   findImageInsertTarget,
   imageFilesFromList,
-  insertImageDataURL,
   insertImageFiles,
   isImageFile,
+  replaceSurveyImage,
   shouldInlineSurveyImage,
+  SURVEY_IMAGE_UPLOAD_MAX_BYTES,
   SURVEY_INLINE_IMAGE_MAX_BYTES,
+  SurveyImageUploadFn,
 } from "./surveyImageDropPlugin";
+import { SurveyImageUploadMessages } from "./useSurveyImageUploadMessages";
+
+const messages: SurveyImageUploadMessages = {
+  uploading: (filename) => `Uploading ${filename}`,
+  cancelUpload: "Cancel upload",
+  tryAgain: "Try again",
+  remove: "Remove",
+  keepOriginal: "Keep original image",
+  tooLarge: (megabytes) => `Too large: ${megabytes} MB`,
+  unsupportedFormat: "Unsupported format",
+  offline: "Check your connection",
+  failed: "Upload failed",
+};
+const getMessages = () => messages;
 
 /** Larger than both the old 32 KiB cutoff and the current 8 KiB cutoff. */
 const LEGACY_FIREFOX_DATA_URI =
@@ -136,46 +158,30 @@ describe("findImageInsertTarget", () => {
   });
 });
 
-describe("insertImageDataURL", () => {
-  it("inserts a data-URL image into the survey question body", () => {
-    const schema = formElements.questions.schema;
-    const doc = schema.nodeFromJSON({
-      type: "doc",
-      content: [
-        {
-          type: "question",
-          content: [{ type: "text", text: "Where do you fish?" }],
-        },
-        {
-          type: "paragraph",
-          content: [{ type: "text", text: "Reference the legend below." }],
-        },
-      ],
-    });
-    const root = document.createElement("div");
-    document.body.appendChild(root);
-    const view = new EditorView(root, {
-      state: EditorState.create({ schema, doc }),
-    });
-    const paragraphPos = doc.child(0).nodeSize + 1;
-    const inserted = insertImageDataURL(
-      view,
-      "data:image/png;base64,aaa",
-      "legend",
-      paragraphPos
-    );
-    expect(inserted).toBe(true);
-    const paragraph = view.state.doc.child(1);
-    expect(paragraph.child(0).type.name).toBe("image");
-    expect(paragraph.child(0).attrs.src).toBe("data:image/png;base64,aaa");
-    expect(root.querySelector("img")).not.toBeNull();
+describe("uploading images", () => {
+  const BODY = "Reference the legend below.";
+  const HOSTED = "https://images.example/legend";
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  let view: EditorView;
+  let root: HTMLElement;
+
+  beforeEach(() => {
+    URL.createObjectURL = jest.fn(() => "blob:preview");
+    URL.revokeObjectURL = jest.fn();
+    jest.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
     view.destroy();
     root.remove();
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+    jest.restoreAllMocks();
   });
-});
 
-describe("insertImageFiles", () => {
-  function makeView() {
+  /** Returns the position at the start of the body. */
+  function setup(uploadFile?: SurveyImageUploadFn, body: object[] = []) {
     const schema = formElements.questions.schema;
     const doc = schema.nodeFromJSON({
       type: "doc",
@@ -186,56 +192,224 @@ describe("insertImageFiles", () => {
         },
         {
           type: "paragraph",
-          content: [{ type: "text", text: "Reference the legend below." }],
+          content: [...body, { type: "text", text: BODY }],
         },
       ],
     });
-    const root = document.createElement("div");
+    root = document.createElement("div");
     document.body.appendChild(root);
-    const view = new EditorView(root, {
-      state: EditorState.create({ schema, doc }),
+    view = new EditorView(root, {
+      state: EditorState.create({
+        schema,
+        doc,
+        plugins: [surveyImageDropPlugin({ uploadFile, getMessages })],
+      }),
     });
-    return { view, root, paragraphPos: doc.child(0).nodeSize + 1 };
+    return doc.child(0).nodeSize + 1;
   }
 
+  /** An uploader whose requests are settled by the test. */
+  function manualUploader() {
+    const requests: {
+      name: string;
+      resolve: (src: string) => void;
+      reject: (error: Error) => void;
+      onProgress: (fraction: number | null) => void;
+      signal: AbortSignal;
+    }[] = [];
+    const uploadFile: SurveyImageUploadFn = (file, options) =>
+      new Promise((resolve, reject) => {
+        requests.push({
+          name: file.name,
+          resolve,
+          reject,
+          onProgress: options!.onProgress!,
+          signal: options!.signal!,
+        });
+      });
+    return { requests, uploadFile };
+  }
+
+  const largeFile = (name = "legend.png", type = "image/png") =>
+    makeFile(name, type, SURVEY_INLINE_IMAGE_MAX_BYTES + 8);
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const previews = () => root.querySelectorAll(".survey-image-upload");
+  const alertText = () =>
+    root.querySelector("[role=alert] .message")?.textContent;
+  const button = (label: string) =>
+    Array.from(root.querySelectorAll("button")).find(
+      (b) => b.textContent === label || b.title === label
+    );
+  const bodyImages = () => {
+    const srcs: string[] = [];
+    view.state.doc.descendants((node) => {
+      if (node.type.name === "image") {
+        srcs.push(node.attrs.src);
+      }
+    });
+    return srcs;
+  };
+
   it("stores a small image as a data URI", async () => {
-    const { view, root, paragraphPos } = makeView();
     const uploadFile = jest.fn();
-    await insertImageFiles(
-      view,
-      [makeFile("tiny.png", "image/png", 16)],
-      paragraphPos,
-      { uploadFile }
-    );
+    const pos = setup(uploadFile);
+    await insertImageFiles(view, [makeFile("tiny.png", "image/png", 16)], pos);
     expect(uploadFile).not.toHaveBeenCalled();
-    expect(view.state.doc.child(1).child(0).attrs.src).toMatch(
-      /^data:image\/png/
-    );
-    view.destroy();
-    root.remove();
+    expect(bodyImages()[0]).toMatch(/^data:image\/png/);
   });
 
-  it("uploads a larger image through the provided uploader", async () => {
-    const { view, root, paragraphPos } = makeView();
-    const uploadFile = jest.fn(async () => "https://images.example/legend");
-    await insertImageFiles(
-      view,
-      [
-        makeFile(
-          "legend.png",
-          "image/png",
-          SURVEY_INLINE_IMAGE_MAX_BYTES + 8
-        ),
-      ],
-      paragraphPos,
-      { uploadFile }
-    );
-    expect(uploadFile).toHaveBeenCalledTimes(1);
-    expect(view.state.doc.child(1).child(0).attrs.src).toBe(
-      "https://images.example/legend"
-    );
+  it("previews the local file with progress, then swaps in the hosted image", async () => {
+    const { requests, uploadFile } = manualUploader();
+    const pos = setup(uploadFile);
+    const before = view.state.doc;
+    const done = insertImageFiles(view, [largeFile()], pos);
+
+    const progress = root.querySelector("[role=progressbar]")!;
+    expect(root.querySelector("img")!.getAttribute("src")).toBe("blob:preview");
+    expect(progress.hasAttribute("aria-valuenow")).toBe(false);
+    requests[0].onProgress(0.42);
+    expect(progress.getAttribute("aria-valuenow")).toBe("42");
+    expect(progress.textContent).toContain("42%");
+    requests[0].onProgress(null);
+    expect(progress.hasAttribute("aria-valuenow")).toBe(false);
+    expect(view.state.doc.eq(before)).toBe(true);
+
+    requests[0].resolve(HOSTED);
+    await done;
+    expect(previews()).toHaveLength(0);
+    expect(bodyImages()).toEqual([HOSTED]);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+  });
+
+  it("keeps its place when text before it is edited during the upload", async () => {
+    const { requests, uploadFile } = manualUploader();
+    const pos = setup(uploadFile);
+    const done = insertImageFiles(view, [largeFile()], pos + 9);
+    view.dispatch(view.state.tr.insertText("Please ", pos));
+    requests[0].resolve(HOSTED);
+    await done;
+    const body = view.state.doc.child(1);
+    expect(body.child(0).text).toBe("Please Reference");
+    expect(body.child(1).type.name).toBe("image");
+  });
+
+  it("keeps the dropped order when uploads finish out of order", async () => {
+    const { requests, uploadFile } = manualUploader();
+    const pos = setup(uploadFile);
+    const files = ["a.png", "b.png", "c.png"].map((name) => largeFile(name));
+    const done = insertImageFiles(view, files, pos);
+    expect(previews()).toHaveLength(3);
+    for (const i of [1, 0, 2]) {
+      requests[i].resolve(requests[i].name);
+      await flush();
+    }
+    await done;
+    expect(bodyImages()).toEqual(["a.png", "b.png", "c.png"]);
+  });
+
+  it("creates a paragraph for a question that has no body", async () => {
+    const pos = setup(async () => HOSTED);
+    view.dispatch(view.state.tr.delete(pos - 1, view.state.doc.content.size));
+    await insertImageFiles(view, [largeFile()], 2);
+    expect(view.state.doc.child(1).type.name).toBe("paragraph");
+    expect(bodyImages()).toEqual([HOSTED]);
+  });
+
+  it("explains a failure beside the preview and can retry", async () => {
+    const { requests, uploadFile } = manualUploader();
+    const pos = setup(uploadFile);
+    void insertImageFiles(view, [largeFile()], pos);
+    requests[0].reject(new Error("Request failed with status code 500"));
+    await flush();
+    expect(alertText()).toBe("Upload failed");
+    expect(previews()).toHaveLength(1);
+
+    button("Try again")!.click();
+    expect(root.querySelector("[role=alert]")).toBeNull();
+    requests[1].reject(new Error("Network Error"));
+    await flush();
+    expect(alertText()).toBe("Check your connection");
+
+    button("Try again")!.click();
+    requests[2].resolve(HOSTED);
+    await flush();
+    expect(bodyImages()).toEqual([HOSTED]);
+    expect(previews()).toHaveLength(0);
+  });
+
+  it("rejects files the server would refuse, without offering a retry", async () => {
+    const uploadFile = jest.fn();
+    const pos = setup(uploadFile);
+    const tooLarge = largeFile();
+    Object.defineProperty(tooLarge, "size", {
+      value: SURVEY_IMAGE_UPLOAD_MAX_BYTES,
+    });
+    await insertImageFiles(view, [tooLarge], pos);
+    expect(alertText()).toBe("Too large: 10.0 MB");
+    expect(button("Try again")).toBeUndefined();
+    button("Remove")!.click();
+    expect(previews()).toHaveLength(0);
+
+    await insertImageFiles(view, [largeFile("a.heic", "image/heic")], pos);
+    expect(alertText()).toBe("Unsupported format");
+    expect(uploadFile).not.toHaveBeenCalled();
+  });
+
+  it("cancels an upload", async () => {
+    const { requests, uploadFile } = manualUploader();
+    const pos = setup(uploadFile);
+    const done = insertImageFiles(view, [largeFile()], pos);
+    button("Cancel upload")!.click();
+    expect(requests[0].signal.aborted).toBe(true);
+    expect(previews()).toHaveLength(0);
+    requests[0].resolve(HOSTED);
+    await done;
+    expect(bodyImages()).toEqual([]);
+  });
+
+  it("aborts uploads when the editor closes", () => {
+    const { requests, uploadFile } = manualUploader();
+    const pos = setup(uploadFile);
+    void insertImageFiles(view, [largeFile()], pos);
     view.destroy();
-    root.remove();
+    expect(requests[0].signal.aborted).toBe(true);
+  });
+
+  describe("replacing an image", () => {
+    const original = {
+      type: "image",
+      attrs: { src: LEGACY_FIREFOX_DATA_URI, alt: "legend", title: null },
+    };
+
+    it("swaps the source and keeps the alt text", async () => {
+      const { requests, uploadFile } = manualUploader();
+      const pos = setup(uploadFile, [original]);
+      const done = replaceSurveyImage(view, largeFile("new.png"), pos);
+      const old = root.querySelector<HTMLElement>("img[alt=legend]")!;
+      expect(old.style.display).toBe("none");
+      expect(previews()).toHaveLength(1);
+      requests[0].resolve(HOSTED);
+      await done;
+      expect(bodyImages()).toEqual([HOSTED]);
+      expect(view.state.doc.child(1).child(0).attrs.alt).toBe("legend");
+      expect(
+        root.querySelector<HTMLElement>("img[alt=legend]")!.style.display
+      ).toBe("");
+    });
+
+    it("can go back to the original after a failure", async () => {
+      const { requests, uploadFile } = manualUploader();
+      const pos = setup(uploadFile, [original]);
+      void replaceSurveyImage(view, largeFile("new.png"), pos);
+      requests[0].reject(new Error("Request failed with status code 500"));
+      await flush();
+      button("Keep original image")!.click();
+      expect(previews()).toHaveLength(0);
+      expect(bodyImages()).toEqual([LEGACY_FIREFOX_DATA_URI]);
+      expect(
+        root.querySelector<HTMLElement>("img[alt=legend]")!.style.display
+      ).toBe("");
+    });
   });
 });
 
@@ -308,7 +482,7 @@ describe("legacy Firefox data URI images", () => {
       state: EditorState.create({
         schema,
         doc,
-        plugins: [surveyImageDropPlugin({ schema })],
+        plugins: [surveyImageDropPlugin({ getMessages })],
       }),
     });
     view.dispatch(view.state.tr.insertText("!", 2));
@@ -324,7 +498,7 @@ describe("legacy Firefox data URI images", () => {
     const doc = Node.fromJSON(schema, legacyQuestionDocJSON());
     const root = document.createElement("div");
     document.body.appendChild(root);
-    const plugin = surveyImageDropPlugin({ schema });
+    const plugin = surveyImageDropPlugin({ getMessages });
     const view = new EditorView(root, {
       state: EditorState.create({
         schema,
@@ -340,7 +514,7 @@ describe("legacy Firefox data URI images", () => {
       clientY: 0,
     };
     view.dragging = {
-      slice: new Slice(doc.child(1).child(1), 0, 0),
+      slice: new Slice(Fragment.from(doc.child(1).child(1)), 0, 0),
       move: true,
     };
     const handleDrop = plugin.props.handleDrop;
@@ -366,7 +540,7 @@ describe("legacy Firefox data URI images", () => {
     const doc = Node.fromJSON(schema, legacyQuestionDocJSON());
     const root = document.createElement("div");
     document.body.appendChild(root);
-    const plugin = surveyImageDropPlugin({ schema });
+    const plugin = surveyImageDropPlugin({ getMessages });
     const view = new EditorView(root, {
       state: EditorState.create({
         schema,
@@ -378,8 +552,7 @@ describe("legacy Firefox data URI images", () => {
       clipboardData: {
         types: ["text/html", "Files"],
         files: [makeFile("legend.png", "image/png", 64)],
-        getData: () =>
-          `<img src="${LEGACY_FIREFOX_DATA_URI}" alt="legend">`,
+        getData: () => `<img src="${LEGACY_FIREFOX_DATA_URI}" alt="legend">`,
       },
       preventDefault: jest.fn(),
     };
@@ -388,7 +561,8 @@ describe("legacy Firefox data URI images", () => {
     const handled = handlePaste!.call(
       plugin,
       view,
-      event as unknown as ClipboardEvent
+      event as unknown as ClipboardEvent,
+      Slice.empty
     );
     expect(handled).toBe(false);
     expect(event.preventDefault).not.toHaveBeenCalled();

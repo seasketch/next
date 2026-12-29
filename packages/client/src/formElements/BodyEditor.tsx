@@ -22,7 +22,7 @@ import { FormLanguageContext, SurveyContext } from "./FormElement";
 import EditorLanguageSelector from "../surveys/EditorLanguageSelector";
 import surveyImageDropPlugin from "../editor/surveyImageDropPlugin";
 import { createReportImageUploader } from "../reports/utils/uploadReportImage";
-import { useGlobalErrorHandler } from "../components/GlobalErrorHandler";
+import useSurveyImageUploadMessages from "../editor/useSurveyImageUploadMessages";
 
 export default function BodyEditor({
   formElementId,
@@ -77,7 +77,7 @@ export default function BodyEditor({
   const [updateAlternateLanguageSettings] =
     useUpdateAlternateLanguageSettingsMutation();
   const client = useApolloClient();
-  const onError = useGlobalErrorHandler();
+  const getImageUploadMessages = useSurveyImageUploadMessages();
   const viewRef = useRef<EditorView>();
   const root = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<EditorState>();
@@ -87,8 +87,8 @@ export default function BodyEditor({
     if (!projectId) {
       return undefined;
     }
-    return createReportImageUploader(client, projectId, onError);
-  }, [client, projectId, onError]);
+    return createReportImageUploader(client, projectId);
+  }, [client, projectId]);
 
   useEffect(() => {
     const doc = body ? Node.fromJSON(schema, body) : undefined;
@@ -99,9 +99,8 @@ export default function BodyEditor({
           ...plugins,
           createBlurSelectionPlugin(),
           surveyImageDropPlugin({
-            schema,
             uploadFile,
-            onError,
+            getMessages: getImageUploadMessages,
           }),
         ],
         doc,
@@ -170,7 +169,7 @@ export default function BodyEditor({
     return () => {
       view.destroy();
     };
-  }, [formElementId, selectedLanguage, uploadFile, onError]);
+  }, [formElementId, selectedLanguage, uploadFile, getImageUploadMessages]);
 
   const save = useDebouncedFn(
     (doc: any) => {
@@ -259,13 +258,7 @@ export default function BodyEditor({
           BLUR_SELECTION_STYLES
         }
       </style>
-      <TooltipMenu
-        view={viewRef.current}
-        state={state}
-        schema={schema}
-        imageUploadFile={uploadFile}
-        onImageError={onError}
-      />
+      <TooltipMenu view={viewRef.current} state={state} schema={schema} />
       <div className="ProseMirrorBody" ref={root}></div>
       {surveyContext && (
         <EditorLanguageSelector className="absolute -top-10 left-0 opacity-50 hover:opacity-100 active:opacity-100" />

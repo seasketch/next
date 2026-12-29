@@ -1,7 +1,14 @@
 /* eslint-disable i18next/no-literal-string */
-import { Schema } from "prosemirror-model";
-import { EditorState, Plugin, PluginKey } from "prosemirror-state";
+import {
+  EditorState,
+  Plugin,
+  PluginKey,
+  Selection,
+  Transaction,
+} from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
+import { createSurveyImageUploadPreview } from "./surveyImageUploadPreview";
+import { SurveyImageUploadMessages } from "./useSurveyImageUploadMessages";
 
 const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
 
@@ -11,15 +18,31 @@ export const SURVEY_INLINE_IMAGE_MAX_BYTES = 8 * 1024;
 /** Matches the About page / Cloudflare Images upload limit. */
 export const SURVEY_IMAGE_UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
 
-export const surveyImageDropPluginKey = new PluginKey("surveyImageDropPlugin");
+/** Types the API will issue a Cloudflare Images upload URL for. */
+const UPLOADABLE_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "image/svg+xml",
+];
 
-export type SurveyImageUploadFn = (file: File) => Promise<string>;
+export const surveyImageDropPluginKey = new PluginKey<DecorationSet>(
+  "surveyImageDropPlugin"
+);
+
+export type SurveyImageUploadFn = (
+  file: File,
+  options?: {
+    /** Fraction of bytes sent, or null once sent and awaiting a response. */
+    onProgress?: (fraction: number | null) => void;
+    signal?: AbortSignal;
+  }
+) => Promise<string>;
 
 export type SurveyImageDropOptions = {
-  schema?: Schema;
   uploadFile?: SurveyImageUploadFn;
-  onError?: (error: Error) => void;
-  inlineMaxBytes?: number;
+  getMessages: () => SurveyImageUploadMessages;
 };
 
 export function isImageFile(file: File): boolean {
@@ -38,11 +61,8 @@ export function imageFilesFromList(
   return Array.from(files).filter(isImageFile);
 }
 
-export function shouldInlineSurveyImage(
-  file: File,
-  inlineMaxBytes: number = SURVEY_INLINE_IMAGE_MAX_BYTES
-): boolean {
-  return file.size <= inlineMaxBytes;
+export function shouldInlineSurveyImage(file: File): boolean {
+  return file.size <= SURVEY_INLINE_IMAGE_MAX_BYTES;
 }
 
 export function readFileAsDataURL(file: File): Promise<string> {
@@ -100,7 +120,11 @@ export function findImageInsertTarget(
         const start = after + 1;
         const $start = state.doc.resolve(start);
         if (
-          $start.parent.canReplaceWith($start.index(), $start.index(), imageType)
+          $start.parent.canReplaceWith(
+            $start.index(),
+            $start.index(),
+            imageType
+          )
         ) {
           return { kind: "inline", pos: start };
         }
@@ -114,128 +138,187 @@ export function findImageInsertTarget(
   return null;
 }
 
-export function insertImageSrc(
+/**
+ * Inserts an image at a position from `findImageInsertTarget`, and returns the
+ * position following it.
+ */
+function insertImage(
+  tr: Transaction,
+  pos: number,
+  attrs: { src: string; alt: string | null }
+): number {
+  const { image, paragraph } = tr.doc.type.schema.nodes;
+  const node = image.create(attrs);
+  const inline = tr.doc.resolve(pos).parent.inlineContent;
+  const inserted = inline ? node : paragraph.create(null, node);
+  tr.insert(pos, inserted);
+  return pos + inserted.nodeSize;
+}
+
+/** Decorations belonging to an upload share its `uploadId`. */
+type UploadAction = { remove?: number[]; add?: Decoration[] };
+
+function findUploads(set: DecorationSet, match: (uploadId: number) => boolean) {
+  return set.find(undefined, undefined, (spec) => match(spec.uploadId));
+}
+
+function uploadWidget(uploadId: number, pos: number, dom: Node, side: number) {
+  return Decoration.widget(pos, dom, {
+    uploadId,
+    dom,
+    side,
+    key: `survey-image-upload-${uploadId}`,
+    stopEvent: () => true,
+    ignoreSelection: true,
+  });
+}
+
+/** Problems that uploading the same file again cannot fix. */
+function rejectionMessage(file: File, messages: SurveyImageUploadMessages) {
+  if (file.size >= SURVEY_IMAGE_UPLOAD_MAX_BYTES) {
+    return messages.tooLarge((file.size / 1024 / 1024).toFixed(1));
+  }
+  if (!UPLOADABLE_TYPES.includes(file.type)) {
+    return messages.unsupportedFormat;
+  }
+  return null;
+}
+
+/** Browsers word failed requests differently, for both axios and fetch. */
+function isConnectionError(error: unknown) {
+  return (
+    !navigator.onLine ||
+    /network ?error|failed to fetch|load failed/i.test(String(error))
+  );
+}
+
+let uploadCounter = 0;
+
+/**
+ * Shows a local preview of `file` at `pos` until it is stored, then swaps in
+ * the real image. The preview is a decoration, so it is never saved with the
+ * survey, and it follows its place in the document if the author keeps typing.
+ */
+async function uploadImage(
   view: EditorView,
-  src: string,
-  alt: string,
-  pos: number
-): boolean {
-  if (view.isDestroyed) {
-    return false;
-  }
-  const imageType = view.state.schema.nodes.image;
-  const paragraphType = view.state.schema.nodes.paragraph;
-  if (!imageType) {
-    return false;
-  }
+  file: File,
+  pos: number,
+  replace = false
+): Promise<void> {
+  const spec = surveyImageDropPluginKey.get(view.state)!.spec;
+  const { uploadFile, getMessages }: SurveyImageDropOptions = spec.options;
+  const cancelCallbacks: Set<() => void> = spec.cancelCallbacks;
+  const messages = getMessages();
+  const uploadId = ++uploadCounter;
+  const isSmall = shouldInlineSurveyImage(file);
+  let controller = new AbortController();
 
-  const target = findImageInsertTarget(view.state, pos);
-  if (!target) {
-    return false;
-  }
-
-  const image = imageType.create({
-    src,
-    alt: alt || null,
-    title: null,
+  const preview = createSurveyImageUploadPreview(file, {
+    messages,
+    dismissLabel: replace ? messages.keepOriginal : messages.remove,
+    onDismiss: () => {
+      cancel();
+      finish();
+      view.focus();
+    },
   });
 
-  if (target.kind === "inline") {
-    view.dispatch(view.state.tr.insert(target.pos, image));
-    return true;
+  function cancel() {
+    controller.abort();
+    cancelCallbacks.delete(cancel);
+    preview.destroy();
   }
 
-  if (!paragraphType) {
-    return false;
+  function finish(src?: string) {
+    const set = surveyImageDropPluginKey.getState(view.state)!;
+    const decorations = findUploads(set, (id) => id === uploadId);
+    const action: UploadAction = { remove: [uploadId] };
+    const tr = view.state.tr;
+    // Nothing is left to find if the surrounding text was deleted.
+    if (src && replace) {
+      const original = decorations.find((d) => d.to > d.from);
+      const node = original && tr.doc.nodeAt(original.from);
+      if (original && node) {
+        tr.setNodeMarkup(original.from, undefined, { ...node.attrs, src });
+      }
+    } else if (src && decorations.length) {
+      const at = decorations[0].from;
+      const alt = file.name.replace(/\.[^.]+$/, "") || null;
+      const end = insertImage(tr, at, { src, alt });
+      // Files dropped together share a position. Keep the ones that come later
+      // in the drop after this one, whichever order they finish in.
+      const later = set.find(
+        at,
+        at,
+        (s) => s.uploadId > uploadId && s.side < 0
+      );
+      action.remove!.push(...later.map((d) => d.spec.uploadId));
+      action.add = later.map((d) =>
+        uploadWidget(d.spec.uploadId, end, d.spec.dom, d.spec.side)
+      );
+    }
+    view.dispatch(tr.setMeta(surveyImageDropPluginKey, action));
   }
-  const paragraph = paragraphType.create(null, image);
-  view.dispatch(view.state.tr.insert(target.pos, paragraph));
-  return true;
-}
 
-/** @deprecated Use insertImageSrc. Kept for existing tests. */
-export const insertImageDataURL = insertImageSrc;
+  async function run() {
+    const rejection = !isSmall && rejectionMessage(file, messages);
+    if (rejection) {
+      preview.showError(rejection);
+      return;
+    }
+    controller = new AbortController();
+    const { signal } = controller;
+    preview.showProgress(null);
+    try {
+      if (!isSmall && !uploadFile) {
+        throw new Error("Image upload is unavailable");
+      }
+      const src = isSmall
+        ? await readFileAsDataURL(file)
+        : await uploadFile!(file, { signal, onProgress: preview.showProgress });
+      if (!signal.aborted) {
+        finish(src);
+        cancel();
+      }
+    } catch (e) {
+      if (!signal.aborted) {
+        console.error(e);
+        preview.showError(
+          isConnectionError(e) ? messages.offline : messages.failed,
+          run
+        );
+      }
+    }
+  }
 
-let placeholderCounter = 0;
-
-function addPlaceholder(view: EditorView, pos: number, id: string) {
-  if (view.isDestroyed) {
-    return;
+  cancelCallbacks.add(cancel);
+  const add = [uploadWidget(uploadId, pos, preview.dom, replace ? 1 : -1)];
+  const tr = view.state.tr;
+  if (replace) {
+    add.push(
+      Decoration.node(pos, pos + 1, { style: "display: none" }, { uploadId })
+    );
+    // Deselecting the hidden image also closes its toolbar.
+    tr.setSelection(Selection.near(tr.doc.resolve(pos + 1)));
   }
-  view.dispatch(
-    view.state.tr.setMeta(surveyImageDropPluginKey, {
-      type: "add",
-      pos,
-      id,
-    })
-  );
-}
-
-function removePlaceholder(view: EditorView, id: string) {
-  if (view.isDestroyed) {
-    return;
-  }
-  view.dispatch(
-    view.state.tr.setMeta(surveyImageDropPluginKey, {
-      type: "remove",
-      id,
-    })
-  );
-}
-
-async function resolveImageSrc(
-  file: File,
-  options: SurveyImageDropOptions
-): Promise<string> {
-  const inlineMaxBytes =
-    options.inlineMaxBytes ?? SURVEY_INLINE_IMAGE_MAX_BYTES;
-  if (shouldInlineSurveyImage(file, inlineMaxBytes)) {
-    return readFileAsDataURL(file);
-  }
-  if (file.size > SURVEY_IMAGE_UPLOAD_MAX_BYTES) {
-    throw new Error("File must be less than 10MB");
-  }
-  if (!options.uploadFile) {
-    throw new Error("Image upload is unavailable");
-  }
-  return options.uploadFile(file);
+  view.dispatch(tr.setMeta(surveyImageDropPluginKey, { add }));
+  await run();
 }
 
 export async function insertImageFiles(
   view: EditorView,
   files: File[],
-  pos: number,
-  options: SurveyImageDropOptions = {}
+  pos: number
 ): Promise<void> {
-  let insertPos = pos;
-  for (const file of files) {
-    const inline = shouldInlineSurveyImage(
-      file,
-      options.inlineMaxBytes ?? SURVEY_INLINE_IMAGE_MAX_BYTES
-    );
-    const placeholderId = inline
-      ? null
-      : `survey-img-upload-${++placeholderCounter}`;
-    try {
-      if (placeholderId) {
-        addPlaceholder(view, insertPos, placeholderId);
-      }
-      const src = await resolveImageSrc(file, options);
-      if (placeholderId) {
-        removePlaceholder(view, placeholderId);
-      }
-      const alt = file.name.replace(/\.[^.]+$/, "");
-      const inserted = insertImageSrc(view, src, alt, insertPos);
-      if (inserted) {
-        insertPos = Math.min(insertPos + 1, view.state.doc.content.size);
-      }
-    } catch (e) {
-      if (placeholderId) {
-        removePlaceholder(view, placeholderId);
-      }
-      options.onError?.(e instanceof Error ? e : new Error(String(e)));
-    }
+  const target = findImageInsertTarget(view.state, pos);
+  if (target) {
+    await Promise.all(files.map((f) => uploadImage(view, f, target.pos)));
   }
+}
+
+/** Swaps the source of the image at `pos`, keeping its other attributes. */
+export function replaceSurveyImage(view: EditorView, file: File, pos: number) {
+  return uploadImage(view, file, pos, true);
 }
 
 function clipboardHasTextOrHtml(clipboardData: DataTransfer): boolean {
@@ -251,48 +334,31 @@ function clipboardHasTextOrHtml(clipboardData: DataTransfer): boolean {
  * data URIs already stored in survey documents, are left unchanged.
  */
 export default function surveyImageDropPlugin(
-  schemaOrOptions?: Schema | SurveyImageDropOptions
-): Plugin {
-  const options: SurveyImageDropOptions =
-    schemaOrOptions && "nodes" in schemaOrOptions
-      ? { schema: schemaOrOptions }
-      : schemaOrOptions || {};
-
-  return new Plugin({
+  options: SurveyImageDropOptions
+): Plugin<DecorationSet> {
+  const cancelCallbacks = new Set<() => void>();
+  return new Plugin<DecorationSet>({
     key: surveyImageDropPluginKey,
+    options,
+    cancelCallbacks,
+    view: () => ({
+      destroy: () => cancelCallbacks.forEach((cancel) => cancel()),
+    }),
     state: {
       init() {
         return DecorationSet.empty;
       },
       apply(tr, set) {
         set = set.map(tr.mapping, tr.doc);
-        const action = tr.getMeta(surveyImageDropPluginKey);
-        if (action?.type === "add") {
-          const widget = Decoration.widget(
-            action.pos,
-            () => {
-              const placeholder = document.createElement("div");
-              placeholder.className = "survey-image-placeholder";
-              placeholder.style.cssText =
-                "display: flex; align-items: center; justify-content: center; " +
-                "padding: 1.5em; margin: 0.5em 0; " +
-                "border: 2px dashed #d1d5db; border-radius: 0.5rem; " +
-                "background: #f9fafb; color: #6b7280; font-size: 0.875rem;";
-              placeholder.textContent = "Uploading image…";
-              return placeholder;
-            },
-            { id: action.id }
+        const action: UploadAction | undefined = tr.getMeta(
+          surveyImageDropPluginKey
+        );
+        if (action?.remove) {
+          set = set.remove(
+            findUploads(set, (id) => action.remove!.includes(id))
           );
-          set = set.add(tr.doc, [widget]);
-        } else if (action?.type === "remove") {
-          const found = set.find(
-            undefined,
-            undefined,
-            (spec) => spec.id === action.id
-          );
-          set = set.remove(found);
         }
-        return set;
+        return action?.add ? set.add(tr.doc, action.add) : set;
       },
     },
     props: {
@@ -311,16 +377,13 @@ export default function surveyImageDropPlugin(
         if (files.length === 0) {
           return false;
         }
-        if (options.schema && !options.schema.nodes.image) {
-          return false;
-        }
         dropped.preventDefault();
         const coords = view.posAtCoords({
           left: dropped.clientX,
           top: dropped.clientY,
         });
         const pos = coords ? coords.pos : view.state.selection.from;
-        void insertImageFiles(view, files, pos, options);
+        void insertImageFiles(view, files, pos);
         return true;
       },
       handlePaste(view, event) {
@@ -336,7 +399,7 @@ export default function surveyImageDropPlugin(
           return false;
         }
         event.preventDefault();
-        void insertImageFiles(view, files, view.state.selection.from, options);
+        void insertImageFiles(view, files, view.state.selection.from);
         return true;
       },
     },

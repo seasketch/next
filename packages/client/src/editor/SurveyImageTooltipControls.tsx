@@ -5,31 +5,21 @@ import { NodeSelection } from "prosemirror-state";
 import * as Popover from "@radix-ui/react-popover";
 import { useTranslation } from "react-i18next";
 import { TooltipPopoverContent } from "./TooltipMenu";
-import {
-  shouldInlineSurveyImage,
-  readFileAsDataURL,
-  SURVEY_IMAGE_UPLOAD_MAX_BYTES,
-  SurveyImageUploadFn,
-} from "./surveyImageDropPlugin";
+import { replaceSurveyImage } from "./surveyImageDropPlugin";
 
 type SurveyImageTooltipControlsProps = {
   node: Node;
   pos: number;
   view: EditorView;
-  uploadFile?: SurveyImageUploadFn;
-  onError?: (error: Error) => void;
 };
 
 export default function SurveyImageTooltipControls({
   node,
   pos,
   view,
-  uploadFile,
-  onError,
 }: SurveyImageTooltipControlsProps) {
   const { t } = useTranslation("admin:surveys");
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
   const [altPopoverOpen, setAltPopoverOpen] = useState(false);
   const [altValue, setAltValue] = useState("");
 
@@ -53,34 +43,15 @@ export default function SurveyImageTooltipControls({
   }, []);
 
   const handleFileSelected = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
+    (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
-      if (!file) {
-        return;
+      if (file) {
+        replaceSurveyImage(view, file, pos);
       }
-      setUploading(true);
-      try {
-        let src: string;
-        if (shouldInlineSurveyImage(file)) {
-          src = await readFileAsDataURL(file);
-        } else if (file.size > SURVEY_IMAGE_UPLOAD_MAX_BYTES) {
-          throw new Error(t("File must be less than 10MB"));
-        } else if (!uploadFile) {
-          throw new Error(t("Image upload is unavailable"));
-        } else {
-          src = await uploadFile(file);
-        }
-        updateAttrs({ src });
-      } catch (err) {
-        onError?.(err instanceof Error ? err : new Error(String(err)));
-      } finally {
-        setUploading(false);
-        if (fileInputRef.current) {
-          fileInputRef.current.value = "";
-        }
-      }
+      // Allows the same file to be chosen again.
+      e.target.value = "";
     },
-    [onError, t, updateAttrs, uploadFile]
+    [pos, view]
   );
 
   const handleApplyAlt = useCallback(() => {
@@ -108,13 +79,12 @@ export default function SurveyImageTooltipControls({
         type="button"
         className="h-6 bg-transparent text-gray-900 text-sm px-1 border-none rounded inline-flex items-center gap-1 hover:bg-gray-100 focus:outline-none whitespace-nowrap"
         onClick={handleReplace}
-        disabled={uploading}
         onMouseDown={(e) => {
           e.preventDefault();
           e.stopPropagation();
         }}
       >
-        {uploading ? t("Uploading…") : t("Replace image")}
+        {t("Replace image")}
       </button>
 
       <div className="h-4 w-px bg-gray-200 mx-0.5" />

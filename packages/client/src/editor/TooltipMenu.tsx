@@ -330,14 +330,12 @@ export default function TooltipMenu({
   schema,
   view,
   imageUploadFile,
-  onImageError,
 }: {
   schema: Schema;
   view?: EditorView;
   state?: EditorState;
   /** When provided, enables image-specific tooltip controls */
   imageUploadFile?: (file: File) => Promise<string>;
-  onImageError?: (error: Error) => void;
 }) {
   const { t } = useTranslation("admin:reports");
   const [position, setPosition] = useState<{
@@ -1167,8 +1165,6 @@ export default function TooltipMenu({
                   node={selectedImage.node}
                   pos={selectedImage.pos}
                   view={view}
-                  uploadFile={imageUploadFile}
-                  onError={onImageError}
                 />
               </div>
             )}
