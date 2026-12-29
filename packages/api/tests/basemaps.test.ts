@@ -166,6 +166,7 @@ describe("Basemaps", () => {
             sql`select * from optional_basemap_layers where basemap_id = ${basemapId}`
           );
           expect(optionalLayers.length).toBe(1);
+          expect(optionalLayers[0].default_visibility).toBe(false);
         }
       );
     });
