@@ -145,7 +145,66 @@
 
 .SketchPopup .mapboxgl-popup-content {
   width: 18rem;
-  padding-bottom: 0 !important;
+}
+
+.sketch-popup-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.sketch-popup-byline {
+  margin-top: 2px;
+  line-height: 16px;
+  color: #6b7280;
+}
+
+.sketch-popup-topic {
+  @apply text-primary-500 underline text-left;
+}
+
+.sketch-popup-actions {
+  @apply flex items-center gap-2 bg-gray-50 border-t border-black border-opacity-10;
+  margin: 12px -12px -12px;
+  padding: 10px 12px;
+}
+
+.sketch-popup-button {
+  @apply rounded border border-gray-300 bg-white font-medium text-gray-700 shadow-sm;
+  padding: 5px 10px;
+  line-height: 16px;
+}
+
+.sketch-popup-button:hover {
+  @apply bg-gray-100 border-gray-400;
+}
+
+.sketch-popup-hide {
+  @apply rounded font-medium text-gray-500;
+  margin-left: auto;
+  margin-right: -6px;
+  padding: 6px;
+  line-height: 16px;
+}
+
+/* The translated label is lowercase. */
+.sketch-popup-hide::first-letter {
+  text-transform: uppercase;
+}
+
+.sketch-popup-hide:hover {
+  @apply text-gray-900;
+}
+
+.sketch-popup button:focus {
+  outline: none;
+}
+
+.sketch-popup button:focus-visible {
+  @apply ring-2 ring-gray-400;
 }
 
 /* iNaturalist grid cells: the popup itself takes the brand color. */

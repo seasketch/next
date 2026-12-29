@@ -3550,7 +3550,99 @@ input::-webkit-inner-spin-button {
 
 .SketchPopup .mapboxgl-popup-content {
   width: 18rem;
-  padding-bottom: 0 !important;
+}
+
+.sketch-popup-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.sketch-popup-byline {
+  margin-top: 2px;
+  line-height: 16px;
+  color: #6b7280;
+}
+
+.sketch-popup-topic{
+  text-align:left;
+  --tw-text-opacity:1;
+  color:rgb(46 115 182 / var(--tw-text-opacity, 1));
+  text-decoration-line:underline
+}
+
+.sketch-popup-actions{
+  display:flex;
+  align-items:center;
+  gap:0.5rem;
+  border-top-width:1px;
+  border-color:rgb(0 0 0 / var(--tw-border-opacity, 1));
+  --tw-border-opacity:0.1;
+  --tw-bg-opacity:1;
+  background-color:rgb(249 250 251 / var(--tw-bg-opacity, 1));
+  margin: 12px -12px -12px;
+  padding: 10px 12px
+}
+
+.sketch-popup-button{
+  border-radius:0.25rem;
+  border-width:1px;
+  --tw-border-opacity:1;
+  border-color:rgb(209 213 219 / var(--tw-border-opacity, 1));
+  --tw-bg-opacity:1;
+  background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1));
+  font-weight:500;
+  --tw-text-opacity:1;
+  color:rgb(55 65 81 / var(--tw-text-opacity, 1));
+  --tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);
+  box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
+  padding: 5px 10px;
+  line-height: 16px
+}
+
+.sketch-popup-button:hover{
+  --tw-border-opacity:1;
+  border-color:rgb(156 163 175 / var(--tw-border-opacity, 1));
+  --tw-bg-opacity:1;
+  background-color:rgb(243 244 246 / var(--tw-bg-opacity, 1))
+}
+
+.sketch-popup-hide{
+  border-radius:0.25rem;
+  font-weight:500;
+  --tw-text-opacity:1;
+  color:rgb(107 114 128 / var(--tw-text-opacity, 1));
+  margin-left: auto;
+  margin-right: -6px;
+  padding: 6px;
+  line-height: 16px
+}
+
+/* The translated label is lowercase. */
+
+.sketch-popup-hide::first-letter {
+  text-transform: uppercase;
+}
+
+.sketch-popup-hide:hover{
+  --tw-text-opacity:1;
+  color:rgb(17 24 39 / var(--tw-text-opacity, 1))
+}
+
+.sketch-popup button:focus {
+  outline: none;
+}
+
+.sketch-popup button:focus-visible{
+  --tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);
+  --tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);
+  box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000);
+  --tw-ring-opacity:1;
+  --tw-ring-color:rgb(156 163 175 / var(--tw-ring-opacity, 1))
 }
 
 /* iNaturalist grid cells: the popup itself takes the brand color. */
