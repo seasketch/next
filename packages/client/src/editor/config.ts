@@ -9,6 +9,7 @@ import { exampleSetup } from "prosemirror-example-setup";
 import { addListNodes } from "prosemirror-schema-list";
 import QuestionPlaceholderPlugin from "./QuestionPlaceholderPlugin";
 import ReportTitlePlaceholderPlugin from "./ReportTitlePlaceholderPlugin";
+import surveyImageDropPlugin from "./surveyImageDropPlugin";
 import { tableNodes } from "prosemirror-tables";
 import {
   defaultSettings,
@@ -374,12 +375,16 @@ export const formElements = {
     plugins: [
       ...exampleSetup({ schema: questionSchema, menuBar: false }),
       QuestionPlaceholderPlugin(),
+      surveyImageDropPlugin(questionSchema),
     ],
   },
   content: {
     // TODO: customize for this type
     schema: contentSchema,
-    plugins: exampleSetup({ schema: contentSchema, menuBar: false }),
+    plugins: [
+      ...exampleSetup({ schema: contentSchema, menuBar: false }),
+      surveyImageDropPlugin(contentSchema),
+    ],
   },
   reportCardBody: {
     schema: reportBodySchema,
