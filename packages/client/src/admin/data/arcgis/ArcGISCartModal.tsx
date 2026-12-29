@@ -9,6 +9,10 @@ import {
   useCatalogItemDetails,
   useCatalogItems,
 } from "./arcgis";
+import {
+  folderPathFromCatalogUrl,
+  parentFolderPath,
+} from "./parseArcGISCatalogUrl";
 import { AnyLayer, LngLatBounds, LngLatBoundsLike, Map } from "mapbox-gl";
 import { SearchIcon } from "@heroicons/react/outline";
 import Skeleton from "../../../components/Skeleton";
@@ -94,7 +98,8 @@ export default function ArcGISCartModal({
   const { catalogInfo, error, loading } = useCatalogItems(
     location?.servicesRoot
       ? selectedFolder
-        ? location.servicesRoot + "/" + selectedFolder.name
+        ? selectedFolder.url ||
+          location.servicesRoot + "/" + selectedFolder.name
         : location.servicesRoot
       : "",
     requestManager
@@ -292,12 +297,14 @@ export default function ArcGISCartModal({
         const featureLayers =
           type === "FeatureServer"
             ? catalogItemDetailsQuery.data.metadata?.layers
-            : catalogItemDetailsQuery.data.layers.layers.filter((lyr: any) => {
-                return (
-                  lyr.type === "Feature Layer" &&
-                  /geojson/i.test(lyr.supportedQueryFormats)
-                );
-              });
+            : (catalogItemDetailsQuery.data.layers?.layers || []).filter(
+                (lyr: any) => {
+                  return (
+                    lyr.type === "Feature Layer" &&
+                    /geojson/i.test(lyr.supportedQueryFormats)
+                  );
+                }
+              );
         if (type === "FeatureServer" || useFeatureLayers) {
           const sources: ArcGISFeatureLayerSource[] = [];
           const layerStaticIdsToHide: string[] = [];
@@ -793,7 +800,23 @@ export default function ArcGISCartModal({
                     <button
                       onClick={() => {
                         setSelection(null);
-                        setSelectedFolder(null);
+                        const currentPath =
+                          (location &&
+                            folderPathFromCatalogUrl(
+                              location.servicesRoot,
+                              selectedFolder.url
+                            )) ||
+                          selectedFolder.name;
+                        const parentPath = parentFolderPath(currentPath);
+                        if (parentPath && location) {
+                          setSelectedFolder({
+                            name: parentPath,
+                            type: "Folder",
+                            url: location.servicesRoot + "/" + parentPath,
+                          });
+                        } else {
+                          setSelectedFolder(null);
+                        }
                       }}
                     >
                       <ArrowLeftIcon className="w-4 h-4 inline-block -mt-0.5 mr-2" />
@@ -805,6 +828,11 @@ export default function ArcGISCartModal({
                   {error && (
                     <Warning className="mx-4 mt-4" level="error">
                       {error}
+                    </Warning>
+                  )}
+                  {catalogItemDetailsQuery.error && (
+                    <Warning className="mx-4 mt-4" level="error">
+                      {catalogItemDetailsQuery.error}
                     </Warning>
                   )}
                   {items.length === 0 && loading && !error && (
@@ -849,7 +877,18 @@ export default function ArcGISCartModal({
                         } else {
                           if (item.type === "Folder") {
                             setSelection(null);
-                            setSelectedFolder(item);
+                            const path =
+                              (location &&
+                                folderPathFromCatalogUrl(
+                                  location.servicesRoot,
+                                  item.url
+                                )) ||
+                              item.name;
+                            setSelectedFolder({
+                              name: path,
+                              type: "Folder",
+                              url: item.url,
+                            });
                           } else {
                             setSelection(item);
                           }

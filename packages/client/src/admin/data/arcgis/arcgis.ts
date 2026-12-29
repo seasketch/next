@@ -39,6 +39,13 @@ import {
 import { customAlphabet } from "nanoid";
 import { default as axios } from "axios";
 import { MutationFunctionOptions } from "@apollo/client";
+import {
+  catalogDisplayName,
+  isArcGISLayersMetadata,
+  resolveCatalogItemUrl,
+  stripArcGISLayerIdFromServiceUrl,
+  stripArcGISUrlExtras,
+} from "./parseArcGISCatalogUrl";
 // import { ArcGISVectorSourceCacheEvent } from "../../../dataLayers/ArcGISVectorSourceCache";
 const alphabet =
   "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
@@ -74,7 +81,8 @@ export function normalizeArcGISServerUrl(
     const parts = url.split(/\/arcgis\/rest\/services/i);
     const baseUrl = parts[0];
     const servicesRoot = baseUrl + "/arcgis/rest/services";
-    const location = parts[1].replace(/\/$/, "") || "/";
+    const location =
+      stripArcGISUrlExtras(parts[1] || "").replace(/\/$/, "") || "/";
     return { baseUrl, servicesRoot, location };
   } else if (/arcgis\/rest/i.test(url)) {
     const parts = url.split("/arcgis/rest");
@@ -98,7 +106,8 @@ export function normalizeArcGISServerUrl(
     const parts = url.split(/\/rest\/services/i);
     const baseUrl = parts[0];
     const servicesRoot = baseUrl + "/rest/services";
-    const location = parts[1].replace(/\/$/, "") || "/";
+    const location =
+      stripArcGISUrlExtras(parts[1] || "").replace(/\/$/, "") || "/";
     return { baseUrl, servicesRoot, location };
   } else {
     const baseUrl = url.replace(/\/$/, "");
@@ -438,11 +447,19 @@ export function useCatalogItemDetails(
     setError(undefined);
     setData(null);
     const AC = new AbortController();
-    if (url && /MapServer/.test(url)) {
+    const serviceUrl = url ? stripArcGISLayerIdFromServiceUrl(url) : url;
+    if (serviceUrl && /MapServer/.test(serviceUrl)) {
       requestManager
-        .getMapServiceMetadata(url, { signal: AC.signal })
+        .getMapServiceMetadata(serviceUrl, { signal: AC.signal })
         .then((data) => {
           if (!AC.signal.aborted) {
+            if (!isArcGISLayersMetadata(data.layers)) {
+              setLoading(false);
+              setError(
+                "Could not load MapServer layers. Open the service URL without a sublayer id."
+              );
+              return;
+            }
             setError(undefined);
             setLoading(false);
             setData({
@@ -457,15 +474,23 @@ export function useCatalogItemDetails(
           if (e.cancelled) {
             // do nothing
           } else {
+            setLoading(false);
             setError(e.message);
           }
         });
       return () => AC.abort();
-    } else if (url && /FeatureServer/.test(url)) {
+    } else if (serviceUrl && /FeatureServer/.test(serviceUrl)) {
       requestManager
-        .getFeatureServerMetadata(url, { signal: AC.signal })
+        .getFeatureServerMetadata(serviceUrl, { signal: AC.signal })
         .then((data) => {
           if (!AC.signal.aborted) {
+            if (!isArcGISLayersMetadata(data.layers)) {
+              setLoading(false);
+              setError(
+                "Could not load FeatureServer layers. Open the service URL without a sublayer id."
+              );
+              return;
+            }
             setError(undefined);
             setLoading(false);
             setData({
@@ -479,6 +504,7 @@ export function useCatalogItemDetails(
           if (e.cancelled) {
             // do nothing
           } else {
+            setLoading(false);
             setError(e.message);
           }
         });
@@ -563,18 +589,10 @@ export function useCatalogItems(
             name,
             type: "Folder",
           })),
-          ...data.services,
+          ...(data.services || []),
         ].map((item) => {
-          const baseLocation =
-            location.split("rest/services")[0] + "rest/services";
-          let url = baseLocation + "/" + item.name;
-          if (item.type !== "Folder") {
-            url += "/" + item.type;
-          }
-          let name = item.name;
-          if (/\//.test(item.name)) {
-            name = item.name.split("/").slice(-1)[0];
-          }
+          const url = resolveCatalogItemUrl(location, item);
+          const name = catalogDisplayName(item.name);
           return {
             name,
             url,
