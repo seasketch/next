@@ -168,11 +168,11 @@ export default function SketchClassStyleAdmin({
   }, [sketchAttributeValues, map, sketchClass]);
 
   return (
-    <div className="flex flex-col-reverse 1.5xl:flex-row bg-gray-700 h-full">
-      <div className="flex flex-col flex-1 bg-white min-w-[480px]">
+    <div className="flex h-full min-h-0 flex-col-reverse overflow-hidden bg-gray-700 1.5xl:flex-row">
+      <div className="flex min-h-0 min-w-[480px] flex-1 flex-col overflow-hidden bg-white">
         <GLStyleEditor
           hideNewCartographyTools={true}
-          className="overflow-hidden"
+          className="min-h-0 flex-1 overflow-hidden"
           initialStyle={JSON.stringify(sketchClass.mapboxGlStyle || [])}
           onChange={(newStyle) => {
             update(sketchClass.id, newStyle);
@@ -183,7 +183,7 @@ export default function SketchClassStyleAdmin({
             map?.fitBounds(bounds!, { padding: 20 });
           }}
         />
-        <div className="flex items-center space-x-1 p-1 bg-gray-600 flex-1">
+        <div className="flex shrink-0 items-center space-x-1 bg-gray-600 p-1">
           {relevantProps.map((fe) => {
             if (fe?.type?.componentName === "FeatureName") {
               return (
@@ -321,7 +321,7 @@ export default function SketchClassStyleAdmin({
       </div>
       <div
         ref={mapContainer}
-        className="1.5xl:h-full bg-black 1.5xl:flex-2 flex-1"
+        className="min-h-0 flex-1 overflow-hidden bg-black 1.5xl:h-full 1.5xl:flex-2"
       ></div>
       {/* eslint-disable-next-line i18next/no-literal-string */}
     </div>

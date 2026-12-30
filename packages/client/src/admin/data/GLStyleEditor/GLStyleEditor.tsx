@@ -279,7 +279,9 @@ export default function GLStyleEditor(props: GLStyleEditorProps) {
   const editorState = editorRef.current?.view?.state;
   return (
     <div
-      className="flex flex-col h-full overflow-hidden transition-colors"
+      className={`flex h-full min-h-0 flex-col overflow-hidden transition-colors ${
+        props.className || ""
+      }`}
       style={{
         backgroundColor: "rgb(48, 56, 65)",
       }}
@@ -546,9 +548,10 @@ export default function GLStyleEditor(props: GLStyleEditorProps) {
       <SpritePopover spriteState={spriteState} onChange={onSpriteChange} />
 
       <CodeMirror
-        className={`flex-1 overflow-y-auto ${
-          editor === "style" ? "hidden" : "visible"
+        className={`min-h-0 flex-1 overflow-hidden ${
+          editor === "style" ? "hidden" : ""
         }`}
+        height="100%"
         value={value}
         ref={editorRef}
         theme={sublime}
