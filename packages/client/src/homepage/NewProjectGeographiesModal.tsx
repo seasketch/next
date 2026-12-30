@@ -490,7 +490,7 @@ export function buildCreateProjectGeographiesForEEZs(
       geographies.push(
         buildCreateProjectGeographyInputForEEZ(
           [eez.value],
-          layerNames.exclusiveEconomicZone,
+          geographyNameWithRegions(layerNames.exclusiveEconomicZone, [eez]),
           config.eraseLand
         )
       );
@@ -500,13 +500,27 @@ export function buildCreateProjectGeographiesForEEZs(
     geographies.push(
       buildCreateProjectGeographyInputForEEZ(
         eezChoices.map((choice) => choice.value),
-        layerNames.exclusiveEconomicZone,
+        geographyNameWithRegions(layerNames.exclusiveEconomicZone, eezChoices),
         config.eraseLand
       )
     );
     addTerritorialSeaGeographies(geographies, eezChoices, config, layerNames);
   }
   return geographies;
+}
+
+/** Append selected country/region labels so later geographies stay distinguishable. */
+export function geographyNameWithRegions(
+  baseName: string,
+  eezChoices: { label?: string }[]
+): string {
+  const labels = eezChoices
+    .map((choice) => (choice.label || "").trim())
+    .filter(Boolean);
+  if (labels.length === 0) {
+    return baseName;
+  }
+  return `${baseName}: ${labels.join(", ")}`;
 }
 
 function addTerritorialSeaGeographies(
@@ -519,21 +533,21 @@ function addTerritorialSeaGeographies(
     geographies.push(
       buildCreateProjectGeographyInputForTerritorialSeas(
         eezChoices.map((choice) => choice.data[TERRITORIAL_SEAS_JOIN_COLUMN]),
-        layerNames.territorialSeas,
+        geographyNameWithRegions(layerNames.territorialSeas, eezChoices),
         config.eraseLand
       )
     );
     geographies.push(
       buildCreateProjectGeographyInputForOffshore(
         eezChoices,
-        layerNames.offshore
+        geographyNameWithRegions(layerNames.offshore, eezChoices)
       )
     );
   } else if (config.territorialSeaHandling === "single") {
     geographies.push(
       buildCreateProjectGeographyInputForTerritorialSeas(
         eezChoices.map((choice) => choice.data[TERRITORIAL_SEAS_JOIN_COLUMN]),
-        layerNames.territorialSeas,
+        geographyNameWithRegions(layerNames.territorialSeas, eezChoices),
         config.eraseLand
       )
     );

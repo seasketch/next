@@ -4,11 +4,12 @@
 -- to Samoa, nest the drafts under "Geography layers", publish that list, and
 -- store the EEZ bounds as the project region. Then it creates the Marine
 -- Protected Area sketch class the same way the template chooser does, so the
--- class clips to the Exclusive Economic Zone and uses the default report.
+-- class clips to the Exclusive Economic Zone: Samoa geography and uses the
+-- default report.
 --
--- demo-maldives gets only the Exclusive Economic Zone (MRGID_EEZ 8345) with
--- land subtracted, which is the geography on that example project. It does
--- not add territorial seas, offshore, or a sketch class.
+-- demo-maldives gets only the Exclusive Economic Zone: Maldives geography
+-- (MRGID_EEZ 8345) with land subtracted. It does not add territorial seas,
+-- offshore, or a sketch class.
 --
 -- Samoa's Marine Regions id is MRGID_EEZ 8445. The region envelope is the
 -- overlay bbox for that EEZ feature. Snapshot creation does not call the
@@ -112,10 +113,10 @@ begin
   -- the EEZ and does not also clip the territorial sea.
   if not exists (
     select 1 from project_geography g
-    where g.project_id = pid and g.name = 'Exclusive Economic Zone'
+    where g.project_id = pid and g.name = 'Exclusive Economic Zone: Samoa'
   ) then
     insert into project_geography (project_id, name, client_template)
-    values (pid, 'Exclusive Economic Zone', 'eez')
+    values (pid, 'Exclusive Economic Zone: Samoa', 'eez')
     returning id into geo_id;
 
     insert into geography_clipping_layers (
@@ -127,10 +128,10 @@ begin
 
   if not exists (
     select 1 from project_geography g
-    where g.project_id = pid and g.name = 'Territorial Seas'
+    where g.project_id = pid and g.name = 'Territorial Seas: Samoa'
   ) then
     insert into project_geography (project_id, name, client_template)
-    values (pid, 'Territorial Seas', 'territorial_sea')
+    values (pid, 'Territorial Seas: Samoa', 'territorial_sea')
     returning id into geo_id;
 
     insert into geography_clipping_layers (
@@ -142,10 +143,10 @@ begin
 
   if not exists (
     select 1 from project_geography g
-    where g.project_id = pid and g.name = 'Offshore'
+    where g.project_id = pid and g.name = 'Offshore: Samoa'
   ) then
     insert into project_geography (project_id, name, client_template)
-    values (pid, 'Offshore', 'eez')
+    values (pid, 'Offshore: Samoa', 'eez')
     returning id into geo_id;
 
     insert into geography_clipping_layers (
@@ -251,10 +252,10 @@ begin
 
   if not exists (
     select 1 from project_geography g
-    where g.project_id = pid and g.name = 'Exclusive Economic Zone'
+    where g.project_id = pid and g.name = 'Exclusive Economic Zone: Maldives'
   ) then
     insert into project_geography (project_id, name, client_template)
-    values (pid, 'Exclusive Economic Zone', 'eez')
+    values (pid, 'Exclusive Economic Zone: Maldives', 'eez')
     returning id into geo_id;
 
     insert into geography_clipping_layers (
