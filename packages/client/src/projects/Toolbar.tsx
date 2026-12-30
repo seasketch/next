@@ -303,7 +303,7 @@ export default function Toolbar({
         anySidebarOpen={!!sidebar}
       /> */}
           <HelpButton
-            tooltip={t("User Guide")}
+            tooltip={t("User Guide", { ns: "translation" })}
             onClick={() =>
               window.open(
                 data?.project?.customDocLink &&
@@ -481,11 +481,7 @@ export default function Toolbar({
                   rel="noreferrer"
                   href="https://github.com/seasketch/next"
                 >
-                  {
-                    // eslint-disable-next-line i18next/no-literal-string
-                    "Build "
-                  }
-                  {process.env.REACT_APP_BUILD || "local"}
+                  {t("Build")} {process.env.REACT_APP_BUILD || "local"}
                 </a>
               </footer>
             </div>
