@@ -260,9 +260,19 @@ export const TableOfContentsItemMenu = React.forwardRef<
                   )}
                 </>
               )}
+              {firstItem.isFolder && firstItem.hideChildren && (
+                <MenuType.Item
+                  className={MenuBarItemClasses}
+                  onSelect={() => {
+                    metadataContext.open(firstItem.id, firstItem.title);
+                  }}
+                >
+                  <Trans ns="homepage">View metadata</Trans>
+                </MenuType.Item>
+              )}
               {editable && (
                 <>
-                  {!firstItem.isFolder && (
+                  {(!firstItem.isFolder || firstItem.hideChildren) && (
                     <MenuType.Separator {...MenuBarSeparatorProps} />
                   )}
                   <LazyAdminItems
@@ -289,4 +299,6 @@ export type TocMenuItemType = Pick<
   | "title"
   | "primaryDownloadUrl"
   | "dataSourceType"
->;
+> & {
+  hideChildren?: boolean;
+};

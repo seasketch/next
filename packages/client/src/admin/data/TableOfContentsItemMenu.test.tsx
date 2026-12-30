@@ -54,8 +54,9 @@ const FakeMenu: any = {
   Separator: () => <hr />,
 };
 
-function renderMenu() {
+function renderMenu(itemOverrides: Record<string, unknown> = {}) {
   const openCreator = jest.fn();
+  const openMetadata = jest.fn();
   const item: any = {
     id: 10,
     stableId: "reef_1",
@@ -63,11 +64,13 @@ function renderMenu() {
     isFolder: false,
     enableDownload: false,
     primaryDownloadUrl: null,
+    hideChildren: false,
+    ...itemOverrides,
   };
   render(
     <LayerLinkContext.Provider value={{ enabled: true, openCreator }}>
       <TableOfContentsMetadataModalContext.Provider
-        value={{ open: jest.fn(), close: jest.fn() } as any}
+        value={{ open: openMetadata, close: jest.fn() } as any}
       >
         <DataDownloadModalContext.Provider
           value={{
@@ -95,7 +98,7 @@ function renderMenu() {
       </TableOfContentsMetadataModalContext.Provider>
     </LayerLinkContext.Provider>
   );
-  return { openCreator };
+  return { openCreator, openMetadata };
 }
 
 test("hides Link to layer for signed-out visitors", () => {
@@ -115,4 +118,30 @@ test("shows Link to layer for signed-in non-admins and opens the creator", () =>
   expect(menuItem).toBeInTheDocument();
   menuItem.click();
   expect(openCreator).toHaveBeenCalledWith("reef_1");
+});
+
+test("shows View metadata for hide-children folders", () => {
+  const { openMetadata } = renderMenu({
+    isFolder: true,
+    hideChildren: true,
+    title: "Combined habitat",
+  });
+  expect(
+    screen.queryByRole("menuitem", { name: "Zoom to bounds" })
+  ).not.toBeInTheDocument();
+  const menuItem = screen.getByRole("menuitem", { name: "View metadata" });
+  expect(menuItem).toBeInTheDocument();
+  menuItem.click();
+  expect(openMetadata).toHaveBeenCalledWith(10, "Combined habitat");
+});
+
+test("hides View metadata for regular folders", () => {
+  renderMenu({
+    isFolder: true,
+    hideChildren: false,
+    title: "Habitats",
+  });
+  expect(
+    screen.queryByRole("menuitem", { name: "View metadata" })
+  ).not.toBeInTheDocument();
 });

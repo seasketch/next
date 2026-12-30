@@ -3395,6 +3395,7 @@ class MapContextManager extends EventEmitter {
       bounds?: [number, number, number, number];
       dataLayerId?: number;
       isFolder: boolean;
+      hideChildren?: boolean;
       parentStableId?: string;
       enableDownload: boolean;
       primaryDownloadUrl?: string;
@@ -3414,6 +3415,7 @@ class MapContextManager extends EventEmitter {
       | "title"
       | "bounds"
       | "isFolder"
+      | "hideChildren"
       | "parentStableId"
       | "enableDownload"
       | "primaryDownloadUrl"
@@ -3437,6 +3439,7 @@ class MapContextManager extends EventEmitter {
         dataLayerId: item.dataLayerId || undefined,
         bounds: (item.bounds as [number, number, number, number]) || undefined,
         isFolder: Boolean(item.isFolder),
+        hideChildren: Boolean(item.hideChildren),
         parentStableId: item.parentStableId || undefined,
         stableId: item.stableId,
         id: item.id,
@@ -4686,6 +4689,7 @@ class MapContextManager extends EventEmitter {
             stableId: id,
             enableDownload: Boolean(this.tocItems[id]?.enableDownload),
             isFolder: Boolean(this.tocItems[id]?.isFolder),
+            hideChildren: Boolean(this.tocItems[id]?.hideChildren),
             id: this.tocItems[id].id,
             title: this.tocItems[id].label || "Unknown",
             primaryDownloadUrl: this.tocItems[id]?.primaryDownloadUrl,

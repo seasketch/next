@@ -122,11 +122,11 @@ export default function OverlayLayers({
             onChecked={onChecked}
             ariaLabel="Overlay Layers"
             showContextMenuButtons={(node) => {
-              return node.isLeaf;
+              return node.isLeaf || Boolean(node.hideChildren);
             }}
             getContextMenuContent={(treeItemId, clickEvent) => {
               const item = items.find((item) => item.stableId === treeItemId);
-              if (item?.isFolder) {
+              if (item?.isFolder && !item.hideChildren) {
                 return null;
               }
               if (item) {

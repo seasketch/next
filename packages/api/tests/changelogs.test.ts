@@ -473,6 +473,41 @@ describe("change_logs", () => {
     );
   });
 
+  test("records metadata changes for hide-children folders", async () => {
+    await projectTransaction(
+      pool,
+      "public",
+      async (conn, projectId, adminId) => {
+        await createSession(conn, adminId, true, false, projectId);
+        const folder = await createFolder(conn, projectId, "Hidden children");
+        await conn.any(sql`
+          update table_of_contents_items
+          set hide_children = true
+          where id = ${folder.itemId}
+        `);
+        await clearLogs(conn, projectId);
+
+        await conn.any(sql`
+          update table_of_contents_items
+          set metadata = ${sql.json({ description: "Folder metadata" })}
+          where id = ${folder.itemId}
+        `);
+        const log = await onlyLogFor(conn, projectId, "layer:metadata");
+        expect(log.entity_id).toBe(folder.itemId);
+        expect(log.to_blob).toEqual({ description: "Folder metadata" });
+
+        const regularFolder = await createFolder(conn, projectId, "Regular");
+        await clearLogs(conn, projectId);
+        await conn.any(sql`
+          update table_of_contents_items
+          set metadata = ${sql.json({ description: "Should not log" })}
+          where id = ${regularFolder.itemId}
+        `);
+        expect(await countLogs(conn, projectId)).toBe(0);
+      },
+    );
+  });
+
   test("records layer metadata, cartography, attribution, and interactivity changes", async () => {
     await projectTransaction(
       pool,
