@@ -24,6 +24,10 @@ const sourceCache = new SourceCache(process.env.SOURCE_CACHE_SIZE || "256MB", {
   fetchRangeFn: makeUrlFetchRangeFn().fetchRangeFn,
 });
 
+/** Admin-facing error when reports need clipping but the sketch class has none. */
+export const MISSING_CLIPPING_GEOGRAPHY_MESSAGE =
+  "No clipping geography is specified for this sketch class. Select a clipping geography in the sketch class settings before running reports.";
+
 let lambdaClient: LambdaClient | null = null;
 function getLambdaClient() {
   if (!lambdaClient) {
@@ -1039,6 +1043,10 @@ export async function ensureCollectionFragments(
     ),
   );
 
+  if (clippingGeographyLayers.length === 0) {
+    throw new Error(MISSING_CLIPPING_GEOGRAPHY_MESSAGE);
+  }
+
   const fragmentsBySketchId = await callFragmentWorkerCollectionLambda(
     sketchesForLambda.map((sketch) => ({
       id: sketch.id,
@@ -1116,7 +1124,9 @@ export async function ensureSketchFragments(
     project_id: number;
     geometry_type: string;
     use_geography_clipping: boolean;
+    is_geography_clipping_enabled: boolean;
     preview_new_reports: boolean;
+    clipping_geography_count: number;
     user_geom: string | null;
   }>(
     `
@@ -1129,7 +1139,13 @@ export async function ensureSketchFragments(
       sketch_classes.project_id,
       sketch_classes.geometry_type,
       sketch_classes_use_geography_clipping(sketch_classes.*) as use_geography_clipping,
+      sketch_classes.is_geography_clipping_enabled,
       coalesce(sketch_classes.preview_new_reports, false) as preview_new_reports,
+      (
+        select count(*)::int
+        from sketch_class_geographies scg
+        where scg.sketch_class_id = sketch_classes.id
+      ) as clipping_geography_count,
       ST_AsGeoJSON(sketches.user_geom) as user_geom
     from sketches
     join sketch_classes on sketch_classes.id = sketches.sketch_class_id
@@ -1144,6 +1160,13 @@ export async function ensureSketchFragments(
 
   if (sketchRow.geometry_type === "FILTERED_PLANNING_UNITS") {
     return [];
+  }
+
+  const needsClippingForReports =
+    sketchRow.geometry_type === "POLYGON" &&
+    (sketchRow.is_geography_clipping_enabled || sketchRow.preview_new_reports);
+  if (needsClippingForReports && sketchRow.clipping_geography_count === 0) {
+    throw new Error(MISSING_CLIPPING_GEOGRAPHY_MESSAGE);
   }
 
   if (!sketchRow.use_geography_clipping && !sketchRow.preview_new_reports) {
@@ -1275,6 +1298,10 @@ async function generateFragmentsForSketchGeometry(params: {
         .map((l: any) => l.geography_id),
     ),
   );
+
+  if (clippingGeographyLayers.length === 0) {
+    throw new Error(MISSING_CLIPPING_GEOGRAPHY_MESSAGE);
+  }
 
   const existingOverlappingFragments: SketchFragment[] =
     collectionId || folderCollectionId

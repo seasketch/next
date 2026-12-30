@@ -46,6 +46,11 @@ export default function GeographyClippingTab({
   const projectGeographyCount =
     geographyData?.projectBySlug?.geographies?.length ?? 0;
   const hasProjectGeographies = projectGeographyCount > 0;
+  const clippingGeographyCount = (sketchClass.clippingGeographies ?? []).filter(
+    Boolean
+  ).length;
+  const missingClippingGeography =
+    !geographyLoading && hasProjectGeographies && clippingGeographyCount === 0;
 
   const showMissingFragmentsWarning =
     !fragmentStatusLoading &&
@@ -96,6 +101,13 @@ export default function GeographyClippingTab({
           />
         ) : null}
       </div>
+      {missingClippingGeography ? (
+        <Warning level="warning" className="py-2">
+          {t(
+            "Select a clipping geography. Reports cannot run until this sketch class has a clipping geography."
+          )}
+        </Warning>
+      ) : null}
       {showMissingFragmentsWarning ? (
         <Warning level="info" className="py-2">
           {warningText}
