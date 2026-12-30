@@ -2,6 +2,7 @@ import {
   getColumnTotalFromGeostats,
   getFeatureCountFromGeostats,
   listColumnsWithGeostatsTotals,
+  overlappingSumPercentOfColumnTotal,
   pickBestColumnForPercentOfColumnTotal,
 } from "./columnTotalFromGeostats";
 
@@ -92,6 +93,22 @@ describe("getColumnTotalFromGeostats", () => {
         "Population"
       )
     ).toBeNull();
+  });
+});
+
+describe("overlappingSumPercentOfColumnTotal", () => {
+  it("returns null for a missing total or non-finite sum", () => {
+    expect(overlappingSumPercentOfColumnTotal(10, null)).toBeNull();
+    expect(overlappingSumPercentOfColumnTotal(NaN, 100)).toBeNull();
+  });
+
+  it("returns 0 when the column total is 0", () => {
+    expect(overlappingSumPercentOfColumnTotal(0, 0)).toBe(0);
+    expect(overlappingSumPercentOfColumnTotal(5, 0)).toBe(0);
+  });
+
+  it("divides the overlapping sum by the column total", () => {
+    expect(overlappingSumPercentOfColumnTotal(2500, 10000)).toBe(0.25);
   });
 });
 

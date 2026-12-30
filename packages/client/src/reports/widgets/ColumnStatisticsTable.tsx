@@ -53,6 +53,10 @@ import {
 import ColumnStatsWarning, {
   hasBufferedColumnValuesDependency,
 } from "./ColumnStatsWarning";
+import {
+  getColumnTotalFromGeostats,
+  overlappingSumPercentOfColumnTotal,
+} from "./columnTotalFromGeostats";
 
 type ColumnStatisticsTableSettings = {
   unit?: AreaUnit | LengthUnit | "%";
@@ -65,7 +69,9 @@ type ColumnStatisticsTableSettings = {
       stableId?: string;
     }
   >;
-  displayStats?: Partial<Record<ColumnValuesStatKey | "presence", boolean>>;
+  displayStats?: Partial<
+    Record<ColumnValuesStatKey | "presence" | "percentOfTotal", boolean>
+  >;
   minimumFractionDigits?: number;
   columnLabel?: string;
   valueColumnLabel?: string;
@@ -74,6 +80,8 @@ type ColumnStatisticsTableSettings = {
   meanLabel?: string;
   stdDevLabel?: string;
   sumLabel?: string;
+  totalLabel?: string;
+  percentOfTotalLabel?: string;
   countLabel?: string;
   countDistinctLabel?: string;
   presenceLabel?: string;
@@ -99,7 +107,9 @@ type ColumnStatisticsRow = {
   stats: NumberColumnValueStats | StringOrBooleanColumnValueStats;
 };
 
-const numericStatOrder: Array<ColumnValuesStatKey | "presence"> = [
+const numericStatOrder: Array<
+  ColumnValuesStatKey | "presence" | "percentOfTotal"
+> = [
   "count",
   "countDistinct",
   "min",
@@ -107,18 +117,22 @@ const numericStatOrder: Array<ColumnValuesStatKey | "presence"> = [
   "mean",
   "stdDev",
   "sum",
+  "total",
+  "percentOfTotal",
   "presence",
 ];
 
 const statLabels = (
   t: (key: string, opts?: Record<string, any>) => string,
   settings?: ColumnStatisticsTableSettings
-): Record<ColumnValuesStatKey | "presence", string> => ({
+): Record<ColumnValuesStatKey | "presence" | "percentOfTotal", string> => ({
   min: settings?.minLabel || t("Min"),
   max: settings?.maxLabel || t("Max"),
   mean: settings?.meanLabel || t("Mean"),
   stdDev: settings?.stdDevLabel || t("Std Dev"),
   sum: settings?.sumLabel || t("Sum"),
+  total: settings?.totalLabel || t("Total"),
+  percentOfTotal: settings?.percentOfTotalLabel || t("% of Total"),
   count: settings?.countLabel || t("Count"),
   countDistinct: settings?.countDistinctLabel || t("Distinct"),
   presence: settings?.presenceLabel || t("Presence"),
@@ -152,10 +166,11 @@ export const ColumnStatisticsTable: ReportWidget<
   ]);
 
   const resolvedDisplayStats = useMemo(() => {
-    const defaults: Partial<Record<ColumnValuesStatKey | "presence", boolean>> =
-      {
-        mean: true,
-      };
+    const defaults: Partial<
+      Record<ColumnValuesStatKey | "presence" | "percentOfTotal", boolean>
+    > = {
+      mean: true,
+    };
     return componentSettings?.displayStats || defaults;
   }, [componentSettings?.displayStats]);
 
@@ -218,9 +233,34 @@ export const ColumnStatisticsTable: ReportWidget<
   }, [componentSettings?.columnSettings]);
 
   const formatValue = (
-    stat: ColumnValuesStatKey | "presence",
-    stats: NumberColumnValueStats | StringOrBooleanColumnValueStats
+    stat: ColumnValuesStatKey | "presence" | "percentOfTotal",
+    stats: NumberColumnValueStats | StringOrBooleanColumnValueStats,
+    column: string
   ) => {
+    if (stat === "total" || stat === "percentOfTotal") {
+      const columnTotal = getColumnTotalFromGeostats(
+        sources?.[0]?.geostats,
+        column
+      );
+      if (stat === "total") {
+        if (columnTotal === null) {
+          return "–";
+        }
+        return formatters.decimal(columnTotal);
+      }
+      if (stats.type !== "number") {
+        return "–";
+      }
+      const overlappingSum = (stats as NumberColumnValueStats).sum;
+      const percent = overlappingSumPercentOfColumnTotal(
+        overlappingSum,
+        columnTotal
+      );
+      if (percent === null) {
+        return "–";
+      }
+      return formatters.percent(percent);
+    }
     if (stat === "presence") {
       if (stats.type !== "number") return "";
       const maxValue = (stats as NumberColumnValueStats).max;
@@ -340,7 +380,9 @@ export const ColumnStatisticsTable: ReportWidget<
                   {!loading && (
                     <ColumnStatsWarning
                       stats={row.stats}
-                      displayedStats={statsToShow}
+                      displayedStats={statsToShow.flatMap((stat) =>
+                        stat === "percentOfTotal" ? ["sum"] : [String(stat)]
+                      )}
                       buffered={hasBufferedColumnValuesDependency(
                         dependencies
                       )}
@@ -362,7 +404,7 @@ export const ColumnStatisticsTable: ReportWidget<
                     {loading ? (
                       <MetricLoadingDots />
                     ) : (
-                      formatValue(stat, row.stats)
+                      formatValue(stat, row.stats, row.column)
                     )}
                   </div>
                 ))}
@@ -518,7 +560,7 @@ export const ColumnStatisticsTableTooltipControls: ReportWidgetTooltipControls =
     };
 
     const handleToggleStat = (
-      stat: ColumnValuesStatKey | "presence",
+      stat: ColumnValuesStatKey | "presence" | "percentOfTotal",
       enabled: boolean
     ) => {
       onUpdate({
@@ -640,7 +682,7 @@ export const ColumnStatisticsTableTooltipControls: ReportWidgetTooltipControls =
     };
 
     const statToggleList: Array<{
-      key: ColumnValuesStatKey | "presence";
+      key: ColumnValuesStatKey | "presence" | "percentOfTotal";
       label: string;
     }> = [
       { key: "min", label: t("Min") },
@@ -648,6 +690,8 @@ export const ColumnStatisticsTableTooltipControls: ReportWidgetTooltipControls =
       { key: "mean", label: t("Mean") },
       { key: "stdDev", label: t("Std Dev") },
       { key: "sum", label: t("Sum") },
+      { key: "total", label: t("Total") },
+      { key: "percentOfTotal", label: t("% of Total") },
       { key: "count", label: t("Count") },
       { key: "countDistinct", label: t("Distinct values") },
       { key: "presence", label: t("Presence") },

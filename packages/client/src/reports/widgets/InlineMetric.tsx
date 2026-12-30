@@ -95,6 +95,7 @@ export type ColumnValuesStatKey =
   | "max"
   | "stdDev"
   | "sum"
+  | "total"
   | "count"
   | "countDistinct";
 
@@ -486,8 +487,24 @@ const _InlineMetric: ReportWidget<InlineMetricComponentSettings> = ({
             | "max"
             | "stdDev"
             | "sum"
+            | "total"
             | "count"
             | "countDistinct";
+          if (statKey === "total") {
+            const columnTotal = getColumnTotalFromGeostats(
+              sources?.[0]?.geostats,
+              componentSettings?.column || ""
+            );
+            if (columnTotal === null) {
+              errors.push(
+                t(
+                  "Column total not available in layer statistics (geostats)."
+                )
+              );
+              return null;
+            }
+            return formatters.decimal(columnTotal);
+          }
           if (componentSettings?.stat === "countDistinct") {
             const countDistinct = 0;
             const pluralKey = pluralRules.select(countDistinct) as string;
@@ -770,8 +787,21 @@ const _InlineMetric: ReportWidget<InlineMetricComponentSettings> = ({
           | "max"
           | "stdDev"
           | "sum"
+          | "total"
           | "count"
           | "countDistinct";
+        if (statKey === "total") {
+          const columnTotal = getColumnTotalFromGeostats(
+            sources?.[0]?.geostats,
+            prop
+          );
+          if (columnTotal === null) {
+            throw new Error(
+              "Column total not available in layer statistics (geostats)."
+            );
+          }
+          return formatters.decimal(columnTotal);
+        }
         const values = combined.value["*"];
         if (componentSettings?.stat === "countDistinct") {
           const countDistinct = numberColumnStatOrZero(
@@ -983,6 +1013,12 @@ const _InlineMetric: ReportWidget<InlineMetricComponentSettings> = ({
     ) {
       return null;
     }
+    if (
+      presentation === "column_values" &&
+      componentSettings?.stat === "total"
+    ) {
+      return null;
+    }
     const columnValues = metrics.filter(
       (m) => m.type === "column_values" && subjectIsFragment(m.subject)
     );
@@ -1004,6 +1040,7 @@ const _InlineMetric: ReportWidget<InlineMetricComponentSettings> = ({
     metrics,
     componentSettings?.presentation,
     componentSettings?.column,
+    componentSettings?.stat,
   ]);
 
   const columnStatsWarningDisplayedStats = useMemo(() => {
@@ -1517,6 +1554,11 @@ export const InlineMetricTooltipControls: ReportWidgetTooltipControls = ({
       {
         value: "sum",
         label: t("Sum"),
+        disabled: !selectedValueColumnIsNumeric,
+      },
+      {
+        value: "total",
+        label: t("Total"),
         disabled: !selectedValueColumnIsNumeric,
       },
       { value: "countDistinct", label: t("Distinct values") },
