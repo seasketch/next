@@ -106,8 +106,11 @@ B &= N \bmod 256
 If `noDataValue` is set:
 
 \[
-\alpha = 255 \cdot [A \neq \text{noDataValue}]
+\alpha = 255 \cdot [A = A] \cdot [A \neq \text{noDataValue}]
 \]
+
+`A = A` is false for IEEE NaN, so NaN samples are transparent. When the
+declared nodata sentinel is itself NaN, the encoder uses \(\alpha = 255 \cdot [A = A]\).
 
 Output is RGBA. Mapbox uses source alpha as opacity; alpha is **not** part of
 `raster-color-mix`. Transparent pixels (`α = 0`) are treated as no-hit for

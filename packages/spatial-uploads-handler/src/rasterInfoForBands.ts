@@ -14,6 +14,7 @@ import {
   RasterInfo,
   SuggestedRasterPresentation,
 } from "@seasketch/geostats-types";
+import { hasRasterNodata, rasterPixelIsNodata } from "./rasterNodata";
 
 /**
  * Given the path to a raster file, this function will calculate metadata useful
@@ -63,7 +64,7 @@ export async function rasterInfoForBands(
     const metadata = band.getMetadata();
     const size = band.size;
     const noDataValue = band.noDataValue;
-    if (noDataValue !== null && !isNaN(noDataValue)) {
+    if (hasRasterNodata(noDataValue) && !Number.isNaN(noDataValue)) {
       if (noDataValue === stats.min) {
         stats.min = null;
       }
@@ -82,7 +83,7 @@ export async function rasterInfoForBands(
       for (var i = 0; i < size.x; i++) {
         const value = values[i];
         num++;
-        if (isRGB || (!isNaN(value) && value !== noDataValue)) {
+        if (isRGB || !rasterPixelIsNodata(value, noDataValue)) {
           if (stats.min === null || value < stats.min) {
             stats.min = value;
           }
@@ -235,10 +236,9 @@ export async function rasterInfoForBands(
         categories: categoryBuckets,
       },
       maximum: stats.max,
-      noDataValue:
-        band.noDataValue && isNaN(band.noDataValue)
-          ? null
-          : (band.noDataValue as number | null),
+      noDataValue: hasRasterNodata(band.noDataValue)
+        ? band.noDataValue
+        : null,
       offset: band.offset,
       scale: band.scale,
       count,

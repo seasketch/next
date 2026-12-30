@@ -1,3 +1,7 @@
+import { mkdtempSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import * as gdal from "gdal-async";
 import {
   RasterBucket,
   SuggestedRasterPresentation,
@@ -241,8 +245,40 @@ describe("rasterInfoForBands", () => {
     const info = await rasterInfoForBands(`${__dirname}/maldives.tif`);
   });
 
+  test("Float32 GeoTIFF with NaN nodata", async () => {
+    const filepath = writeNanNodataFixture();
+    const info = await rasterInfoForBands(filepath);
+    expect(info.bands.length).toBe(1);
+    const band = info.bands[0];
+    expect(Number.isNaN(band.noDataValue as number)).toBe(true);
+    expect(band.minimum).toBe(1);
+    expect(band.maximum).toBe(9);
+    expect(band.count).toBe(12);
+    expect(info.presentation).toBe(SuggestedRasterPresentation.continuous);
+  });
+
   test.todo("base and interval, RGB encoding");
 });
+
+function writeNanNodataFixture(): string {
+  const dir = mkdtempSync(join(tmpdir(), "nan-nodata-"));
+  const filepath = join(dir, "nan-nodata.tif");
+  const dataset = gdal.open(filepath, "w", "GTiff", 4, 3, 1, gdal.GDT_Float32);
+  dataset.srs = gdal.SpatialReference.fromEPSG(4326);
+  dataset.geoTransform = [0, 1, 0, 3, 0, -1];
+  const band = dataset.bands.get(1);
+  band.noDataValue = NaN;
+  band.pixels.write(
+    0,
+    0,
+    4,
+    3,
+    new Float32Array([1, 2, NaN, 4, NaN, 5, 6, NaN, 7, 8, 9, NaN]),
+  );
+  dataset.flush();
+  dataset.close();
+  return filepath;
+}
 
 function bucketsToBeCloseTo(a: RasterBucket[], b: RasterBucket[]) {
   expect(a.length).toBe(b.length);
