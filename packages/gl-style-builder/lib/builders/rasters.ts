@@ -107,15 +107,19 @@ export function buildContinuousRasterLayer(
     stepsMeta["s:steps"] = `continuous:10`;
   }
 
+  const fallbackRange: [number, number] = geostats.byteEncoding
+    ? [band.minimum, band.minimum + 255]
+    : [geostats.bands[0].minimum, geostats.bands[0].maximum];
   const layer = {
     type: "raster",
     paint: {
       "raster-opacity": 1,
       "raster-resampling": "nearest",
       "raster-color-mix": rasterColorMix,
-      "raster-color-range": geostats.byteEncoding
-        ? [band.minimum, band.minimum + 255]
-        : [geostats.bands[0].minimum, geostats.bands[0].maximum],
+      "raster-color-range":
+        Array.isArray(rasterColor) && rasterColor[0] === "step"
+          ? rasterColorRangeFromExpression(rasterColor, fallbackRange)
+          : fallbackRange,
       "raster-fade-duration": 0,
       "raster-color": rasterColor,
     },
@@ -132,6 +136,32 @@ export function buildContinuousRasterLayer(
   } as RasterLayer;
   setPaletteMetadata(layer, colorScale);
   return [layer];
+}
+
+function rasterColorRangeFromExpression(
+  expression: Expression,
+  fallback: [number, number],
+): [number, number] {
+  if (!Array.isArray(expression) || expression.length < 5) {
+    return fallback;
+  }
+  const values: number[] = [];
+  const stops = expression.slice(3);
+  for (let i = 0; i < stops.length; i += 2) {
+    const stop = stops[i];
+    if (typeof stop === "number" && Number.isFinite(stop)) {
+      values.push(stop);
+    }
+  }
+  if (!values.length) {
+    return fallback;
+  }
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  if (!(max > min)) {
+    return fallback;
+  }
+  return [min, max];
 }
 
 export function buildCategoricalRasterLayer(

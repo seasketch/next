@@ -16,6 +16,7 @@ import {
   expressionMatchesPalette,
   extractColorsFromExpression,
   extractValueRange,
+  rasterColorRangeFromExpression,
   replaceColors,
 } from "./visualizationTypes";
 import PaletteSelect from "./PaletteSelect";
@@ -262,6 +263,16 @@ function RasterLayerEditor({
                   "s:exclude-outside-range": false,
                 });
                 updateLayerProperty(type, property, value, metadata);
+                if (property === "raster-color") {
+                  const colorRange = rasterColorRangeFromExpression(value);
+                  if (colorRange) {
+                    updateLayerProperty(
+                      "paint",
+                      "raster-color-range",
+                      colorRange
+                    );
+                  }
+                }
               }}
               valueExpression={["raster-value"]}
             />
@@ -316,6 +327,15 @@ function RasterLayerEditor({
                 context.updateLayer(0, "paint", "raster-color", expr, {
                   "s:exclude-outside-range": excludeOutsideRange,
                 });
+                const colorRange = rasterColorRangeFromExpression(expr);
+                if (colorRange) {
+                  context.updateLayer(
+                    0,
+                    "paint",
+                    "raster-color-range",
+                    colorRange
+                  );
+                }
                 // updateLayerProperty("paint", "raster-color", expr);
               }}
               excludeOutsideRange={

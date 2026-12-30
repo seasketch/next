@@ -1,7 +1,10 @@
 import { SuggestedRasterPresentation, type RasterInfo } from "@seasketch/geostats-types";
 import type { AiDataAnalystNotes } from "ai-data-analyst";
 import { describe, expect, it } from "vitest";
-import { buildCategoricalRasterLayer } from "../lib/builders/rasters";
+import {
+  buildCategoricalRasterLayer,
+  buildContinuousRasterLayer,
+} from "../lib/builders/rasters";
 
 function categoricalRasterInfo(): RasterInfo {
   return {
@@ -37,6 +40,71 @@ function categoricalRasterInfo(): RasterInfo {
     ],
   };
 }
+
+function continuousRasterInfo(): RasterInfo {
+  return {
+    presentation: SuggestedRasterPresentation.continuous,
+    byteEncoding: false,
+    bands: [
+      {
+        name: "b1",
+        colorInterpretation: "Gray",
+        base: 0,
+        count: 100,
+        minimum: 0,
+        maximum: 1820.077932,
+        interval: 1,
+        noDataValue: null,
+        scale: null,
+        offset: null,
+        stats: {
+          mean: 200,
+          stdev: 150,
+          equalInterval: {},
+          geometricInterval: {},
+          naturalBreaks: {
+            6: [
+              [0, 21.509721755981445],
+              [21.509721755981445, 64.7794418334961],
+              [64.7794418334961, 149.80416870117188],
+              [149.80416870117188, 409.74749755859375],
+              [409.74749755859375, 656.683349609375],
+              [656.683349609375, 1200],
+              [1200, 1820.077932],
+            ],
+          },
+          quantiles: {},
+          standardDeviations: {},
+          histogram: [],
+        },
+      },
+    ],
+  };
+}
+
+describe("buildContinuousRasterLayer", () => {
+  it("keeps raster-color-range at the raster min/max for a continuous ramp", () => {
+    const [layer] = buildContinuousRasterLayer(continuousRasterInfo());
+    expect(layer.paint?.["raster-color-range"]).toEqual([0, 1820.077932]);
+  });
+
+  it("sets raster-color-range to the classified step stops", () => {
+    const [layer] = buildContinuousRasterLayer(continuousRasterInfo(), {
+      value_steps: "NATURAL_BREAKS",
+      value_steps_n: 6,
+    } as AiDataAnalystNotes);
+    const rasterColor = layer.paint?.["raster-color"];
+    expect(Array.isArray(rasterColor) && rasterColor[0]).toBe("step");
+    const stops = (rasterColor as unknown[])
+      .slice(3)
+      .filter((_, i) => i % 2 === 0);
+    expect(layer.paint?.["raster-color-range"]).toEqual([
+      Math.min(...(stops as number[])),
+      Math.max(...(stops as number[])),
+    ]);
+    expect(layer.paint?.["raster-color-range"]).not.toEqual([0, 1820.077932]);
+  });
+});
 
 describe("buildCategoricalRasterLayer", () => {
   it("omits s:palette when the scale is a customPalette", () => {
