@@ -174,6 +174,7 @@ export default function SiteMatrixGrid({
           aria-label={t("Site coverage")}
           aria-rowcount={rows.length + 1}
           aria-colcount={labels.length + 1}
+          style={{ overflowAnchor: "none" }}
           className="min-h-0 max-h-[55vh] overflow-auto overscroll-contain focus:outline-none focus:ring-2 focus:ring-inset focus:ring-primary-500 md:max-h-none md:flex-1"
           onScroll={(event) => {
             if (cell?.anchor) dismiss();
@@ -209,8 +210,12 @@ export default function SiteMatrixGrid({
                     period: label,
                     n: formatCount(sitesPerPeriod[i]),
                   })}
+                  // Keep font-weight constant: changing weight on vertical
+                  // labels alters sticky header height and triggers browser
+                  // scroll anchoring, which fires onScroll and dismisses the
+                  // tooltip whenever the table is scrolled.
                   className={`flex min-w-0 flex-1 flex-col items-center px-px pt-2 ${
-                    i === column ? "bg-blue-50 font-semibold text-blue-900" : ""
+                    i === column ? "bg-blue-100 text-blue-900" : ""
                   }`}
                 >
                   {!single && (
@@ -375,20 +380,36 @@ const SiteRow = memo(function SiteRow({
             ? GAP
             : bands.find((band) => value >= band.min && value <= band.max)
                 ?.color ?? ZERO;
+        const isActiveWithTooltip = hasTooltip && column === activeColumn;
         const activate = (event: React.MouseEvent<HTMLDivElement>) =>
           inspect({ row: index, column, anchor: event.currentTarget });
+        const handleMove = (event: React.MouseEvent<HTMLDivElement>) => {
+          if (!isActiveWithTooltip) {
+            activate(event);
+          }
+        };
+        const handleLeave = (event: React.MouseEvent<HTMLDivElement>) => {
+          const next = event.relatedTarget;
+          if (
+            next instanceof Element &&
+            next.getAttribute("role") === "cell" &&
+            event.currentTarget.closest('[role="table"]')?.contains(next)
+          ) {
+            return;
+          }
+          dismiss();
+        };
         return (
           <div
             key={column}
             role="cell"
             aria-describedby={
-              hasTooltip && column === activeColumn
-                ? "coverage-details"
-                : undefined
+              isActiveWithTooltip ? "coverage-details" : undefined
             }
             aria-label={value === undefined ? t("No records") : String(value)}
             onMouseEnter={activate}
-            onMouseLeave={dismiss}
+            onMouseMove={handleMove}
+            onMouseLeave={handleLeave}
             onClick={activate}
             className={`flex min-w-0 flex-1 cursor-crosshair items-center justify-center border border-white ${
               column === activeColumn ? "ring-2 ring-inset ring-gray-900" : ""

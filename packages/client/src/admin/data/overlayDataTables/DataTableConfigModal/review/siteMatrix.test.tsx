@@ -261,5 +261,28 @@ describe("site coverage", () => {
     fireEvent.scroll(grid, { target: { scrollTop: 26 * 580 } });
     expect(queryByRole("tooltip")).toBeNull();
     expect(container.querySelector('[aria-rowindex="582"]')).not.toBeNull();
+
+    // After scrolling dismisses the tooltip, hovering or moving within a
+    // scrolled cell re-opens it, and moving directly between adjacent cells
+    // keeps the tooltip mounted without changing column-header font weight.
+    const scrolledCells = container.querySelectorAll('[role="cell"]');
+    expect((grid as HTMLElement).style.overflowAnchor).toBe("none");
+    fireEvent.mouseMove(scrolledCells[0]);
+    const scrolledTip = await findByRole("tooltip");
+    expect(scrolledTip).toBeTruthy();
+    const headers = container.querySelectorAll('[role="columnheader"]');
+    // headers[0] is the site-order corner; headers[1] is the active column
+    expect(headers[1].className).not.toContain("font-semibold");
+    expect(headers[1].className).not.toContain("font-bold");
+
+    fireEvent.mouseLeave(scrolledCells[0], { relatedTarget: scrolledCells[1] });
+    expect(queryByRole("tooltip")).not.toBeNull();
+    fireEvent.mouseEnter(scrolledCells[1], { relatedTarget: scrolledCells[0] });
+    expect(await findByRole("tooltip")).toBeTruthy();
+
+    // Leaving to a non-cell (e.g. rowheader) dismisses the tooltip.
+    const rowHeader = container.querySelector('[role="rowheader"]');
+    fireEvent.mouseLeave(scrolledCells[1], { relatedTarget: rowHeader });
+    expect(queryByRole("tooltip")).toBeNull();
   });
 });
