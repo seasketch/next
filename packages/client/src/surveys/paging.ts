@@ -90,6 +90,179 @@ export function getUnskippedInputElementsForCompletedResponse<
   return path.filter((el) => el.isInput);
 }
 
+/**
+ * Input elements that skip logic never shows, regardless of answers.
+ * Used so preserved answers on always-skipped questions can still be exported.
+ */
+export function getAlwaysSkippedInputElements<
+  T extends Pick<
+    SurveyAppFormElementFragment,
+    "id" | "jumpToId" | "typeId" | "componentSettings" | "isInput" | "subordinateTo"
+  >
+>(
+  sortedFormElements: T[],
+  rules: Pick<
+    SurveyAppRuleFragment,
+    "booleanOperator" | "conditions" | "jumpToId" | "position" | "formElementId"
+  >[]
+) {
+  const reachableIds = getReachableFormElementIds(sortedFormElements, rules);
+  return sortedFormElements.filter(
+    (el) => el.isInput && !reachableIds.has(el.id)
+  );
+}
+
+function getReachableFormElementIds<
+  T extends Pick<
+    SurveyAppFormElementFragment,
+    "id" | "jumpToId" | "typeId" | "componentSettings" | "subordinateTo"
+  >
+>(
+  sortedFormElements: T[],
+  rules: Pick<
+    SurveyAppRuleFragment,
+    "booleanOperator" | "conditions" | "jumpToId" | "position" | "formElementId"
+  >[]
+) {
+  const reachableIds = new Set<number>();
+  if (sortedFormElements.length === 0) {
+    return reachableIds;
+  }
+  const queue: T[] = [sortedFormElements[0]];
+  reachableIds.add(sortedFormElements[0].id);
+  while (queue.length) {
+    const current = queue.shift()!;
+    for (const next of getPossibleNextFormElements(
+      current,
+      sortedFormElements,
+      rules
+    )) {
+      if (!reachableIds.has(next.id)) {
+        reachableIds.add(next.id);
+        queue.push(next);
+      }
+    }
+  }
+  return reachableIds;
+}
+
+function getPossibleNextFormElements<
+  T extends Pick<
+    SurveyAppFormElementFragment,
+    "id" | "jumpToId" | "typeId" | "componentSettings" | "subordinateTo"
+  >
+>(
+  current: T,
+  sortedFormElements: T[],
+  rules: Pick<
+    SurveyAppRuleFragment,
+    "booleanOperator" | "conditions" | "jumpToId" | "position" | "formElementId"
+  >[]
+): T[] {
+  const subordinateElements = sortedFormElements.filter(
+    (el) => !!el.subordinateTo
+  );
+  const topLevelElements = sortedFormElements.filter((el) => !el.subordinateTo);
+  const next: T[] = [];
+
+  const subordinatesOfCurrent = subordinateElements.filter(
+    (el) => el.subordinateTo === current.id
+  );
+  if (subordinatesOfCurrent.length) {
+    next.push(...subordinatesOfCurrent);
+    next.push(
+      ...getPossibleNextTopLevelElements(current, topLevelElements, rules)
+    );
+    return uniqueFormElements(next);
+  }
+
+  if (current.subordinateTo) {
+    const siblings = subordinateElements.filter(
+      (el) => el.subordinateTo === current.subordinateTo
+    );
+    const idx = siblings.findIndex((el) => el.id === current.id);
+    if (idx !== -1) {
+      next.push(...siblings.slice(idx + 1));
+    }
+    const parent = topLevelElements.find(
+      (el) => el.id === current.subordinateTo
+    );
+    if (parent) {
+      next.push(
+        ...getPossibleNextTopLevelElements(parent, topLevelElements, rules)
+      );
+    }
+    return uniqueFormElements(next);
+  }
+
+  return getPossibleNextTopLevelElements(current, topLevelElements, rules);
+}
+
+function getPossibleNextTopLevelElements<
+  T extends Pick<
+    SurveyAppFormElementFragment,
+    "id" | "jumpToId" | "typeId" | "componentSettings" | "subordinateTo"
+  >
+>(
+  current: T,
+  topLevelElements: T[],
+  rules: Pick<
+    SurveyAppRuleFragment,
+    "booleanOperator" | "conditions" | "jumpToId" | "position" | "formElementId"
+  >[]
+): T[] {
+  const currentIndex = topLevelElements.indexOf(current);
+  if (currentIndex === -1) {
+    return [];
+  }
+  const nextByPosition = topLevelElements[currentIndex + 1];
+  let nextByJumpToId = current.jumpToId
+    ? topLevelElements.find((el) => el.id === current.jumpToId)
+    : undefined;
+  if (
+    nextByJumpToId &&
+    topLevelElements.indexOf(nextByJumpToId) < currentIndex
+  ) {
+    nextByJumpToId = undefined;
+  }
+
+  if (currentIndex === 0) {
+    return nextByPosition ? [nextByPosition] : [];
+  } else if (currentIndex === topLevelElements.length - 1) {
+    return [];
+  } else if (
+    currentIndex === topLevelElements.length - 3 ||
+    currentIndex === topLevelElements.length - 2
+  ) {
+    return nextByPosition ? [nextByPosition] : [];
+  }
+
+  const next: T[] = [];
+  const defaultNext = nextByJumpToId || nextByPosition;
+  if (defaultNext) {
+    next.push(defaultNext);
+  }
+  const currentRules = rules.filter((rule) => rule.formElementId === current.id);
+  for (const rule of currentRules) {
+    const jumpTarget = topLevelElements.find((el) => el.id === rule.jumpToId!);
+    if (jumpTarget && topLevelElements.indexOf(jumpTarget) >= currentIndex) {
+      next.push(jumpTarget);
+    }
+  }
+  return uniqueFormElements(next);
+}
+
+function uniqueFormElements<T extends { id: number }>(elements: T[]) {
+  const seen = new Set<number>();
+  return elements.filter((el) => {
+    if (seen.has(el.id)) {
+      return false;
+    }
+    seen.add(el.id);
+    return true;
+  });
+}
+
 function calculatePathToElement<
   T extends Pick<
     SurveyAppFormElementFragment,
