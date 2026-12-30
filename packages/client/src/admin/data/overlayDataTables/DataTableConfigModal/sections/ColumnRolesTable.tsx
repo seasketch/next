@@ -17,7 +17,6 @@ import {
   CaretDownIcon,
   CheckIcon,
   ClipboardIcon,
-  EyeOpenIcon,
   LockClosedIcon,
   RulerHorizontalIcon,
 } from "@radix-ui/react-icons";
@@ -269,6 +268,30 @@ export function FiveTallyIcon({
       <line x1="9.75" y1="2.75" x2="9.75" y2="13.25" />
       <line x1="13.25" y1="2.75" x2="13.25" y2="13.25" />
       <line x1="1.5" y1="11.75" x2="14.5" y2="4.25" />
+    </svg>
+  );
+}
+
+/** A large solid fish and a small outlined one: individuals differing in size, sex, etc. */
+function FishTraitsIcon({
+  className = "h-4 w-4 shrink-0",
+}: {
+  className?: string;
+}) {
+  return (
+    <svg viewBox="0 0 16 16" className={className} aria-hidden="true">
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M.5 5.3C2 2.5 4.2 1 6.6 1c2 0 3.6 1.1 4.7 2.6L14 1.4v7.8L11.3 7C10.2 8.5 8.6 9.6 6.6 9.6 4.2 9.6 2 8.1.5 5.3ZM4.3 5.3a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8Z"
+      />
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.1}
+        strokeLinejoin="round"
+        d="M7 12.9c.8-1.3 1.9-1.9 3.1-1.9 1.1 0 2 .6 2.7 1.4l2.3-1.5v4l-2.3-1.5c-.7.8-1.6 1.4-2.7 1.4-1.2 0-2.3-.6-3.1-1.9Z"
+      />
     </svg>
   );
 }
@@ -543,9 +566,8 @@ function RoleIcon({
       );
     case "observation_detail":
       return (
-        <EyeOpenIcon
+        <FishTraitsIcon
           className={`${className} ${locked ? "text-gray-400" : "text-indigo-600"}`}
-          aria-hidden="true"
         />
       );
     case "date_time":
