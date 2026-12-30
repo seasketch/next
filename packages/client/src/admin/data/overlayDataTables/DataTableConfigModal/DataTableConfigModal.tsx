@@ -885,7 +885,7 @@ export default function DataTableConfigModal({
       if (targetDraft.visualizationColumns.length === 0) {
         return {
           message: t("Select at least one value column before saving."),
-          tab: "basics",
+          tab: "sampling",
         };
       }
       const unfinished = unfinishedRules(targetDraft);
@@ -1240,36 +1240,61 @@ export default function DataTableConfigModal({
 
   const handleAddUnitIdentifier = useCallback(
     (column: string) => {
-      if (draft.additionalReplicateIdentifiers.includes(column)) return;
+      const nextViz = draft.visualizationColumns.filter((c) => c !== column);
+      const nextCalcs = { ...draft.columnCalculations };
+      delete nextCalcs[column];
+      const nextPrimaryOp =
+        (nextViz[0] ? nextCalcs[nextViz[0]]?.withinReplicateOp : undefined) ??
+        draft.withinReplicateOp;
       patchDraft({
-        additionalReplicateIdentifiers: [
-          ...draft.additionalReplicateIdentifiers,
-          column,
-        ],
+        additionalReplicateIdentifiers: draft.additionalReplicateIdentifiers.includes(
+          column
+        )
+          ? draft.additionalReplicateIdentifiers
+          : [...draft.additionalReplicateIdentifiers, column],
         observationDetailColumns: draft.observationDetailColumns.filter(
           (c) => c !== column
         ),
+        visualizationColumns: nextViz,
+        columnCalculations: nextCalcs,
+        withinReplicateOp: nextPrimaryOp,
       });
     },
     [
       draft.additionalReplicateIdentifiers,
       draft.observationDetailColumns,
+      draft.visualizationColumns,
+      draft.columnCalculations,
+      draft.withinReplicateOp,
       patchDraft,
     ]
   );
 
   const handleAddObservationDetailColumn = useCallback(
     (column: string) => {
-      if (draft.observationDetailColumns.includes(column)) return;
+      const nextViz = draft.visualizationColumns.filter((c) => c !== column);
+      const nextCalcs = { ...draft.columnCalculations };
+      delete nextCalcs[column];
+      const nextPrimaryOp =
+        (nextViz[0] ? nextCalcs[nextViz[0]]?.withinReplicateOp : undefined) ??
+        draft.withinReplicateOp;
       patchDraft({
-        observationDetailColumns: [...draft.observationDetailColumns, column],
+        observationDetailColumns: draft.observationDetailColumns.includes(column)
+          ? draft.observationDetailColumns
+          : [...draft.observationDetailColumns, column],
         additionalReplicateIdentifiers:
           draft.additionalReplicateIdentifiers.filter((c) => c !== column),
+        visualizationColumns: nextViz,
+        columnCalculations: nextCalcs,
+        withinReplicateOp: nextPrimaryOp,
       });
     },
     [
       draft.observationDetailColumns,
       draft.additionalReplicateIdentifiers,
+      draft.visualizationColumns,
+      draft.columnCalculations,
+      draft.withinReplicateOp,
       patchDraft,
     ]
   );

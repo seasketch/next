@@ -16,9 +16,13 @@
   "Sum": "Sum",
   "Unable to load column metadata.": "Unable to load column metadata.",
   "Value column": "Value column",
+  "Values are averaged within each {{unit}}, then averaged across {{unit}}s.": "Values are averaged within each {{unit}}, then averaged across {{unit}}s.",
+  "Values are summed within each {{unit}}, then averaged across {{unit}}s.": "Values are summed within each {{unit}}, then averaged across {{unit}}s.",
   "Visualize column": "Visualize column",
   "of": "of",
+  "per": "per",
   "per {{unit}}": "per {{unit}}",
+  "{{label}} per {{unit}}": "{{label}} per {{unit}}",
   "{{op}} of {{column}}": "{{op}} of {{column}}",
   "{{title}}. {{range}}": "{{title}}. {{range}}"
 }

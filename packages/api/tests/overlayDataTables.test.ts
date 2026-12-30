@@ -1656,14 +1656,48 @@ describe("overlay_data_tables", () => {
 
         // Save v2 config stages pendingConfig on the compile job and leaves the
         // live table row untouched until compileV2 succeeds.
+        // First verify invalid weightColumn (self-referencing or subject/join column) is rejected.
+        await expect(
+          conn.transaction(async (sub) => {
+            await sub.one(sql`
+              select * from save_overlay_data_table_v2_config(
+                table_id := ${tableId},
+                visualization_columns := array['size'],
+                subject_column := 'species',
+                column_calculations := ${sql.json({
+                  size: { withinReplicateOp: "mean", weightColumn: "size" },
+                })}
+              )`);
+          }),
+        ).rejects.toThrow(/cannot reference the same column/);
+        await expect(
+          conn.transaction(async (sub) => {
+            await sub.one(sql`
+              select * from save_overlay_data_table_v2_config(
+                table_id := ${tableId},
+                visualization_columns := array['size'],
+                subject_column := 'species',
+                column_calculations := ${sql.json({
+                  size: { withinReplicateOp: "mean", weightColumn: "species" },
+                })}
+              )`);
+          }),
+        ).rejects.toThrow(/weightColumn cannot be the subject column/);
+
         const compileUpload = await conn.one(sql`
           select * from save_overlay_data_table_v2_config(
             table_id := ${tableId},
             name := 'Fish',
             description := 'v2 configured',
-            visualization_columns := array['count'],
+            visualization_columns := array['size'],
             subject_column := 'species',
-            within_replicate_op := 'mean'::overlay_data_table_within_replicate_op,
+            column_calculations := ${sql.json({
+              size: {
+                withinReplicateOp: "mean",
+                weightColumn: "count",
+                acrossReplicateWeighting: "weighted",
+              },
+            })},
             zero_population_mode := 'filtered_subjects_only'::overlay_data_table_zero_population_mode,
             sentinel_rules := ${sql.json([
               { id: "s1", column: "species", values: ["NO_ORG"], effect: "zero" },
@@ -1682,6 +1716,13 @@ describe("overlay_data_tables", () => {
             description: "v2 configured",
             subjectColumn: "species",
             withinReplicateOp: "mean",
+            columnCalculations: {
+              size: {
+                withinReplicateOp: "mean",
+                weightColumn: "count",
+                acrossReplicateWeighting: "weighted",
+              },
+            },
             zeroPopulationMode: "filtered_subjects_only",
           }),
         );
@@ -1717,7 +1758,8 @@ describe("overlay_data_tables", () => {
           select version, replaced_by_id, derived_product_version,
                  derived_product_revision, derived_product_remote,
                  description, subject_column,
-                 within_replicate_op, zero_population_mode,
+                 within_replicate_op, column_calculations,
+                 zero_population_mode,
                  sentinel_rules, exclusion_rules, nodata_values, row_count
           from overlay_data_tables where id = ${tableId}`);
         expect(v2Row.version).toBe(1);
@@ -1730,6 +1772,13 @@ describe("overlay_data_tables", () => {
         expect(v2Row.description).toBe("v2 configured");
         expect(v2Row.subject_column).toBe("species");
         expect(v2Row.within_replicate_op).toBe("mean");
+        expect(v2Row.column_calculations).toEqual({
+          size: {
+            withinReplicateOp: "mean",
+            weightColumn: "count",
+            acrossReplicateWeighting: "weighted",
+          },
+        });
         expect(v2Row.zero_population_mode).toBe("filtered_subjects_only");
         expect(v2Row.nodata_values).toEqual([-999]);
         expect(v2Row.row_count).toBe(95);
@@ -1744,10 +1793,16 @@ describe("overlay_data_tables", () => {
             table_id := ${tableId},
             name := 'Fish Renamed',
             description := 'updated filters only',
-            visualization_columns := array['count'],
+            visualization_columns := array['size'],
             subject_column := 'species',
             replicate_label := 'transect',
-            within_replicate_op := 'mean'::overlay_data_table_within_replicate_op,
+            column_calculations := ${sql.json({
+              size: {
+                withinReplicateOp: "mean",
+                weightColumn: "count",
+                acrossReplicateWeighting: "weighted",
+              },
+            })},
             zero_population_mode := 'filtered_subjects_only'::overlay_data_table_zero_population_mode,
             sentinel_rules := ${sql.json([
               { id: "s1", column: "species", values: ["NO_ORG"], effect: "zero" },
@@ -1784,17 +1839,20 @@ describe("overlay_data_tables", () => {
           species: "Species Code",
         });
 
-        // Compile-affecting change still stages a new revision and accepts
-        // promoted taxon product metadata on completion.
+        // Compile-affecting change with mixed multi-column calculations (including
+        // using another visualization column `count` to weight `size`) stages a new revision.
         const secondCompile = await conn.one(sql`
           select * from save_overlay_data_table_v2_config(
             table_id := ${tableId},
             name := 'Fish Renamed',
             description := 'updated filters only',
-            visualization_columns := array['count'],
+            visualization_columns := array['count', 'size'],
             subject_column := 'species',
             replicate_label := 'transect',
-            within_replicate_op := 'sum'::overlay_data_table_within_replicate_op,
+            column_calculations := ${sql.json({
+              count: { withinReplicateOp: "sum" },
+              size: { withinReplicateOp: "mean", weightColumn: "count" },
+            })},
             zero_population_mode := 'filtered_subjects_only'::overlay_data_table_zero_population_mode,
             sentinel_rules := ${sql.json([
               { id: "s1", column: "species", values: ["NO_ORG"], effect: "zero" },
@@ -1836,6 +1894,116 @@ describe("overlay_data_tables", () => {
         expect(afterPromotedTaxon.taxon_product_remote).toBe(
           "r2://bucket/projects/p/public/s/dataTables/t/taxon/1",
         );
+
+        // Fast-path toggling allowAsFilter on a Measurement column does not enqueue a recompile,
+        // rejects non-boolean allowAsFilter, and scrubs allowAsFilter from Quantity (sum) columns.
+        await expectQueryFailure(
+          conn,
+          sql`
+            select * from save_overlay_data_table_v2_config(
+              table_id := ${tableId},
+              name := 'Fish Renamed',
+              visualization_columns := array['count', 'size'],
+              subject_column := 'species',
+              column_calculations := ${sql.json({
+                count: { withinReplicateOp: "sum" },
+                size: {
+                  withinReplicateOp: "mean",
+                  weightColumn: "count",
+                  allowAsFilter: "yes",
+                },
+              })}
+            )`,
+          "allowAsFilter must be a boolean",
+        );
+
+        const jobsBeforeFilterToggle = await conn.oneFirst<number>(sql`
+          select count(*)::int from project_background_jobs
+          where project_id = ${projectId}`);
+        const allowFilterFastSave = await conn.one(sql`
+          select * from save_overlay_data_table_v2_config(
+            table_id := ${tableId},
+            name := 'Fish Renamed',
+            description := 'updated filters only',
+            visualization_columns := array['count', 'size'],
+            subject_column := 'species',
+            replicate_label := 'transect',
+            column_calculations := ${sql.json({
+              count: { withinReplicateOp: "sum", allowAsFilter: true },
+              size: {
+                withinReplicateOp: "mean",
+                weightColumn: "count",
+                allowAsFilter: true,
+              },
+            })},
+            zero_population_mode := 'filtered_subjects_only'::overlay_data_table_zero_population_mode,
+            sentinel_rules := ${sql.json([
+              { id: "s1", column: "species", values: ["NO_ORG"], effect: "zero" },
+            ])},
+            exclusion_rules := ${sql.json([
+              {
+                id: "e1",
+                conditions: [{ column: "flag", op: "in", values: ["bad"] }],
+              },
+            ])},
+            nodata_values := ${sql.json([-999])},
+            hidden_filter_columns := array['flag'],
+            required_filter_columns := array['species', 'size'],
+            filter_column_labels := ${sql.json({ species: "Species Code", size: "Size (cm)" })},
+            organism := ${sql.json({ column: "species", source: "admin" })}
+          )`);
+        expect(allowFilterFastSave.project_background_job_id).toBeNull();
+        const jobsAfterFilterToggle = await conn.oneFirst<number>(sql`
+          select count(*)::int from project_background_jobs
+          where project_id = ${projectId}`);
+        expect(jobsAfterFilterToggle).toBe(jobsBeforeFilterToggle);
+
+        const afterAllowFilter = await conn.one(sql`
+          select column_calculations, required_filter_columns
+          from overlay_data_tables where id = ${tableId}`);
+        expect(afterAllowFilter.column_calculations).toEqual({
+          count: { withinReplicateOp: "sum" },
+          size: {
+            withinReplicateOp: "mean",
+            weightColumn: "count",
+            acrossReplicateWeighting: "weighted",
+            allowAsFilter: true,
+          },
+        });
+        expect(afterAllowFilter.required_filter_columns).toEqual([
+          "species",
+          "size",
+        ]);
+
+        // Reset back to previous state so downstream publish assertion matches exact object
+        await conn.one(sql`
+          select * from save_overlay_data_table_v2_config(
+            table_id := ${tableId},
+            name := 'Fish Renamed',
+            description := 'updated filters only',
+            visualization_columns := array['count', 'size'],
+            subject_column := 'species',
+            replicate_label := 'transect',
+            column_calculations := ${sql.json({
+              count: { withinReplicateOp: "sum" },
+              size: { withinReplicateOp: "mean", weightColumn: "count" },
+            })},
+            zero_population_mode := 'filtered_subjects_only'::overlay_data_table_zero_population_mode,
+            sentinel_rules := ${sql.json([
+              { id: "s1", column: "species", values: ["NO_ORG"], effect: "zero" },
+            ])},
+            exclusion_rules := ${sql.json([
+              {
+                id: "e1",
+                conditions: [{ column: "flag", op: "in", values: ["bad"] }],
+              },
+            ])},
+            nodata_values := ${sql.json([-999])},
+            hidden_filter_columns := array['flag'],
+            required_filter_columns := array['species'],
+            filter_column_labels := ${sql.json({ species: "Species Code" })},
+            organism := ${sql.json({ column: "species", source: "admin" })}
+          )`);
 
         // Independent taxon source upload / complete / clear
         const taxonUpload = await conn.one(sql`
@@ -1902,7 +2070,8 @@ describe("overlay_data_tables", () => {
           select id, derived_product_version, derived_product_revision,
                  derived_product_remote, taxon_source_remote,
                  taxon_product_revision, taxon_product_remote,
-                 within_replicate_op, zero_population_mode,
+                 within_replicate_op, column_calculations,
+                 zero_population_mode,
                  sentinel_rules, exclusion_rules
           from overlay_data_tables
           where table_of_contents_item_id = ${pubTocId} and deleted_at is null`);
@@ -1919,6 +2088,14 @@ describe("overlay_data_tables", () => {
           "r2://bucket/projects/p/public/s/dataTables/t/taxon/1",
         );
         expect(pubRow.within_replicate_op).toBe("sum");
+        expect(pubRow.column_calculations).toEqual({
+          count: { withinReplicateOp: "sum" },
+          size: {
+            withinReplicateOp: "mean",
+            weightColumn: "count",
+            acrossReplicateWeighting: "weighted",
+          },
+        });
         expect(pubRow.zero_population_mode).toBe("filtered_subjects_only");
 
         let diffMismatch = true;

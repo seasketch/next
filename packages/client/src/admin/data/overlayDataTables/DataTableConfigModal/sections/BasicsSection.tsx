@@ -11,11 +11,6 @@ import {
   UploadIcon,
 } from "@radix-ui/react-icons";
 import Spinner from "../../../../../components/Spinner";
-import {
-  isInternalWhenColumn,
-  temporalSourceFilterColumns,
-} from "../../../../../dataLayers/dataTableQueryApi";
-import { numericColumnNames } from "../../../../../dataLayers/useDataTableColumnStats";
 import { useRegisterDropTarget } from "../../../../uploads/DataAdminDropTargetContext";
 import { DROP_TARGET_PRIORITY } from "../../../../uploads/dropTargets";
 import LocalFileDropzone from "../../../../uploads/LocalFileDropzone";
@@ -41,14 +36,12 @@ import Callout from "../components/Callout";
 import ColumnToggle from "../components/ColumnToggle";
 import ConfigSection from "../components/ConfigSection";
 import {
-  emptyStateClassName,
   helpTextClassName,
   inputClassName,
   labelClassName,
   primaryButtonClassName,
   secondaryButtonClassName,
 } from "../components/fieldStyles";
-import useColumnHints from "../components/useColumnHints";
 
 const DESCRIPTION_MAX_LENGTH = 200;
 
@@ -82,7 +75,6 @@ export default function BasicsSection({
   onReplaceFile?: (request: ReplaceTableFileRequest) => Promise<void>;
 }) {
   const { t } = useTranslation("admin:data");
-  const columnHint = useColumnHints(columnStats);
 
   // Inline replacement workflow state
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -260,31 +252,6 @@ export default function BasicsSection({
     }
   };
 
-  // Numeric columns already used as dates or to identify a sampling unit are
-  // not measurements. Keep any that are already selected so they can be
-  // turned off.
-  const usedElsewhere = new Set<string>([
-    joinColumn,
-    ...temporalSourceFilterColumns(draft.temporal),
-    ...draft.additionalReplicateIdentifiers,
-  ]);
-  const measurementCandidates = numericColumnNames(columnStats).filter(
-    (column) =>
-      !isInternalWhenColumn(column) &&
-      (!usedElsewhere.has(column) ||
-        draft.visualizationColumns.includes(column))
-  );
-
-  const toggleMeasurement = (column: string) => {
-    const selected = draft.visualizationColumns.includes(column);
-    onChange({
-      visualizationColumns: selected
-        ? draft.visualizationColumns.filter((c) => c !== column)
-        : [...draft.visualizationColumns, column],
-    });
-  };
-
-  const defaultMeasurement = draft.visualizationColumns[0];
   const rowCount = columnStats?.rowCount;
   const replaceEnabled = Boolean(canReplaceFile && onReplaceFile);
 
@@ -339,37 +306,6 @@ export default function BasicsSection({
             />
           </div>
         </div>
-      </ConfigSection>
-
-      <ConfigSection
-        title={t("Value Columns")}
-        description={t(
-          "Choose which column(s) to be represented in thematic maps and charts, such as count, percent cover, or size."
-        )}
-      >
-        {measurementCandidates.length === 0 ? (
-          <div className={emptyStateClassName}>
-            {t("This file has no numeric columns that could be value columns.")}
-          </div>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {measurementCandidates.map((column) => (
-              <ColumnToggle
-                key={column}
-                label={column}
-                hint={columnHint(column)}
-                selected={draft.visualizationColumns.includes(column)}
-                onClick={() => toggleMeasurement(column)}
-              />
-            ))}
-          </div>
-        )}
-        {measurementCandidates.length > 0 &&
-          (defaultMeasurement ? null : (
-            <Callout level="warning">
-              {t("Select at least one value column before saving.")}
-            </Callout>
-          ))}
       </ConfigSection>
 
       <ConfigSection

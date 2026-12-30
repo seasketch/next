@@ -728,6 +728,10 @@ export default function ZeroPopulationDetails({
                         <td className={`${tableCellClassName} pr-4`}>
                           <GeographicRangeBar
                             studySpan={studySpan}
+                            sites={siteMatrix.sites}
+                            occupancyKeys={coverage.siteOccupancyKeys}
+                            surveyedOccupancy={entry.surveyedOccupancy}
+                            observedOccupancy={entry.observedOccupancy}
                             surveyedSpan={entry.surveyedSpan}
                             observedSpan={entry.observedSpan}
                             orientation={siteMatrix.orientation}

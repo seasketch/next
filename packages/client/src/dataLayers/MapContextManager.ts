@@ -78,6 +78,7 @@ import {
   DataTableAggregation,
   DataTableFeatureSeriesPoint,
   dataTableFilterLabel,
+  excludedVisualizationFilterColumns,
   filterReadyEndUserDataTables,
   hiddenDataTableFilterColumns,
   isDataTableReadyForEndUsers,
@@ -1027,6 +1028,7 @@ class MapContextManager extends EventEmitter {
       omitFiltersForColumns(
         resolved.filters,
         [
+          ...excludedVisualizationFilterColumns(table, [], resolved.column),
           ...hiddenDataTableFilterColumns(table),
           table.joinColumn,
         ].filter(Boolean)

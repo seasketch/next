@@ -5,11 +5,15 @@
  * and the persisted `v2/{rev}/diagnostics.json` emitted by `compileV2`.
  */
 import {
+  AcrossReplicateWeighting,
   DataTableV2Config,
   ExclusionRule,
   SentinelRule,
+  ValueColumnCalculations,
   WithinReplicateOp,
   ZeroPopulationMode,
+  isAcrossReplicateWeighting,
+  isValueColumnCalculations,
   isWithinReplicateOp,
   isZeroPopulationMode,
 } from "./config.js";
@@ -388,6 +392,14 @@ export interface AuthoringSiteMatrix {
   dimensionValues?: string[];
 }
 
+export interface ReplicateSpotCheckColumnResult {
+  withinSum: number | null;
+  withinMean: number | null;
+  weightColumn?: string | null;
+  withinWeightedMean?: number | null;
+  withinWeightSum?: number | null;
+}
+
 /**
  * Concrete sample shown in the admin UI so authors can compare
  * `withinReplicateOp: "sum"` vs `"mean"` on real rows.
@@ -411,6 +423,14 @@ export interface ReplicateSpotCheck {
   valueColumn: string;
   withinSum: number | null;
   withinMean: number | null;
+  /** Configured weight column name when weighting is active for this spot check. */
+  weightColumn?: string | null;
+  /** Weighted within-replicate mean (`SUM(val * w) / SUM(w)`) when `weightColumn` is configured. */
+  withinWeightedMean?: number | null;
+  /** Sum of positive weights (`SUM(w)`) across contributing rows in this spot check. */
+  withinWeightSum?: number | null;
+  /** Per-value-column evaluations on this exact same replicate/group when multiple value columns are configured. */
+  perColumn?: Record<string, ReplicateSpotCheckColumnResult>;
   /**
    * Direct pointer into `source.parquet` for the raw rows contributing to this
    * example (capped to a representative sample when a group has many rows).
@@ -616,12 +636,25 @@ export interface AuthoringSubjectCoverageEntry {
   surveyedSpan?: AuthoringCoordinateSpan | null;
   /** Geographic range spanned by sites where this subject was actually observed (non-zero). */
   observedSpan?: AuthoringCoordinateSpan | null;
+  /**
+   * Base64 bitset of sites where this subject is marked surveyed, aligned to
+   * `coverage.siteOccupancyKeys`.
+   */
+  surveyedOccupancy?: string;
+  /**
+   * Base64 bitset of sites where this subject was observed, aligned to
+   * `coverage.siteOccupancyKeys`.
+   */
+  observedOccupancy?: string;
 }
 
 /** Sanity metrics checking whether `zeroPopulationMode` and upstream zero-filling match the observed data. */
 export interface AuthoringCoverageSanity {
   zeroPopulationMode: ZeroPopulationMode;
   withinReplicateOp: WithinReplicateOp;
+  columnCalculations?: ValueColumnCalculations;
+  weightColumn?: string | null;
+  acrossReplicateWeighting?: AcrossReplicateWeighting;
   distinctSubjects: number;
   explicitZeroRowCount: number;
   explicitNullRowCount: number;
@@ -646,6 +679,11 @@ export interface AuthoringCoverageSanity {
   subjectSummaries?: AuthoringSubjectCoverageEntry[];
   /** True when `distinctSubjects` exceeded the `subjectSummaries` cap and the list was truncated. */
   subjectSummariesTruncated?: boolean;
+  /**
+   * Canonical join-key order for per-subject occupancy bitsets. Display order
+   * is assembled separately from site coordinates.
+   */
+  siteOccupancyKeys?: string[];
 }
 
 /** Observed impact of one configured `SentinelRule`. */
@@ -692,7 +730,9 @@ export type KnownAuthoringWarningCode =
   | "WITHIN_EVENT_VARYING_COLUMNS"
   | "UNCONFIGURED_SENTINEL_CANDIDATES"
   | "MISSING_CONFIGURED_COLUMNS"
-  | "EXCLUSION_TYPE_MISMATCH";
+  | "EXCLUSION_TYPE_MISMATCH"
+  | "WEIGHT_COLUMN_NON_POSITIVE"
+  | "WEIGHT_COLUMN_NON_NUMERIC";
 
 /** Structured diagnostic notice surfaced in the admin Preview tab and persisted in `diagnostics.json`. */
 export interface AuthoringDiagnosticWarning {
@@ -833,6 +873,20 @@ export function isAuthoringCoverageSummary(
   if (
     !isZeroPopulationMode(value.coverage.zeroPopulationMode) ||
     !isWithinReplicateOp(value.coverage.withinReplicateOp)
+  ) {
+    return false;
+  }
+  if (
+    "columnCalculations" in value.coverage &&
+    value.coverage.columnCalculations !== undefined &&
+    !isValueColumnCalculations(value.coverage.columnCalculations)
+  ) {
+    return false;
+  }
+  if (
+    "acrossReplicateWeighting" in value.coverage &&
+    value.coverage.acrossReplicateWeighting !== undefined &&
+    !isAcrossReplicateWeighting(value.coverage.acrossReplicateWeighting)
   ) {
     return false;
   }

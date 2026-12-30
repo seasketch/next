@@ -1,10 +1,19 @@
-import { isWithinReplicateOp, WithinReplicateOp } from "@seasketch/data-tables";
+import {
+  AcrossReplicateWeighting,
+  isAcrossReplicateWeighting,
+  isWithinReplicateOp,
+  parseValueColumnCalculations,
+  resolveValueColumnCalculation,
+  ValueColumnCalculations,
+  WithinReplicateOp,
+} from "@seasketch/data-tables";
 import { openR2File } from "../dataTables/engine/asyncBuffer";
 import { executeV2 } from "./executeV2";
 import { getV2ParquetMetadata } from "./parquetReader";
 import {
   ParsedV2QueryRoute,
   V2QueryError,
+  buildCanonicalV2QueryString,
   parseV2RequestParams,
   v2NocacheResponseHeaders,
 } from "./params";
@@ -19,7 +28,10 @@ const V2_EDGE_MAX_AGE = 604800;
 interface CachedV2Meta {
   subjectColumn: string | null;
   hasSurveyedBin: boolean;
+  columnCalculations: ValueColumnCalculations;
   withinReplicateOp: WithinReplicateOp | null;
+  weightColumn: string | null;
+  acrossReplicateWeighting: AcrossReplicateWeighting | null;
 }
 
 const MAX_V2_META_CACHE = 200;
@@ -39,7 +51,10 @@ async function loadV2ColumnStatsMeta(
   let meta: CachedV2Meta = {
     subjectColumn: null,
     hasSurveyedBin: false,
+    columnCalculations: {},
     withinReplicateOp: null,
+    weightColumn: null,
+    acrossReplicateWeighting: null,
   };
   try {
     const obj = await bucket.get(`${revPrefix}/column-stats.json`);
@@ -48,7 +63,10 @@ async function loadV2ColumnStatsMeta(
         v2?: {
           subjectColumn?: unknown;
           hasSurveyedBin?: unknown;
+          columnCalculations?: unknown;
           withinReplicateOp?: unknown;
+          weightColumn?: unknown;
+          acrossReplicateWeighting?: unknown;
         };
       };
       const v2 = parsed?.v2;
@@ -61,10 +79,29 @@ async function loadV2ColumnStatsMeta(
           typeof v2.hasSurveyedBin === "boolean"
             ? v2.hasSurveyedBin
             : subjectColumn !== null;
+        const columnCalculations = parseValueColumnCalculations(
+          v2.columnCalculations,
+        );
         const withinReplicateOp = isWithinReplicateOp(v2.withinReplicateOp)
           ? v2.withinReplicateOp
           : null;
-        meta = { subjectColumn, hasSurveyedBin, withinReplicateOp };
+        const weightColumn =
+          typeof v2.weightColumn === "string" && v2.weightColumn.length > 0
+            ? v2.weightColumn
+            : null;
+        const acrossReplicateWeighting = isAcrossReplicateWeighting(
+          v2.acrossReplicateWeighting,
+        )
+          ? v2.acrossReplicateWeighting
+          : null;
+        meta = {
+          subjectColumn,
+          hasSurveyedBin,
+          columnCalculations,
+          withinReplicateOp,
+          weightColumn,
+          acrossReplicateWeighting,
+        };
       }
     }
   } catch {
@@ -198,11 +235,35 @@ export async function handleV2DataTableQuery(
     timer.mark("metadata");
     const metadataDone = Date.now();
 
-    // Respect explicit `?within=`, otherwise default to compiled table's `withinReplicateOp`.
-    const effectiveQuery =
-      !parsedReq.withinExplicit && v2Meta.withinReplicateOp
-        ? { ...parsedReq.query, within: v2Meta.withinReplicateOp }
-        : parsedReq.query;
+    // Respect explicit `?within=`, `?weight=`, and `?acrossWeighting=`;
+    // otherwise resolve per-column defaults from the compiled v2 metadata.
+    const colDefaults = resolveValueColumnCalculation(
+      v2Meta,
+      parsedReq.query.column,
+    );
+    const effectiveWithin = parsedReq.withinExplicit
+      ? parsedReq.query.within
+      : colDefaults.withinReplicateOp;
+    const effectiveWeightColumn = parsedReq.weightExplicit
+      ? (parsedReq.query.weightColumn ?? null)
+      : colDefaults.weightColumn;
+    const rawAcrossWeighting: AcrossReplicateWeighting =
+      parsedReq.acrossWeightingExplicit
+        ? (parsedReq.query.acrossWeighting ?? "equal")
+        : colDefaults.acrossReplicateWeighting;
+    const effectiveAcrossWeighting: AcrossReplicateWeighting =
+      !effectiveWeightColumn
+        ? "equal"
+        : effectiveWithin === "sum"
+          ? "weighted"
+          : rawAcrossWeighting;
+
+    const effectiveQuery = {
+      ...parsedReq.query,
+      within: effectiveWithin,
+      weightColumn: effectiveWeightColumn,
+      acrossWeighting: effectiveAcrossWeighting,
+    };
 
     const queryInput = {
       eventsFile: eventsSource.buffer,
@@ -230,6 +291,12 @@ export async function handleV2DataTableQuery(
         version: 2,
         table: revPrefix,
         within: effectiveQuery.within,
+        ...(effectiveQuery.weightColumn
+          ? {
+              weightColumn: effectiveQuery.weightColumn,
+              acrossWeighting: effectiveQuery.acrossWeighting,
+            }
+          : {}),
         events: {
           total: rawRes.stats.eventsTotal,
           scanned: rawRes.stats.eventsScanned,
@@ -273,6 +340,12 @@ export async function handleV2DataTableQuery(
         version: 2,
         table: revPrefix,
         within: effectiveQuery.within,
+        ...(effectiveQuery.weightColumn
+          ? {
+              weightColumn: effectiveQuery.weightColumn,
+              acrossWeighting: effectiveQuery.acrossWeighting,
+            }
+          : {}),
         events: {
           total: aggRes.stats.eventsTotal,
           scanned: aggRes.stats.eventsScanned,
@@ -310,7 +383,7 @@ export async function handleV2DataTableQuery(
     const etag = await makeV2ETag(
       eventsSource.etag,
       obsSource.etag,
-      parsedReq.canonicalQuery,
+      buildCanonicalV2QueryString(effectiveQuery, parsedReq.includeWhen),
     );
     const headers: Record<string, string> = {
       "Content-Type": "application/json; charset=utf-8",

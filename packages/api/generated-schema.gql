@@ -11742,6 +11742,11 @@ type OverlayDataTable implements Node {
   How to turn rows into a map value. simple: each row is already a summary. replicates: rows are observations inside replicates.
   """
   calculationMode: String!
+
+  """
+  v2 per-value-column aggregation and optional weighting settings keyed by visualization column name: { "<col>": { "withinReplicateOp": "sum" | "mean", "weightColumn"?: "<col>", "acrossReplicateWeighting"?: "equal" | "weighted" } }.
+  """
+  columnCalculations: JSON!
   columnStatsRemote: String!
   columnStatsUrl: String
 
@@ -11931,7 +11936,7 @@ type OverlayDataTable implements Node {
   visualizationOps: [String]
 
   """
-  v2 within-replicate aggregation operation (sum or mean). Across-replicate aggregation is always mean.
+  v2 primary/fallback within-replicate aggregation operation (sum or mean), synced with the primary visualization column in column_calculations.
   """
   withinReplicateOp: OverlayDataTableWithinReplicateOp!
 
@@ -16331,6 +16336,7 @@ input SaveOverlayDataTableV2ConfigInput {
   payload verbatim. May be used to track mutations by the client.
   """
   clientMutationId: String
+  columnCalculations: JSON
   description: String
   exclusionRules: JSON
   filterColumnLabels: JSON

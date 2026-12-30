@@ -12,6 +12,7 @@ import {
   allowedDataTableVisualizationColumns,
   DataTableAggregation,
   DataTableVisualizationMetadata,
+  excludedVisualizationFilterColumns,
   hiddenDataTableFilterColumns,
   isAlwaysHiddenFilterColumn,
   isWhenStepLimitError,
@@ -92,6 +93,7 @@ export default function DataTableLegendPanel({
       next[entry.id] = {
         derivedProductVersion: entry.derivedProductVersion,
         withinReplicateOp: entry.withinReplicateOp,
+        columnCalculations: entry.columnCalculations,
         queryUrl: entry.queryUrl,
         queryV2Url: entry.queryV2Url,
         orgQueryUrl: entry.orgQueryUrl,
@@ -122,6 +124,7 @@ export default function DataTableLegendPanel({
       metadataByTableId[table.id] || {
         derivedProductVersion: table.derivedProductVersion,
         withinReplicateOp: table.withinReplicateOp,
+        columnCalculations: table.columnCalculations,
         queryUrl: table.queryUrl,
         queryV2Url: table.queryV2Url,
         orgQueryUrl: table.orgQueryUrl,
@@ -186,6 +189,15 @@ export default function DataTableLegendPanel({
   const effectiveColumn =
     effectiveDataTableVisualizationColumn(resolved, visualizedColumns) ||
     column;
+  const excludedVizFilterColumns = useMemo(
+    () =>
+      excludedVisualizationFilterColumns(
+        tableMetadata,
+        numericColumnNames(columnStats),
+        effectiveColumn
+      ),
+    [columnStats, effectiveColumn, tableMetadata]
+  );
   const requiredFilterColumns = useMemo(
     () =>
       tableMetadata ? requiredDataTableFilterColumns(tableMetadata) : [],
@@ -231,11 +243,11 @@ export default function DataTableLegendPanel({
           .map((entry: { attribute: string }) => entry.attribute)
           .filter(
             (entry: string) =>
-              !visualizedColumns.includes(entry) &&
+              !excludedVizFilterColumns.includes(entry) &&
               omittedFilterColumns.indexOf(entry) === -1
           )
       ),
-    [columnStats?.columns, omittedFilterColumns, visualizedColumns]
+    [columnStats?.columns, excludedVizFilterColumns, omittedFilterColumns]
   );
 
   // Persist required filters into layer state so map queries include them
@@ -265,20 +277,18 @@ export default function DataTableLegendPanel({
       ),
       hiddenValues
     );
+    const excludedAll = [...excludedVizFilterColumns, ...omittedFilterColumns];
     const required = requiredFilterColumns.filter(
-      (column) => omittedFilterColumns.indexOf(column) === -1
+      (column) => excludedAll.indexOf(column) === -1
     );
-    const stripped = omitFiltersForColumns(
-      latestFilters,
-      omittedFilterColumns
-    );
+    const stripped = omitFiltersForColumns(latestFilters, excludedAll);
     const ensured =
       required.length > 0
         ? ensureRequiredDataTableFilters(
             stripped,
             required,
             columnStats.columns,
-            [...visualizedColumns, ...omittedFilterColumns]
+            excludedAll
           )
         : stripped || [];
     const current = latestFilters || [];
@@ -299,9 +309,9 @@ export default function DataTableLegendPanel({
     columnStats?.columns,
     columnStatsState.loading,
     requiredFilterColumns,
+    excludedVizFilterColumns,
     omittedFilterColumns,
     hiddenValues,
-    visualizedColumns,
     userChoice.filters,
     userChoice.op,
     effectiveColumn,
@@ -327,16 +337,16 @@ export default function DataTableLegendPanel({
       base,
       requiredFilterColumns,
       columnStats.columns,
-      [...visualizedColumns, ...omittedFilterColumns]
+      [...excludedVizFilterColumns, ...omittedFilterColumns]
     ).filter((filter) => validFilterColumns.has(filter.column));
   }, [
     columnStats?.columns,
+    excludedVizFilterColumns,
     hiddenValues,
     omittedFilterColumns,
     requiredFilterColumns,
     userChoice.filters,
     validFilterColumns,
-    visualizedColumns,
     table,
   ]);
 
@@ -392,6 +402,7 @@ export default function DataTableLegendPanel({
           metadata={tableMetadata}
           columnStatsState={columnStatsState}
           metadataLoading={metadataQuery.loading}
+          omittedFilterColumns={omittedFilterColumns}
         />
       </div>
 
@@ -423,9 +434,11 @@ export default function DataTableLegendPanel({
           key={tableStableId}
           columns={columnStats.columns}
           filters={activeFilters}
-          visualizedColumns={visualizedColumns}
+          visualizedColumns={excludedVizFilterColumns}
           requiredColumns={requiredFilterColumns.filter(
-            (column) => omittedFilterColumns.indexOf(column) === -1
+            (column) =>
+              excludedVizFilterColumns.indexOf(column) === -1 &&
+              omittedFilterColumns.indexOf(column) === -1
           )}
           hiddenColumns={omittedFilterColumns}
           columnLabels={filterColumnLabels}
@@ -450,7 +463,7 @@ export default function DataTableLegendPanel({
                 filters,
                 requiredFilterColumns,
                 columnStats.columns,
-                [...visualizedColumns, ...omittedFilterColumns]
+                [...excludedVizFilterColumns, ...omittedFilterColumns]
               ),
             });
           }}

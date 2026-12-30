@@ -46,6 +46,7 @@ function baseTable(
     taxonProductRemote: null,
     withinReplicateOp: OverlayDataTableWithinReplicateOp.Sum,
     zeroPopulationMode: OverlayDataTableZeroPopulationMode.AnyMissingSubjects,
+    columnCalculations: {},
     sentinelRules: [],
     exclusionRules: [],
     columnStatsUrl: null,
@@ -125,11 +126,15 @@ describe("DataTableConfigModal draftState", () => {
     const table = baseTable({ derivedProductVersion: 1 });
     const draft = initDraftFromTable(table);
     draft.withinReplicateOp = "mean";
+    draft.columnCalculations = { count: { withinReplicateOp: "mean" } };
     const saveInput = draftToSaveInput(draft, 42);
     expect(saveInput.tableId).toBe(42);
     expect(saveInput.withinReplicateOp).toBe(
       OverlayDataTableWithinReplicateOp.Mean
     );
+    expect(saveInput.columnCalculations).toEqual({
+      count: { withinReplicateOp: "mean" },
+    });
     expect(saveInput.zeroPopulationMode).toBe(
       OverlayDataTableZeroPopulationMode.FilteredSubjectsOnly
     );
@@ -137,6 +142,9 @@ describe("DataTableConfigModal draftState", () => {
     const previewConfig = draftToPreviewConfig(draft, table);
     expect(previewConfig.joinColumn).toBe("site");
     expect(previewConfig.withinReplicateOp).toBe("mean");
+    expect(previewConfig.columnCalculations).toEqual({
+      count: { withinReplicateOp: "mean" },
+    });
     expect(previewConfig.zeroPopulationMode).toBe("filtered_subjects_only");
   });
 
@@ -168,7 +176,11 @@ describe("DataTableConfigModal draftState", () => {
     );
 
     // A change to what is counted does change it.
-    const recounted = { ...draft, withinReplicateOp: "mean" as const };
+    const recounted = {
+      ...draft,
+      withinReplicateOp: "mean" as const,
+      columnCalculations: { count: { withinReplicateOp: "mean" as const } },
+    };
     expect(JSON.stringify(draftToPreviewConfig(recounted, table))).not.toBe(
       before
     );
@@ -278,6 +290,7 @@ describe("DataTableConfigModal draftState", () => {
         pendingConfig: {
           name: "Edited Fish",
           withinReplicateOp: "mean",
+          columnCalculations: { count: { withinReplicateOp: "mean" } },
           zeroPopulationMode: "any_missing_subjects",
         },
       },
@@ -285,7 +298,206 @@ describe("DataTableConfigModal draftState", () => {
     );
     expect(restored?.name).toBe("Edited Fish");
     expect(restored?.withinReplicateOp).toBe("mean");
+    expect(restored?.columnCalculations).toEqual({
+      count: { withinReplicateOp: "mean" },
+    });
     expect(restored?.zeroPopulationMode).toBe("any_missing_subjects");
+
+    const weightedRestored = extractPendingDraftFromJob(
+      {
+        kind: "compile_v2",
+        pendingConfig: {
+          visualizationColumns: ["count", "fish_tl"],
+          columnCalculations: {
+            count: { withinReplicateOp: "sum" },
+            fish_tl: {
+              withinReplicateOp: "mean",
+              weightColumn: "count",
+              acrossReplicateWeighting: "weighted",
+            },
+          },
+        },
+      },
+      fallback
+    );
+    expect(weightedRestored?.withinReplicateOp).toBe("sum");
+    expect(weightedRestored?.columnCalculations).toEqual({
+      count: { withinReplicateOp: "sum" },
+      fish_tl: {
+        withinReplicateOp: "mean",
+        weightColumn: "count",
+        acrossReplicateWeighting: "weighted",
+      },
+    });
+  });
+
+  it("loads, serializes, and normalizes per-column columnCalculations", () => {
+    const draft = initDraftFromTable(
+      baseTable({
+        derivedProductVersion: 2,
+        visualizationColumns: ["count", "size_cm"],
+        withinReplicateOp: OverlayDataTableWithinReplicateOp.Sum,
+        zeroPopulationMode:
+          OverlayDataTableZeroPopulationMode.FilteredSubjectsOnly,
+        columnCalculations: {
+          count: { withinReplicateOp: "sum" },
+          size_cm: {
+            withinReplicateOp: "mean",
+            weightColumn: "count",
+            acrossReplicateWeighting: "weighted",
+          },
+        },
+      })
+    );
+    expect(draft.columnCalculations).toEqual({
+      count: { withinReplicateOp: "sum" },
+      size_cm: {
+        withinReplicateOp: "mean",
+        weightColumn: "count",
+        acrossReplicateWeighting: "weighted",
+      },
+    });
+
+    const saveInput = draftToSaveInput(draft, 42);
+    expect(saveInput.withinReplicateOp).toBe(
+      OverlayDataTableWithinReplicateOp.Sum
+    );
+    expect(saveInput.columnCalculations).toEqual({
+      count: { withinReplicateOp: "sum" },
+      size_cm: {
+        withinReplicateOp: "mean",
+        weightColumn: "count",
+        acrossReplicateWeighting: "weighted",
+      },
+    });
+
+    const preview = draftToPreviewConfig(draft, {
+      joinColumn: "site",
+      overlayJoinColumn: "site",
+    });
+    expect(preview.withinReplicateOp).toBe("sum");
+    expect(preview.columnCalculations).toEqual({
+      count: { withinReplicateOp: "sum" },
+      size_cm: {
+        withinReplicateOp: "mean",
+        weightColumn: "count",
+        acrossReplicateWeighting: "weighted",
+      },
+    });
+
+    // Switching size_cm to sum strips its weightColumn cleanly
+    const switchedToSum = draftToSaveInput(
+      {
+        ...draft,
+        columnCalculations: {
+          count: { withinReplicateOp: "sum" },
+          size_cm: {
+            withinReplicateOp: "sum",
+            weightColumn: "count",
+            acrossReplicateWeighting: "weighted",
+          },
+        },
+      },
+      42
+    );
+    expect(switchedToSum.columnCalculations).toEqual({
+      count: { withinReplicateOp: "sum" },
+      size_cm: { withinReplicateOp: "sum" },
+    });
+
+    // Self-weighting is scrubbed cleanly, while weighting by another value column is preserved
+    const selfWeighted = draftToSaveInput(
+      {
+        ...draft,
+        columnCalculations: {
+          count: { withinReplicateOp: "sum" },
+          size_cm: {
+            withinReplicateOp: "mean",
+            weightColumn: "size_cm",
+          },
+        },
+      },
+      42
+    );
+    expect(selfWeighted.columnCalculations).toEqual({
+      count: { withinReplicateOp: "sum" },
+      size_cm: { withinReplicateOp: "mean" },
+    });
+
+    // allowAsFilter is preserved on Measurement columns, stripped on Quantity,
+    // allowed in requiredFilterColumns when another value column exists, and
+    // omitted from draftToPreviewConfig so toggling it doesn't re-run previews.
+    const filterableMeasurement = {
+      ...draft,
+      visualizationColumns: ["count", "size_cm"],
+      columnCalculations: {
+        count: { withinReplicateOp: "sum" as const, allowAsFilter: true },
+        size_cm: {
+          withinReplicateOp: "mean" as const,
+          weightColumn: "count",
+          allowAsFilter: true,
+        },
+      },
+      requiredFilterColumns: ["species", "size_cm", "count"],
+    };
+    const filterableSave = draftToSaveInput(filterableMeasurement, 42);
+    expect(filterableSave.columnCalculations).toEqual({
+      count: { withinReplicateOp: "sum" },
+      size_cm: {
+        withinReplicateOp: "mean",
+        weightColumn: "count",
+        acrossReplicateWeighting: "weighted",
+        allowAsFilter: true,
+      },
+    });
+    expect(filterableSave.requiredFilterColumns).toEqual([
+      "species",
+      "size_cm",
+    ]);
+    const filterablePreview = draftToPreviewConfig(
+      filterableMeasurement,
+      baseTable()
+    );
+    expect(filterablePreview.columnCalculations).toEqual({
+      count: { withinReplicateOp: "sum" },
+      size_cm: {
+        withinReplicateOp: "mean",
+        weightColumn: "count",
+        acrossReplicateWeighting: "weighted",
+      },
+    });
+  });
+
+  it("scrubs columns promoted into visualizationColumns from conflicting role lists", () => {
+    const table = baseTable({
+      derivedProductVersion: 2,
+      visualizationColumns: ["count"],
+      observationDetailColumns: ["fish_tl", "sex"],
+      additionalReplicateIdentifiers: ["transect", "zone"],
+      hiddenFilterColumns: ["fish_tl", "zone"],
+      requiredFilterColumns: ["fish_tl", "zone", "sex"],
+    });
+    const draft = initDraftFromTable(table);
+    // Promote `fish_tl` (was observation detail, hidden, and required) into visualizationColumns
+    const promoted = {
+      ...draft,
+      visualizationColumns: ["fish_tl"],
+    };
+
+    const preview = draftToPreviewConfig(promoted, table);
+    expect(preview.visualizationColumns).toEqual(["fish_tl"]);
+    expect(preview.observationDetailColumns).toEqual(["sex"]);
+    expect(preview.additionalReplicateIdentifiers).toEqual([
+      "transect",
+      "zone",
+    ]);
+
+    const saveInput = draftToSaveInput(promoted, 42);
+    expect(saveInput.visualizationColumns).toEqual(["fish_tl"]);
+    expect(saveInput.observationDetailColumns).toEqual(["sex"]);
+    expect(saveInput.hiddenFilterColumns).toEqual(["zone"]);
+    // Both `fish_tl` (now a visualization column) and `zone` (hidden) are scrubbed from requiredFilterColumns
+    expect(saveInput.requiredFilterColumns).toEqual(["sex"]);
   });
 
   it("formats scientist-friendly sampling unit labels", () => {
@@ -337,11 +549,32 @@ describe("DataTableConfigModal draftState", () => {
       hasDraftChanges({ ...baseline, name: "Renamed Fish" }, baseline)
     ).toBe(true);
     expect(
-      hasDraftChanges({ ...baseline, withinReplicateOp: "mean" }, baseline)
+      hasDraftChanges(
+        {
+          ...baseline,
+          columnCalculations: { count: { withinReplicateOp: "mean" } },
+        },
+        baseline
+      )
     ).toBe(true);
     expect(
       hasDraftChanges(
         { ...baseline, nodataValues: [...baseline.nodataValues, -999] },
+        baseline
+      )
+    ).toBe(true);
+    expect(
+      hasDraftChanges(
+        {
+          ...baseline,
+          columnCalculations: {
+            count: {
+              withinReplicateOp: "mean",
+              weightColumn: "tally",
+              acrossReplicateWeighting: "weighted",
+            },
+          },
+        },
         baseline
       )
     ).toBe(true);

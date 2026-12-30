@@ -727,3 +727,328 @@ describe("dataTablesV2 aggregate & raw/explain consistency", () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 });
+
+describe("Data Tables v2 weighted mean aggregation (executeV2 + rawV2)", () => {
+  it("computes row-level frequency-weighted mean (pooled vs equal across replicates), handles zero/negative/null weights, and supports when.step", async () => {
+    resetV2ParquetCaches();
+    resetSurveyedReaderCache();
+
+    // 4 surveys at S1 across 2023 and 2024:
+    //   ev 0 (2023): rows (size=2, count=1), (size=10, count=9) -> within weighted = 9.2, weight = 10
+    //   ev 1 (2023): rows (size=4, count=20)                    -> within weighted = 4.0, weight = 20
+    //   ev 2 (2024): rows (size=5, count=0), (size=9, count=-2), (size=7, count=null) -> ALL invalid weights => no_value!
+    //   ev 3 (2024): rows (size=6, count=3), (size=12, count=0), (size=10, count=1)   -> ignores count=0 => (18+10)/4 = 7.0, weight = 4
+    // Site S1 overall:
+    //   acrossWeighting=weighted: (92 + 80 + 28) / (10 + 20 + 4) = 200 / 34 = 5.882352941...
+    //   acrossWeighting=equal:    (9.2 + 4.0 + 7.0) / 3 = 20.2 / 3 = 6.733333333...
+    const eventsFile = bufferToAsync(
+      parquetWriteBuffer({
+        columnData: [
+          { name: "event_id", data: [0, 1, 2, 3], type: "INT32" },
+          { name: "replicate_id", data: [0, 1, 2, 3], type: "INT32" },
+          { name: "site", data: ["S1", "S1", "S1", "S1"], type: "STRING" },
+          {
+            name: "_when_start",
+            data: [
+              BigInt(Math.floor(Date.UTC(2023, 4, 1) / 1000)),
+              BigInt(Math.floor(Date.UTC(2023, 6, 1) / 1000)),
+              BigInt(Math.floor(Date.UTC(2024, 4, 1) / 1000)),
+              BigInt(Math.floor(Date.UTC(2024, 6, 1) / 1000)),
+            ],
+            type: "INT64",
+          },
+          {
+            name: "_when_end",
+            data: [
+              BigInt(Math.floor(Date.UTC(2023, 4, 1) / 1000)),
+              BigInt(Math.floor(Date.UTC(2023, 6, 1) / 1000)),
+              BigInt(Math.floor(Date.UTC(2024, 4, 1) / 1000)),
+              BigInt(Math.floor(Date.UTC(2024, 6, 1) / 1000)),
+            ],
+            type: "INT64",
+          },
+        ],
+      }),
+    );
+
+    const obsFile = bufferToAsync(
+      parquetWriteBuffer({
+        columnData: [
+          { name: "event_id", data: [0, 0, 1, 2, 2, 2, 3, 3, 3], type: "INT32" },
+          {
+            name: "classcode",
+            data: [
+              "STRPUR",
+              "STRPUR",
+              "STRPUR",
+              "STRPUR",
+              "STRPUR",
+              "STRPUR",
+              "STRPUR",
+              "STRPUR",
+              "STRPUR",
+            ],
+            type: "STRING",
+          },
+          {
+            name: "size_cm",
+            data: [2, 10, 4, 5, 9, 7, 6, 12, 10],
+            type: "DOUBLE",
+          },
+          {
+            name: "count",
+            data: [1, 9, 20, 0, -2, null, 3, 0, 1],
+            type: "DOUBLE",
+          },
+        ],
+      }),
+    );
+
+    const mask = new Uint8Array([0b1111]);
+    const surveyedBytes = encodeSurveyedBin({
+      eventCount: 4,
+      subjects: { STRPUR: mask },
+      anySubject: mask,
+    });
+    const surveyedStore = bufferSurveyedStore(surveyedBytes);
+    const [eventsMetadata, observationsMetadata] = await Promise.all([
+      getV2ParquetMetadata({ buffer: eventsFile, etag: "weighted-ev" }),
+      getV2ParquetMetadata({ buffer: obsFile, etag: "weighted-obs" }),
+    ]);
+
+    const run = async (qs: string) => {
+      const base = {
+        eventsFile,
+        eventsMetadata,
+        observationsFile: obsFile,
+        observationsMetadata,
+        surveyedStore,
+        surveyedKey: "weighted-mean-test/surveyed.bin",
+        subjectColumn: "classcode",
+      };
+      const agg = await executeV2({
+        ...base,
+        query: parseV2QueryParams(new URLSearchParams(qs)),
+      });
+      const raw = await executeRawV2({
+        ...base,
+        query: parseV2QueryParams(new URLSearchParams(`${qs}&explain=1`)),
+      });
+      return { agg, raw };
+    };
+
+    // 1. Pooled individual-weighted mean (`acrossWeighting=weighted`)
+    const pooled = await run(
+      "column=size_cm&groupBy=site&v.classcode=STRPUR&within=mean&weight=count&acrossWeighting=weighted",
+    );
+    expect(pooled.agg.groups).toHaveLength(1);
+    expect(pooled.agg.groups[0].mean).toBeCloseTo(200 / 34, 10);
+    expect(pooled.agg.groups[0].replicatesSurveyed).toBe(4);
+    expect(pooled.agg.groups[0].replicatesNoValue).toBe(1);
+    expect(pooled.raw.groups).toEqual(pooled.agg.groups);
+
+    // Recompute weighted mean directly from `raw.replicates` to confirm 1:1 consistency
+    const contribReps = pooled.raw.replicates!.filter((r) => r.contributes);
+    expect(contribReps.map((r) => r.weight)).toEqual([10, 20, 4]);
+    const recomputedPooled =
+      contribReps.reduce((acc, r) => acc + r.value! * r.weight!, 0) /
+      contribReps.reduce((acc, r) => acc + r.weight!, 0);
+    expect(recomputedPooled).toBeCloseTo(pooled.agg.groups[0].mean!, 10);
+
+    // 2. Equal-per-replicate mean of weighted transect means (`acrossWeighting=equal`)
+    const equalRep = await run(
+      "column=size_cm&groupBy=site&v.classcode=STRPUR&within=mean&weight=count&acrossWeighting=equal",
+    );
+    expect(equalRep.agg.groups[0].mean).toBeCloseTo((9.2 + 4.0 + 7.0) / 3, 10);
+    expect(equalRep.raw.groups).toEqual(equalRep.agg.groups);
+
+    // 3. Time-series (`when.step=year`) pooled weighted mean
+    const ts = await executeV2({
+      eventsFile,
+      eventsMetadata,
+      observationsFile: obsFile,
+      observationsMetadata,
+      surveyedStore,
+      surveyedKey: "weighted-mean-test/surveyed.bin",
+      subjectColumn: "classcode",
+      query: parseV2QueryParams(
+        new URLSearchParams(
+          `column=size_cm&groupBy=site&v.classcode=STRPUR&within=mean&weight=count&acrossWeighting=weighted&when.start=${Math.floor(Date.UTC(2023, 0, 1) / 1000)}&when.end=${Math.floor(Date.UTC(2025, 0, 1) / 1000)}&when.step=year`,
+        ),
+      ),
+    });
+    const y2023 = ts.groups.find((g) => g.step === "2023")!;
+    const y2024 = ts.groups.find((g) => g.step === "2024")!;
+    // 2023: (92 + 80) / (10 + 20) = 172 / 30
+    expect(y2023.mean).toBeCloseTo(172 / 30, 10);
+    // 2024: only ev 3 contributes -> 7.0, ev 2 is noValue
+    expect(y2024.mean).toBeCloseTo(7.0, 10);
+    expect(y2024.replicatesNoValue).toBe(1);
+
+    // 4. Rejects unknown or non-numeric weight column with 400
+    await expect(
+      run("column=size_cm&groupBy=site&within=mean&weight=missing_col"),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      run("column=size_cm&groupBy=site&within=mean&weight=classcode"),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("computes event-level effort-weighted sum across observed and folded-zero replicates (MARINe CBS area weighting)", async () => {
+    resetV2ParquetCaches();
+    resetSurveyedReaderCache();
+
+    // 3 surveys at S1:
+    //   ev 0: density=0.5, area_m2=200 (observed)
+    //   ev 1: 0 observed (folded into surveyed.bin), area_m2=100 -> contributes 0 with weight 100!
+    //   ev 2: density=1.0, area_m2=0 (non-positive area) -> excluded as no_value!
+    // Weighted density = (0.5 * 200 + 0 * 100) / (200 + 100) = 100 / 300 = 1/3
+    const eventsFile = bufferToAsync(
+      parquetWriteBuffer({
+        columnData: [
+          { name: "event_id", data: [0, 1, 2], type: "INT32" },
+          { name: "replicate_id", data: [0, 1, 2], type: "INT32" },
+          { name: "site", data: ["S1", "S1", "S1"], type: "STRING" },
+          { name: "area_m2", data: [200, 100, 0], type: "DOUBLE" },
+        ],
+      }),
+    );
+    const obsFile = bufferToAsync(
+      parquetWriteBuffer({
+        columnData: [
+          { name: "event_id", data: [0, 2], type: "INT32" },
+          { name: "species", data: ["PISOCH", "PISOCH"], type: "STRING" },
+          { name: "density", data: [0.5, 1.0], type: "DOUBLE" },
+        ],
+      }),
+    );
+    const mask = new Uint8Array([0b111]);
+    const surveyedBytes = encodeSurveyedBin({
+      eventCount: 3,
+      subjects: { PISOCH: mask },
+      anySubject: mask,
+    });
+    const surveyedStore = bufferSurveyedStore(surveyedBytes);
+    const [eventsMetadata, observationsMetadata] = await Promise.all([
+      getV2ParquetMetadata({ buffer: eventsFile, etag: "weighted-ev" }),
+      getV2ParquetMetadata({ buffer: obsFile, etag: "weighted-obs" }),
+    ]);
+
+    const query = parseV2QueryParams(
+      new URLSearchParams(
+        "column=density&groupBy=site&v.species=PISOCH&within=sum&weight=area_m2&acrossWeighting=weighted",
+      ),
+    );
+    const agg = await executeV2({
+      eventsFile,
+      eventsMetadata,
+      observationsFile: obsFile,
+      observationsMetadata,
+      surveyedStore,
+      surveyedKey: "area-weight-test/surveyed.bin",
+      subjectColumn: "species",
+      query,
+    });
+    expect(agg.groups[0].mean).toBeCloseTo(1 / 3, 10);
+    expect(agg.groups[0].replicatesSurveyed).toBe(3);
+    expect(agg.groups[0].replicatesZero).toBe(1);
+    expect(agg.groups[0].replicatesNoValue).toBe(1);
+
+    const raw = await executeRawV2({
+      eventsFile,
+      eventsMetadata,
+      observationsFile: obsFile,
+      observationsMetadata,
+      surveyedStore,
+      surveyedKey: "area-weight-test/surveyed.bin",
+      subjectColumn: "species",
+      query: { ...query, raw: true, explain: true },
+    });
+    expect(raw.groups).toEqual(agg.groups);
+    expect(raw.replicates!.map((r) => ({ status: r.status, value: r.value, weight: r.weight }))).toEqual([
+      { status: "observed", value: 0.5, weight: 200 },
+      { status: V2_ZERO_OBSERVED_STATUS, value: 0, weight: 100 },
+      { status: "no_value", value: null, weight: null },
+    ]);
+  });
+
+  it("computes observation-level effort-weighted sum without double-counting multi-species surveys (Reef Check Transect_n)", async () => {
+    resetV2ParquetCaches();
+    resetSurveyedReaderCache();
+
+    // 2 surveys at S1 with explicit zeros preserved in observations.parquet:
+    //   ev 0: WOLF_EEL (count=0, transect_n=6), KELP_BASS (count=4, transect_n=18), SHEEPHEAD (count=2, transect_n=18)
+    //   ev 1: WOLF_EEL (count=1, transect_n=12), KELP_BASS (count=1, transect_n=6), SHEEPHEAD (count=1, transect_n=6)
+    const eventsFile = bufferToAsync(
+      parquetWriteBuffer({
+        columnData: [
+          { name: "event_id", data: [0, 1], type: "INT32" },
+          { name: "replicate_id", data: [0, 1], type: "INT32" },
+          { name: "site", data: ["S1", "S1"], type: "STRING" },
+        ],
+      }),
+    );
+    const obsFile = bufferToAsync(
+      parquetWriteBuffer({
+        columnData: [
+          { name: "event_id", data: [0, 0, 0, 1, 1, 1], type: "INT32" },
+          {
+            name: "species",
+            data: ["WOLF_EEL", "KELP_BASS", "SHEEPHEAD", "WOLF_EEL", "KELP_BASS", "SHEEPHEAD"],
+            type: "STRING",
+          },
+          { name: "count", data: [0, 4, 2, 1, 1, 1], type: "DOUBLE" },
+          { name: "transect_n", data: [6, 18, 18, 12, 6, 6], type: "DOUBLE" },
+        ],
+      }),
+    );
+    const mask = new Uint8Array([0b11]);
+    const surveyedBytes = encodeSurveyedBin({
+      eventCount: 2,
+      subjects: { WOLF_EEL: mask, KELP_BASS: mask, SHEEPHEAD: mask },
+      anySubject: mask,
+    });
+    const surveyedStore = bufferSurveyedStore(surveyedBytes);
+    const [eventsMetadata, observationsMetadata] = await Promise.all([
+      getV2ParquetMetadata({ buffer: eventsFile, etag: "weighted-ev" }),
+      getV2ParquetMetadata({ buffer: obsFile, etag: "weighted-obs" }),
+    ]);
+
+    // Single species WOLF_EEL: (0 * 6 + 1 * 12) / (6 + 12) = 12 / 18 = 2/3
+    const wolf = await executeV2({
+      eventsFile,
+      eventsMetadata,
+      observationsFile: obsFile,
+      observationsMetadata,
+      surveyedStore,
+      surveyedKey: "transect-weight-test/surveyed.bin",
+      subjectColumn: "species",
+      query: parseV2QueryParams(
+        new URLSearchParams(
+          "column=count&groupBy=site&v.species=WOLF_EEL&within=sum&weight=transect_n&acrossWeighting=weighted",
+        ),
+      ),
+    });
+    expect(wolf.groups[0].mean).toBeCloseTo(12 / 18, 10);
+
+    // Multi-species KELP_BASS + SHEEPHEAD:
+    //   ev 0: sum = 4 + 2 = 6, weight = avg(18, 18) = 18 (NOT 36!)
+    //   ev 1: sum = 1 + 1 = 2, weight = avg(6, 6) = 6 (NOT 12!)
+    //   weighted mean = (6 * 18 + 2 * 6) / (18 + 6) = 120 / 24 = 5.0
+    const multi = await executeV2({
+      eventsFile,
+      eventsMetadata,
+      observationsFile: obsFile,
+      observationsMetadata,
+      surveyedStore,
+      surveyedKey: "transect-weight-test/surveyed.bin",
+      subjectColumn: "species",
+      query: parseV2QueryParams(
+        new URLSearchParams(
+          "column=count&groupBy=site&v.species=in.(KELP_BASS,SHEEPHEAD)&within=sum&weight=transect_n&acrossWeighting=weighted",
+        ),
+      ),
+    });
+    expect(multi.groups[0].mean).toBeCloseTo(5.0, 10);
+  });
+});

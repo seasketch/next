@@ -3,6 +3,7 @@ import * as path from "path";
 import type { Client } from "pg";
 import {
   isDataTableV2Config,
+  parseValueColumnCalculations,
   type DataTableV2Config,
   type DiagnosticsReport,
 } from "@seasketch/data-tables";
@@ -234,6 +235,7 @@ function buildConfigFromPendingOrRow(
     replicate_label_custom: string | null;
     within_replicate_op: string;
     zero_population_mode: string;
+    column_calculations?: unknown;
     sentinel_rules: unknown;
     exclusion_rules: unknown;
     nodata_values: unknown;
@@ -276,6 +278,11 @@ function buildConfigFromPendingOrRow(
       typeof cfg.zeroPopulationMode === "string"
         ? cfg.zeroPopulationMode
         : row.zero_population_mode || "any_missing_subjects",
+    columnCalculations: parseValueColumnCalculations(
+      "columnCalculations" in cfg
+        ? cfg.columnCalculations
+        : row.column_calculations,
+    ),
     sentinelRules: Array.isArray(cfg.sentinelRules)
       ? cfg.sentinelRules
       : Array.isArray(row.sentinel_rules)
@@ -419,6 +426,7 @@ export async function handleCompileV2(options: {
        odt.replicate_label_custom,
        odt.within_replicate_op,
        odt.zero_population_mode,
+       odt.column_calculations,
        odt.sentinel_rules,
        odt.exclusion_rules,
        odt.nodata_values,

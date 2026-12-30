@@ -27,7 +27,13 @@ export function subjectCoverage(
   catalog?: ReadonlyMap<string, OrganismCatalogRow>
 ) {
   const dynamic = coverage.zeroPopulationMode === "any_missing_subjects";
-  const mean = coverage.withinReplicateOp === "mean";
+  const calcEntries = coverage.columnCalculations
+    ? Object.values(coverage.columnCalculations)
+    : [];
+  const mean =
+    calcEntries.length > 0
+      ? calcEntries.every((c) => c.withinReplicateOp === "mean")
+      : coverage.withinReplicateOp === "mean";
   // sourcePipeline counts events in _v2_observations. Means retain explicit
   // zeros; sums also retain rows mixing zero and NULL across value columns.
   const nonzeroOnly = coverage.explicitZeroRowCount === funnel.foldedZeroRows;
@@ -60,10 +66,12 @@ export function subjectCoverage(
       remainder: eligible - recorded,
       sites: entry.observedSites,
       span: entry.observedSpan,
+      observedOccupancy: entry.observedOccupancy ?? null,
       // In dynamic mode the server supplies *global* site statistics, even
       // for subjects with excluded blank pairs. Never use these as evidence.
       fileSites: dynamic ? null : entry.surveyedSites,
       fileSpan: dynamic ? null : entry.surveyedSpan,
+      surveyedOccupancy: dynamic ? null : entry.surveyedOccupancy ?? null,
     };
   });
   return { dynamic, mean, nonzeroOnly, showBreakdown, rows };

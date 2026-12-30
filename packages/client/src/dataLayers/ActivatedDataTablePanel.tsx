@@ -65,6 +65,7 @@ export default function ActivatedDataTablePanel({
       next[table.id] = {
         derivedProductVersion: table.derivedProductVersion,
         withinReplicateOp: table.withinReplicateOp,
+        columnCalculations: table.columnCalculations,
         queryUrl: table.queryUrl,
         queryV2Url: table.queryV2Url,
         orgQueryUrl: table.orgQueryUrl,

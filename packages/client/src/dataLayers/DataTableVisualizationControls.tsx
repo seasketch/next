@@ -8,16 +8,22 @@ import {
   allowedDataTableVisualizationColumns,
   DATA_TABLE_AGGREGATIONS,
   DataTableAggregation,
+  DataTableFilter,
   DataTableVisualizationMetadata,
   dataTableFilterLabel,
+  excludedVisualizationFilterColumns,
+  hiddenDataTableFilterColumns,
   isDataTableV2Metadata,
-  normalizeV2WithinReplicateOp,
+  omitFiltersForColumns,
   parseAcrossReplicateOperations,
   parseFilterColumnLabels,
   effectiveDataTableVisualizationColumn,
+  requiredDataTableFilterColumns,
   resolveDataTableUnitLabel,
   resolveDataTableVisualizationSettings,
+  resolveV2ColumnCalculation,
 } from "./dataTableQueryApi";
+import { ensureRequiredDataTableFilters } from "./DataTableFilterControls";
 import {
   DataTableColumnStatsState,
   columnStatsUrlForTable,
@@ -143,11 +149,13 @@ export default function DataTableVisualizationControls({
   metadata,
   columnStatsState,
   metadataLoading,
+  omittedFilterColumns,
 }: {
   layerId: string;
   metadata: DataTableVisualizationMetadata;
   columnStatsState?: DataTableColumnStatsState;
   metadataLoading?: boolean;
+  omittedFilterColumns?: string[];
 }) {
   const { t } = useTranslation("homepage");
   const { manager } = useContext(MapManagerContext);
@@ -187,9 +195,6 @@ export default function DataTableVisualizationControls({
   );
   const isV2 = isDataTableV2Metadata(metadata);
   const replicateMode = metadata.calculationMode === "replicates";
-  const v2WithinOp = isV2
-    ? normalizeV2WithinReplicateOp(metadata.withinReplicateOp)
-    : null;
 
   const userChoice = useMemo(
     () => ({
@@ -206,6 +211,9 @@ export default function DataTableVisualizationControls({
     resolved,
     columnChoices
   );
+  const v2WithinOp = isV2
+    ? resolveV2ColumnCalculation(metadata, effectiveColumn).withinReplicateOp
+    : null;
   const opChoices = isV2
     ? (["mean"] as DataTableAggregation[])
     : replicateMode
@@ -219,6 +227,32 @@ export default function DataTableVisualizationControls({
   const unitLabel = resolveDataTableUnitLabel(t, metadata);
   const showColumn = resolved.op !== "count" || Boolean(effectiveColumn);
   const tableStableId = dataTable?.stableId;
+
+  const reconcileFiltersForColumn = (
+    currentFilters: DataTableFilter[] | undefined,
+    nextColumn: string | undefined
+  ): DataTableFilter[] | undefined => {
+    const excludedForNext = [
+      ...excludedVisualizationFilterColumns(
+        metadata,
+        numericColumnNames(columnStats),
+        nextColumn
+      ),
+      ...hiddenDataTableFilterColumns(metadata),
+      ...(omittedFilterColumns || []),
+    ];
+    const stripped = omitFiltersForColumns(currentFilters, excludedForNext);
+    const requiredCols = requiredDataTableFilterColumns(metadata);
+    if (columnStats?.columns?.length && requiredCols.length > 0) {
+      return ensureRequiredDataTableFilters(
+        stripped,
+        requiredCols,
+        columnStats.columns,
+        excludedForNext
+      );
+    }
+    return stripped;
+  };
 
   // Persist a default column/op once column-stats (or admin constraints)
   // make one available, so the map query can start without a separate
@@ -237,11 +271,31 @@ export default function DataTableVisualizationControls({
     if (latestColumn === effectiveColumn && latestOp === resolved.op) {
       return;
     }
+    const excludedForEffective = [
+      ...excludedVisualizationFilterColumns(
+        metadata,
+        numericColumnNames(columnStats),
+        effectiveColumn
+      ),
+      ...hiddenDataTableFilterColumns(metadata),
+      ...(omittedFilterColumns || []),
+    ];
+    const stripped = omitFiltersForColumns(latest.filters, excludedForEffective);
+    const requiredCols = requiredDataTableFilterColumns(metadata);
+    const nextFilters =
+      columnStats?.columns?.length && requiredCols.length > 0
+        ? ensureRequiredDataTableFilters(
+            stripped,
+            requiredCols,
+            columnStats.columns,
+            excludedForEffective
+          )
+        : stripped;
     manager.setLayerDataTable(layerId, {
       stableId: latest.stableId,
       column: effectiveColumn,
       op: resolved.op,
-      filters: latest.filters,
+      filters: nextFilters,
     });
   }, [
     manager,
@@ -249,6 +303,9 @@ export default function DataTableVisualizationControls({
     tableStableId,
     effectiveColumn,
     resolved.op,
+    metadata,
+    columnStats,
+    omittedFilterColumns,
     userChoice.column,
     userChoice.op,
     userChoice.filters,
@@ -308,7 +365,7 @@ export default function DataTableVisualizationControls({
                     stableId: latest.stableId,
                     column: value,
                     op: latest.op,
-                    filters: latest.filters,
+                    filters: reconcileFiltersForColumn(latest.filters, value),
                   });
                 }}
               />

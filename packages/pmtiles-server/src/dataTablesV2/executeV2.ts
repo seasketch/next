@@ -1,5 +1,6 @@
 import { AsyncBuffer, FileMetaData } from "hyparquet";
 import {
+  AcrossReplicateWeighting,
   CalendarPeriod,
   ParsedV2Query,
   V2Filter,
@@ -130,6 +131,8 @@ export interface ActiveEventsScanResult {
   /** `_when_start` / `_when_end` (epoch seconds) per local replicate when temporal columns exist. */
   localRepWhenStart: Float64Array | null;
   localRepWhenEnd: Float64Array | null;
+  /** Positive survey-level weight per local replicate when `query.weightColumn` lives in `events.parquet` (0 if missing/non-positive). */
+  localRepEventWeight: Float64Array | null;
   hasWhenColumns: boolean;
   eventColumns: Map<string, V2ColumnInfo>;
   eventsPrune: PruneResult;
@@ -160,6 +163,14 @@ export interface ReplicateObservationAccumulators {
   repSum: Float64Array;
   /** Count of matched non-null numeric values for `query.column` in each local replicate. */
   repValCount: Uint32Array;
+  /** Weighted sum `SUM(val * w)` over rows with finite `val` and `w > 0` (when weight column is in `observations.parquet`). */
+  repWeightedSum: Float64Array | null;
+  /** Sum of positive weights `SUM(w)` over rows with finite `val` and `w > 0` (when weight column is in `observations.parquet`). */
+  repWeightSum: Float64Array | null;
+  /** Count of rows with finite `val` and positive weight `w > 0` (when weight column is in `observations.parquet`). */
+  repWeightValCount: Uint32Array | null;
+  /** Where the active `query.weightColumn` resides (`"observations"`, `"events"`, or `null`). */
+  weightLocation: "observations" | "events" | null;
   /** Count of all matched observation rows (including non-null/null) in each local replicate. */
   repRowCount: Uint32Array;
   /** `1` if any matched observation row in this replicate had an explicit `NULL` for `query.column`. */
@@ -169,6 +180,40 @@ export interface ReplicateObservationAccumulators {
   observationsScanned: number;
   observationsMatched: number;
   readObsColumn: ReadV2Column;
+}
+
+export function resolveV2WeightColumn(
+  weightColumn: string | null | undefined,
+  eventColumns: Map<string, V2ColumnInfo>,
+  obsColumns: Map<string, V2ColumnInfo>,
+): { column: string | null; location: "observations" | "events" | null } {
+  if (!weightColumn) {
+    return { column: null, location: null };
+  }
+  const obsCol = obsColumns.get(weightColumn);
+  if (obsCol) {
+    if (obsCol.kind !== "number") {
+      throw new V2QueryError(
+        `Weight column "${weightColumn}" in observations.parquet must be numeric.`,
+        400,
+      );
+    }
+    return { column: weightColumn, location: "observations" };
+  }
+  const evCol = eventColumns.get(weightColumn);
+  if (evCol) {
+    if (evCol.kind !== "number") {
+      throw new V2QueryError(
+        `Weight column "${weightColumn}" in events.parquet must be numeric.`,
+        400,
+      );
+    }
+    return { column: weightColumn, location: "events" };
+  }
+  throw new V2QueryError(
+    `Unknown weight column "${weightColumn}" in v2 table.`,
+    400,
+  );
 }
 
 /** Converts Parquet values to clean JSON-safe primitives. */
@@ -209,8 +254,22 @@ export async function scanActiveEventsV2(
   input: V2QueryInput,
   options?: { alwaysReadWhen?: boolean },
 ): Promise<ActiveEventsScanResult> {
-  const { eventsFile, eventsMetadata, query, eventsCacheKey } = input;
+  const {
+    eventsFile,
+    eventsMetadata,
+    observationsMetadata,
+    query,
+    eventsCacheKey,
+  } = input;
   const eventColumns = extractV2Columns(eventsMetadata);
+  const obsColumnsForWeight = extractV2Columns(observationsMetadata);
+  const weightInfo = resolveV2WeightColumn(
+    query.weightColumn,
+    eventColumns,
+    obsColumnsForWeight,
+  );
+  const eventWeightCol =
+    weightInfo.location === "events" ? weightInfo.column : null;
 
   if (!eventColumns.has(V2_EVENT_ID_COLUMN)) {
     throw new V2QueryError(
@@ -271,6 +330,8 @@ export async function scanActiveEventsV2(
   const localRepEventCountList: number[] = [];
   const localRepWhenStartList: number[] = [];
   const localRepWhenEndList: number[] = [];
+  const localRepEventWeightSumList: number[] = [];
+  const localRepEventWeightCountList: number[] = [];
 
   const groupKeyToIdx = new Map<string, number>();
   const groupValues: unknown[] = [];
@@ -297,6 +358,7 @@ export async function scanActiveEventsV2(
       ...filterColNames,
     ]);
     if (query.groupBy) colsToRead.add(query.groupBy);
+    if (eventWeightCol) colsToRead.add(eventWeightCol);
     if (needWhenThisSpan) {
       colsToRead.add(V2_WHEN_START_COLUMN);
       colsToRead.add(V2_WHEN_END_COLUMN);
@@ -312,6 +374,7 @@ export async function scanActiveEventsV2(
     const evIdData = loaded.get(V2_EVENT_ID_COLUMN)!;
     const repIdData = loaded.get(V2_REPLICATE_ID_COLUMN)!;
     const groupData = query.groupBy ? loaded.get(query.groupBy)! : null;
+    const eventWeightData = eventWeightCol ? loaded.get(eventWeightCol)! : null;
     const whenStartData = needWhenThisSpan
       ? loaded.get(V2_WHEN_START_COLUMN)!
       : null;
@@ -376,11 +439,39 @@ export async function scanActiveEventsV2(
           localRepWhenStartList.push(typeof ws === "number" ? ws : Number.NaN);
           localRepWhenEndList.push(typeof we === "number" ? we : Number.NaN);
         }
+
+        if (eventWeightData) {
+          const w = normalizeV2Value(eventWeightData[i], "number");
+          if (typeof w === "number" && Number.isFinite(w) && w > 0) {
+            localRepEventWeightSumList.push(w);
+            localRepEventWeightCountList.push(1);
+          } else {
+            localRepEventWeightSumList.push(0);
+            localRepEventWeightCountList.push(0);
+          }
+        }
       } else {
         localRepEventCountList[localRep] += 1;
+        if (eventWeightData) {
+          const w = normalizeV2Value(eventWeightData[i], "number");
+          if (typeof w === "number" && Number.isFinite(w) && w > 0) {
+            localRepEventWeightSumList[localRep] += w;
+            localRepEventWeightCountList[localRep] += 1;
+          }
+        }
       }
 
       eventToLocalRep[eventId] = localRep;
+    }
+  }
+
+  let localRepEventWeight: Float64Array | null = null;
+  if (eventWeightCol) {
+    localRepEventWeight = new Float64Array(localRepOriginalIdList.length);
+    for (let r = 0; r < localRepOriginalIdList.length; r++) {
+      const cnt = localRepEventWeightCountList[r];
+      localRepEventWeight[r] =
+        cnt > 0 ? localRepEventWeightSumList[r] / cnt : 0;
     }
   }
 
@@ -401,6 +492,7 @@ export async function scanActiveEventsV2(
     localRepWhenEnd: needWhenForOutput
       ? Float64Array.from(localRepWhenEndList)
       : null,
+    localRepEventWeight,
     hasWhenColumns,
     eventColumns,
     eventsPrune,
@@ -517,6 +609,14 @@ export async function scanObservationsV2(
     );
   }
 
+  const weightInfo = resolveV2WeightColumn(
+    query.weightColumn,
+    eventsScan.eventColumns,
+    obsColumns,
+  );
+  const obsWeightCol =
+    weightInfo.location === "observations" ? weightInfo.column : null;
+
   const compiledObsFilters = compileV2Filters(
     query.observationFilters,
     obsColumns,
@@ -531,6 +631,15 @@ export async function scanObservationsV2(
 
   const repSum = new Float64Array(eventsScan.localRepCount);
   const repValCount = new Uint32Array(eventsScan.localRepCount);
+  const repWeightedSum = obsWeightCol
+    ? new Float64Array(eventsScan.localRepCount)
+    : null;
+  const repWeightSum = obsWeightCol
+    ? new Float64Array(eventsScan.localRepCount)
+    : null;
+  const repWeightValCount = obsWeightCol
+    ? new Uint32Array(eventsScan.localRepCount)
+    : null;
   const repRowCount = new Uint32Array(eventsScan.localRepCount);
   const repSawExplicitNull = new Uint8Array(eventsScan.localRepCount);
 
@@ -538,6 +647,10 @@ export async function scanObservationsV2(
     return {
       repSum,
       repValCount,
+      repWeightedSum,
+      repWeightSum,
+      repWeightValCount,
+      weightLocation: weightInfo.location,
       repRowCount,
       repSawExplicitNull,
       obsColumns,
@@ -584,6 +697,7 @@ export async function scanObservationsV2(
 
     const colsToRead = new Set<string>([V2_EVENT_ID_COLUMN, ...filterColNames]);
     if (aggCol) colsToRead.add(aggCol);
+    if (aggCol && obsWeightCol) colsToRead.add(obsWeightCol);
 
     const loaded = new Map<string, unknown[]>();
     await Promise.all(
@@ -594,6 +708,7 @@ export async function scanObservationsV2(
 
     const evIdData = loaded.get(V2_EVENT_ID_COLUMN)!;
     const aggData = aggCol ? loaded.get(aggCol)! : null;
+    const obsWeightData = aggCol && obsWeightCol ? loaded.get(obsWeightCol)! : null;
     const filterData = compiledObsFilters.map(
       (f) => [f, loaded.get(f.column)!] as const,
     );
@@ -623,9 +738,17 @@ export async function scanObservationsV2(
 
       if (aggData && aggKind) {
         const val = normalizeV2Value(aggData[i], aggKind);
-        if (typeof val === "number") {
+        if (typeof val === "number" && Number.isFinite(val)) {
           repSum[rIdx] += val;
           repValCount[rIdx] += 1;
+          if (obsWeightData) {
+            const w = normalizeV2Value(obsWeightData[i], "number");
+            if (typeof w === "number" && Number.isFinite(w) && w > 0) {
+              repWeightedSum![rIdx] += val * w;
+              repWeightSum![rIdx] += w;
+              repWeightValCount![rIdx] += 1;
+            }
+          }
         } else if (aggData[i] === null || aggData[i] === undefined) {
           repSawExplicitNull[rIdx] = 1;
         }
@@ -636,6 +759,10 @@ export async function scanObservationsV2(
   return {
     repSum,
     repValCount,
+    repWeightedSum,
+    repWeightSum,
+    repWeightValCount,
+    weightLocation: weightInfo.location,
     repRowCount,
     repSawExplicitNull,
     obsColumns,
@@ -659,9 +786,15 @@ export function evaluateReplicateOutcome(args: {
   sum: number;
   valCount: number;
   sawExplicitNull: boolean;
+  weightLocation?: "observations" | "events" | null;
+  weightedSum?: number;
+  weightSum?: number;
+  weightValCount?: number;
+  eventWeight?: number;
 }): {
   status: "observed" | "surveyed — 0 observed" | "no_value" | "not_surveyed";
   value: number | null;
+  weight: number;
   contributes: boolean;
   isZero: boolean;
 } {
@@ -673,12 +806,18 @@ export function evaluateReplicateOutcome(args: {
     sum,
     valCount,
     sawExplicitNull,
+    weightLocation = null,
+    weightedSum = 0,
+    weightSum = 0,
+    weightValCount = 0,
+    eventWeight = 0,
   } = args;
 
   if (!surveyed) {
     return {
       status: "not_surveyed",
       value: null,
+      weight: 0,
       contributes: false,
       isZero: false,
     };
@@ -688,16 +827,71 @@ export function evaluateReplicateOutcome(args: {
     return {
       status: valCount > 0 ? "observed" : "surveyed — 0 observed",
       value: null,
+      weight: 0,
       contributes: false,
       isZero: false,
     };
   }
 
   if (valCount > 0) {
+    if (weightLocation === "observations") {
+      if (weightValCount > 0 && weightSum > 0) {
+        if (within === "mean") {
+          const val = weightedSum / weightSum;
+          return {
+            status: "observed",
+            value: val,
+            weight: weightSum,
+            contributes: true,
+            isZero: val === 0,
+          };
+        }
+        // `within === "sum"` with observation-level survey effort weight (e.g. per-species `Transect_n`):
+        // sum values within the replicate and use the mean positive weight across matched rows so
+        // multi-species queries on the same survey do not double-count survey effort.
+        return {
+          status: "observed",
+          value: sum,
+          weight: weightSum / weightValCount,
+          contributes: true,
+          isZero: sum === 0,
+        };
+      }
+      // Rows matched but none had a positive weight -> exclude from weighted average.
+      return {
+        status: "no_value",
+        value: null,
+        weight: 0,
+        contributes: false,
+        isZero: false,
+      };
+    }
+
+    if (weightLocation === "events") {
+      if (!(eventWeight > 0)) {
+        return {
+          status: "no_value",
+          value: null,
+          weight: 0,
+          contributes: false,
+          isZero: false,
+        };
+      }
+      const val = within === "mean" ? sum / valCount : sum;
+      return {
+        status: "observed",
+        value: val,
+        weight: eventWeight,
+        contributes: true,
+        isZero: val === 0,
+      };
+    }
+
     const val = within === "mean" ? sum / valCount : sum;
     return {
       status: "observed",
       value: val,
+      weight: 1,
       contributes: true,
       isZero: val === 0,
     };
@@ -711,6 +905,7 @@ export function evaluateReplicateOutcome(args: {
     return {
       status: "no_value",
       value: null,
+      weight: 0,
       contributes: false,
       isZero: false,
     };
@@ -720,9 +915,38 @@ export function evaluateReplicateOutcome(args: {
   // - `within === "sum"` (counts/cover/biomass): contributes `0` to across-replicate mean.
   // - `within === "mean"` (sizes/lengths/measurements): `noValue` (excluded from mean).
   if (within === "sum") {
+    if (weightLocation === "events") {
+      if (!(eventWeight > 0)) {
+        return {
+          status: "no_value",
+          value: null,
+          weight: 0,
+          contributes: false,
+          isZero: false,
+        };
+      }
+      return {
+        status: "surveyed — 0 observed",
+        value: 0,
+        weight: eventWeight,
+        contributes: true,
+        isZero: true,
+      };
+    }
+    if (weightLocation === "observations") {
+      // No observation row carried a positive weight for this replicate.
+      return {
+        status: "no_value",
+        value: null,
+        weight: 0,
+        contributes: false,
+        isZero: false,
+      };
+    }
     return {
       status: "surveyed — 0 observed",
       value: 0,
+      weight: 1,
       contributes: true,
       isZero: true,
     };
@@ -731,6 +955,7 @@ export function evaluateReplicateOutcome(args: {
   return {
     status: "surveyed — 0 observed",
     value: null,
+    weight: 0,
     contributes: false,
     isZero: false,
   };
@@ -782,6 +1007,15 @@ export function finalizeAggregatedGroupsV2(args: {
   const K = eventsScan.localRepCount;
   const hasColumn = query.column !== null;
   const within = query.within;
+  const acrossWeighting: AcrossReplicateWeighting = !obs.weightLocation
+    ? "equal"
+    : within === "sum"
+      ? "weighted"
+      : query.acrossWeighting === "weighted"
+        ? "weighted"
+        : "equal";
+  const useWeightedAcross =
+    obs.weightLocation !== null && acrossWeighting === "weighted";
 
   const activeWhenStep =
     query.when?.step && eventsScan.hasWhenColumns && eventsScan.localRepWhenStart
@@ -794,7 +1028,7 @@ export function finalizeAggregatedGroupsV2(args: {
   if (!activeWhenStep) {
     // Fast path: flat typed-array accumulation over 0..G-1.
     const grpSum = new Float64Array(G);
-    const grpValCount = new Uint32Array(G);
+    const grpWeight = new Float64Array(G);
     const grpSurveyed = new Uint32Array(G);
     const grpZero = new Uint32Array(G);
     const grpNoValue = new Uint32Array(G);
@@ -810,6 +1044,13 @@ export function finalizeAggregatedGroupsV2(args: {
         sum: obs.repSum[r],
         valCount: obs.repValCount[r],
         sawExplicitNull: obs.repSawExplicitNull[r] === 1,
+        weightLocation: obs.weightLocation,
+        weightedSum: obs.repWeightedSum ? obs.repWeightedSum[r] : 0,
+        weightSum: obs.repWeightSum ? obs.repWeightSum[r] : 0,
+        weightValCount: obs.repWeightValCount ? obs.repWeightValCount[r] : 0,
+        eventWeight: eventsScan.localRepEventWeight
+          ? eventsScan.localRepEventWeight[r]
+          : 0,
       });
 
       if (outcome.status === "not_surveyed") {
@@ -819,9 +1060,14 @@ export function finalizeAggregatedGroupsV2(args: {
 
       grpSurveyed[gIdx] += 1;
       if (outcome.contributes && outcome.value !== null) {
-        grpSum[gIdx] += outcome.value;
-        grpValCount[gIdx] += 1;
-        if (outcome.isZero) grpZero[gIdx] += 1;
+        const w = useWeightedAcross ? outcome.weight : 1;
+        if (w > 0) {
+          grpSum[gIdx] += outcome.value * w;
+          grpWeight[gIdx] += w;
+          if (outcome.isZero) grpZero[gIdx] += 1;
+        } else if (hasColumn) {
+          grpNoValue[gIdx] += 1;
+        }
       } else if (hasColumn) {
         grpNoValue[gIdx] += 1;
       }
@@ -829,7 +1075,7 @@ export function finalizeAggregatedGroupsV2(args: {
 
     groups = new Array<V2AggregateGroupRow>(G);
     for (let g = 0; g < G; g++) {
-      const mean = grpValCount[g] > 0 ? grpSum[g] / grpValCount[g] : null;
+      const mean = grpWeight[g] > 0 ? grpSum[g] / grpWeight[g] : null;
       groups[g] = {
         ...(query.groupBy ? { [query.groupBy]: eventsScan.groupValues[g] } : {}),
         mean,
@@ -851,7 +1097,7 @@ export function finalizeAggregatedGroupsV2(args: {
       stepIdx: number;
       gIdx: number;
       sum: number;
-      valCount: number;
+      weightSum: number;
       surveyed: number;
       zero: number;
       noValue: number;
@@ -888,6 +1134,13 @@ export function finalizeAggregatedGroupsV2(args: {
         sum: obs.repSum[r],
         valCount: obs.repValCount[r],
         sawExplicitNull: obs.repSawExplicitNull[r] === 1,
+        weightLocation: obs.weightLocation,
+        weightedSum: obs.repWeightedSum ? obs.repWeightedSum[r] : 0,
+        weightSum: obs.repWeightSum ? obs.repWeightSum[r] : 0,
+        weightValCount: obs.repWeightValCount ? obs.repWeightValCount[r] : 0,
+        eventWeight: eventsScan.localRepEventWeight
+          ? eventsScan.localRepEventWeight[r]
+          : 0,
       });
 
       for (
@@ -903,7 +1156,7 @@ export function finalizeAggregatedGroupsV2(args: {
             stepIdx: pIdx,
             gIdx,
             sum: 0,
-            valCount: 0,
+            weightSum: 0,
             surveyed: 0,
             zero: 0,
             noValue: 0,
@@ -916,9 +1169,14 @@ export function finalizeAggregatedGroupsV2(args: {
         } else {
           acc.surveyed += 1;
           if (outcome.contributes && outcome.value !== null) {
-            acc.sum += outcome.value;
-            acc.valCount += 1;
-            if (outcome.isZero) acc.zero += 1;
+            const w = useWeightedAcross ? outcome.weight : 1;
+            if (w > 0) {
+              acc.sum += outcome.value * w;
+              acc.weightSum += w;
+              if (outcome.isZero) acc.zero += 1;
+            } else if (hasColumn) {
+              acc.noValue += 1;
+            }
           } else if (hasColumn) {
             acc.noValue += 1;
           }
@@ -942,7 +1200,7 @@ export function finalizeAggregatedGroupsV2(args: {
     );
 
     groups = sortedCells.map((acc) => {
-      const mean = acc.valCount > 0 ? acc.sum / acc.valCount : null;
+      const mean = acc.weightSum > 0 ? acc.sum / acc.weightSum : null;
       stepGroupCounts[acc.stepIdx] += 1;
       if (mean !== null) {
         if (mean < globalMin) globalMin = mean;

@@ -12,7 +12,12 @@
  *   - `when.start`, `when.end`, `when.step`: UTC epoch-second half-open window
  *   - `raw=1` / `explain=1`, `limit`, `offset`, `orderBy`
  */
-import { WithinReplicateOp, isWithinReplicateOp } from "./config.js";
+import {
+  AcrossReplicateWeighting,
+  WithinReplicateOp,
+  isAcrossReplicateWeighting,
+  isWithinReplicateOp,
+} from "./config.js";
 import { TimelineResolution, isTimelineResolution } from "./diagnostics.js";
 
 /** Wire filter operator used in `q.<col>` and `v.<col>` query string parameters. */
@@ -63,6 +68,10 @@ export interface ParsedV2Query {
   column: string | null;
   /** Within-replicate aggregation op (`"sum"` default, or `"mean"`). Across-replicate is always `"mean"`. */
   within: WithinReplicateOp;
+  /** Optional numeric weight column (`?weight=<col>`), or `null` when unweighted. */
+  weightColumn?: string | null;
+  /** Across-replicate weighting mode (`?acrossWeighting=equal|weighted`). */
+  acrossWeighting?: AcrossReplicateWeighting;
   /** Survey-context predicates (`q.<col>`) evaluated against `events.parquet`. */
   surveyFilters: V2Filter[];
   /** Subject and observation-detail predicates (`v.<col>`) evaluated against `observations.parquet` + `surveyed.bin`. */
@@ -260,6 +269,21 @@ export function parseV2QueryParams(
     within = withinRaw;
   }
 
+  const weightRaw = params.get("weight");
+  const weightColumn =
+    weightRaw && weightRaw.trim().length > 0 ? weightRaw.trim() : null;
+
+  const acrossWeightingRaw = params.get("acrossWeighting");
+  let acrossWeighting: AcrossReplicateWeighting | undefined;
+  if (acrossWeightingRaw !== null && acrossWeightingRaw !== "") {
+    if (!isAcrossReplicateWeighting(acrossWeightingRaw)) {
+      throw new V2QueryParseError(
+        `Invalid acrossWeighting parameter "${acrossWeightingRaw}" (expected "equal" or "weighted")`
+      );
+    }
+    acrossWeighting = acrossWeightingRaw;
+  }
+
   const surveyFilters: V2Filter[] = [];
   const observationFilters: V2Filter[] = [];
 
@@ -346,6 +370,8 @@ export function parseV2QueryParams(
     groupBy,
     column,
     within,
+    ...(weightColumn ? { weightColumn } : {}),
+    ...(acrossWeighting ? { acrossWeighting } : {}),
     surveyFilters,
     observationFilters,
     when,
@@ -364,6 +390,10 @@ export function serializeV2QueryParams(
   if (query.groupBy) params.set("groupBy", query.groupBy);
   if (query.column) params.set("column", query.column);
   if (query.within) params.set("within", query.within);
+  if (query.weightColumn) params.set("weight", query.weightColumn);
+  if (query.acrossWeighting) {
+    params.set("acrossWeighting", query.acrossWeighting);
+  }
 
   for (const f of query.surveyFilters ?? []) {
     params.append(`q.${f.column}`, serializeV2FilterExpression(f));

@@ -3,6 +3,7 @@ import {
   DataTableV2Config,
   ExclusionRule,
   SentinelRule,
+  ValueColumnCalculations,
   WithinReplicateOp,
   ZeroPopulationMode,
 } from "./config.js";
@@ -173,6 +174,17 @@ export function translateV1ToV2Config(
       )
     : [];
 
+  const columnCalculations: ValueColumnCalculations = {};
+  const rawOps =
+    row.withinReplicateOperations &&
+    typeof row.withinReplicateOperations === "object"
+      ? row.withinReplicateOperations
+      : {};
+  for (const col of visualizationColumns) {
+    const op = rawOps[col] === "mean" ? "mean" : "sum";
+    columnCalculations[col] = { withinReplicateOp: op };
+  }
+
   return {
     joinColumn: row.joinColumn,
     overlayJoinColumn: row.overlayJoinColumn,
@@ -189,6 +201,7 @@ export function translateV1ToV2Config(
       row.replicateLabelCustom.trim()
         ? row.replicateLabelCustom.trim()
         : null,
+    columnCalculations,
     withinReplicateOp: translateV1WithinReplicateOp(
       row.withinReplicateOperations,
       visualizationColumns

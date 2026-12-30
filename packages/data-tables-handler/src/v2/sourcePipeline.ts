@@ -1,4 +1,5 @@
 import {
+  type AcrossReplicateWeighting,
   type AuthoringCoordinateSpan,
   type AuthoringCoverageFunnel,
   type AuthoringCoverageSanity,
@@ -20,7 +21,9 @@ import {
   type FunnelUnmatchedKeySample,
   type MultiRowJoinKeySummary,
   type ReplicateSpotCheck,
+  type ReplicateSpotCheckColumnResult,
   type ReplicateSpotChecksPage,
+  type ResolvedValueColumnCalculation,
   type SentinelCandidate,
   type SentinelRule,
   type SentinelRuleHit,
@@ -28,6 +31,7 @@ import {
   SOURCE_ROW_COLUMN,
   type SourceRowPointer,
   type TimelineResolution,
+  type ValueColumnCalculations,
   type WithinEventVarianceKind,
   type WithinEventVaryingColumnDetail,
   TIMELINE_RESOLUTIONS,
@@ -36,7 +40,11 @@ import {
   createSurveyedBitset,
   encodeSurveyedBin,
   generateCalendarPeriods,
+  hasAnySumValueColumn,
+  resolveValueColumnCalculation,
   setEventSurveyed,
+  compareJoinKeys,
+  encodeSiteOccupancy,
 } from "@seasketch/data-tables";
 import {
   type DataTableNodataValue,
@@ -88,6 +96,8 @@ function computeStage5CacheKey(
     subjectColumn: string | null;
     valueColumns: string[];
     detailColumns: string[];
+    weightColumns?: string[];
+    columnCalculations?: ValueColumnCalculations;
   },
 ): string | null {
   try {
@@ -345,6 +355,20 @@ export interface V2PipelineContext {
   subjectColumn: string | null;
   valueColumns: string[];
   detailColumns: string[];
+  /** Resolved & validated per-column calculations keyed by value column name. */
+  columnCalculations: ValueColumnCalculations;
+  /** Validated unique numeric weight columns across all value columns. */
+  weightColumns: string[];
+  /** Validated numeric weight column for the primary value column, or `null`. */
+  weightColumn: string | null;
+  /** All configured weight columns that exist in source.parquet but are non-numeric. */
+  weightColumnTypeMismatches: Array<{ column: string; columnType: string }>;
+  /** First non-numeric weight column mismatch (convenience alias). */
+  weightColumnTypeMismatch: { column: string; columnType: string } | null;
+  /** Normalized across-replicate weighting for the primary value column. */
+  acrossReplicateWeighting: AcrossReplicateWeighting;
+  /** Whether explicit-zero rows are folded into surveyed.bin on this pipeline. */
+  canFoldExplicitZeros: boolean;
   replicateColumns: string[];
   temporalSourceColumns: string[];
   hasTemporal: boolean;
@@ -658,6 +682,25 @@ export async function buildV2SourcePipeline(
     ),
   );
 
+  const rawLegacyWeightColumn =
+    typeof config.weightColumn === "string" &&
+    config.weightColumn.trim().length > 0
+      ? config.weightColumn.trim()
+      : null;
+
+  const rawWeightHints = new Set<string>();
+  if (rawLegacyWeightColumn) rawWeightHints.add(rawLegacyWeightColumn);
+  if (config.columnCalculations) {
+    for (const entry of Object.values(config.columnCalculations)) {
+      if (
+        typeof entry?.weightColumn === "string" &&
+        entry.weightColumn.trim().length > 0
+      ) {
+        rawWeightHints.add(entry.weightColumn.trim());
+      }
+    }
+  }
+
   let valueColumns = Array.from(
     new Set(config.visualizationColumns.filter((c) => columnTypes.has(c))),
   );
@@ -665,6 +708,7 @@ export async function buildV2SourcePipeline(
     const excludedAuto = new Set<string>([
       joinColumn,
       ...(subjectColumn ? [subjectColumn] : []),
+      ...rawWeightHints,
       ...replicateColumns,
       ...temporalSourceColumns,
     ]);
@@ -675,6 +719,73 @@ export async function buildV2SourcePipeline(
     );
   }
   const valueColSet = new Set(valueColumns);
+
+  // Resolve and validate per-value-column calculations. A weight column may
+  // reference another value column (e.g. `fish_tl` weighted by `count`),
+  // never the column itself, joinColumn, or subjectColumn.
+  const columnCalculations: ValueColumnCalculations = {};
+  const weightColumnTypeMismatches: Array<{
+    column: string;
+    columnType: string;
+  }> = [];
+  const seenTypeMismatch = new Set<string>();
+  const weightColumnsSet = new Set<string>();
+  const missingWeightCols: string[] = [];
+
+  for (const vCol of valueColumns) {
+    const resolved: ResolvedValueColumnCalculation =
+      resolveValueColumnCalculation(config, vCol);
+    let validWeight: string | null = null;
+    if (resolved.weightColumn) {
+      const wCol = resolved.weightColumn;
+      if (!columnTypes.has(wCol)) {
+        missingWeightCols.push(wCol);
+      } else {
+        const wDuckType = columnTypes.get(wCol) || "";
+        if (!isNumericDuckDbType(wDuckType)) {
+          if (!seenTypeMismatch.has(wCol)) {
+            seenTypeMismatch.add(wCol);
+            weightColumnTypeMismatches.push({
+              column: wCol,
+              columnType: wDuckType || "UNKNOWN",
+            });
+          }
+        } else if (
+          wCol !== vCol &&
+          wCol !== joinColumn &&
+          wCol !== subjectColumn
+        ) {
+          validWeight = wCol;
+          weightColumnsSet.add(wCol);
+        }
+      }
+    }
+    const allowAsFilter =
+      resolved.withinReplicateOp === "mean" && resolved.allowAsFilter;
+    columnCalculations[vCol] = {
+      withinReplicateOp: resolved.withinReplicateOp,
+      ...(validWeight
+        ? {
+            weightColumn: validWeight,
+            acrossReplicateWeighting:
+              resolved.withinReplicateOp === "sum"
+                ? "weighted"
+                : resolved.acrossReplicateWeighting,
+          }
+        : {}),
+      ...(allowAsFilter ? { allowAsFilter: true } : {}),
+    };
+  }
+
+  const weightColumns = Array.from(weightColumnsSet);
+  const weightColumnTypeMismatch = weightColumnTypeMismatches[0] ?? null;
+  const primaryCol = valueColumns[0];
+  const primaryCalc = primaryCol
+    ? resolveValueColumnCalculation({ columnCalculations }, primaryCol)
+    : resolveValueColumnCalculation(config, null);
+  const weightColumn: string | null = primaryCalc.weightColumn;
+  const acrossReplicateWeighting: AcrossReplicateWeighting =
+    primaryCalc.acrossReplicateWeighting;
 
   const detailColumns = Array.from(
     new Set(
@@ -701,6 +812,12 @@ export async function buildV2SourcePipeline(
   };
   if (config.subjectColumn) {
     recordMissingColumn("subjectColumn", config.subjectColumn);
+  }
+  for (const mw of missingWeightCols) {
+    recordMissingColumn("weightColumn", mw);
+  }
+  if (valueColumns.length === 0 && rawLegacyWeightColumn) {
+    recordMissingColumn("weightColumn", rawLegacyWeightColumn);
   }
   for (const c of config.visualizationColumns) {
     recordMissingColumn("visualizationColumns", c);
@@ -946,10 +1063,6 @@ export async function buildV2SourcePipeline(
     valDoubleExprs.length > 0
       ? `(${valDoubleExprs.map((e) => `(${e} IS NOT NULL AND ${e} <> 0)`).join(" OR ")})`
       : "FALSE";
-  const rowHasAnyNullValExpr =
-    valDoubleExprs.length > 0
-      ? `(${valDoubleExprs.map((e) => `(${e} IS NULL)`).join(" OR ")})`
-      : "TRUE";
   const rowHasPositiveExpr =
     valDoubleExprs.length > 0
       ? `(${valDoubleExprs.map((e) => `(${e} > 0)`).join(" OR ")})`
@@ -957,6 +1070,20 @@ export async function buildV2SourcePipeline(
   const rowHasNegativeExpr =
     valDoubleExprs.length > 0
       ? `(${valDoubleExprs.map((e) => `(${e} < 0)`).join(" OR ")})`
+      : "FALSE";
+  const sumValueDoubleExprs = valueColumns
+    .filter((c) => columnCalculations[c]?.withinReplicateOp !== "mean")
+    .map((c) => `TRY_CAST(${quoteIdent(c)} AS DOUBLE)`);
+  const sumHasAnyNullValExpr =
+    sumValueDoubleExprs.length > 0
+      ? `(${sumValueDoubleExprs.map((e) => `(${e} IS NULL)`).join(" OR ")})`
+      : "FALSE";
+  const meanValueDoubleExprs = valueColumns
+    .filter((c) => columnCalculations[c]?.withinReplicateOp === "mean")
+    .map((c) => `TRY_CAST(${quoteIdent(c)} AS DOUBLE)`);
+  const rowHasNonNullMeanExpr =
+    meanValueDoubleExprs.length > 0
+      ? `(${meanValueDoubleExprs.map((e) => `(${e} IS NOT NULL)`).join(" OR ")})`
       : "FALSE";
 
   await run(
@@ -970,8 +1097,9 @@ export async function buildV2SourcePipeline(
        (NOT COALESCE(${nullSentinelSql}, FALSE) AND COALESCE(${zeroSentinelSql}, FALSE)) AS __is_zero_sentinel,
        (${rowHasNonNullExpr}) AS __has_non_null_val,
        (${rowHasNonZeroExpr}) AS __has_non_zero_val,
+       (${rowHasNonNullMeanExpr}) AS __has_non_null_mean_val,
        (${rowHasNonNullExpr} AND NOT (${rowHasNonZeroExpr})) AS __is_explicit_zero,
-       (${valDoubleExprs.length > 1 ? `(${rowHasNonNullExpr} AND NOT (${rowHasNonZeroExpr}) AND (${rowHasAnyNullValExpr}))` : "FALSE"}) AS __is_mixed_zero_null,
+       (${sumValueDoubleExprs.length > 1 ? `(${rowHasNonNullExpr} AND NOT (${rowHasNonZeroExpr}) AND (${sumHasAnyNullValExpr}))` : "FALSE"}) AS __is_mixed_zero_null,
        (${rowHasPositiveExpr}) AS __has_positive,
        (${rowHasNegativeExpr}) AS __has_negative
      FROM _v2_nodata_applied`,
@@ -1043,10 +1171,31 @@ export async function buildV2SourcePipeline(
   // -------------------------------------------------------------------------
   // Stage 5: Explicit Column Role Partitioning (`events` vs `observations`)
   // -------------------------------------------------------------------------
+  // Any weight column referenced by a `mean` value column is a row-level
+  // tally/weight (e.g. `count` or `Amount`) and always belongs in
+  // `observations.parquet` alongside the value columns so it never splits
+  // events or triggers within-event variance warnings. Weight columns used
+  // only by `sum` value columns enter `candidateSurveyCols` so constant
+  // survey-effort columns stay in `events.parquet` while species-varying
+  // effort columns promote cleanly to `observations.parquet`.
+  const meanPinnedWeightColumns = Array.from(
+    new Set(
+      valueColumns
+        .map((c) => columnCalculations[c])
+        .filter(
+          (calc): calc is { withinReplicateOp: "mean"; weightColumn: string } =>
+            calc?.withinReplicateOp === "mean" &&
+            typeof calc.weightColumn === "string" &&
+            calc.weightColumn.length > 0,
+        )
+        .map((calc) => calc.weightColumn),
+    ),
+  );
   const explicitObsSet = new Set<string>([
     ...(subjectColumn ? [subjectColumn] : []),
     ...valueColumns,
     ...detailColumns,
+    ...meanPinnedWeightColumns,
   ]);
   const coreEventCols: string[] = Array.from(
     new Set<string>([
@@ -1082,6 +1231,13 @@ export async function buildV2SourcePipeline(
           subjectColumn,
           valueColumns,
           detailColumns,
+          weightColumns,
+          columnCalculations: Object.fromEntries(
+            Object.entries(columnCalculations).map(([k, v]) => {
+              const { allowAsFilter: _ignore, ...rest } = v;
+              return [k, rest];
+            }),
+          ),
         })
       : null;
   const cachedStage5 = getStage5Cached(stage5CacheKey);
@@ -1392,7 +1548,8 @@ export async function buildV2SourcePipeline(
         if (
           alreadyPromotedIdx.has(i) ||
           isSubjectAttribute ||
-          variesWithinSubject
+          variesWithinSubject ||
+          weightColumnsSet.has(col)
         ) {
           promotedObsCols.push(col);
         } else {
@@ -1446,6 +1603,7 @@ export async function buildV2SourcePipeline(
       ...(subjectColumn ? [subjectColumn] : []),
       ...valueColumns,
       ...detailColumns,
+      ...meanPinnedWeightColumns,
       ...promotedObsCols,
     ]),
   );
@@ -1496,17 +1654,26 @@ export async function buildV2SourcePipeline(
   );
   const rawEventKeyColsSql = rawEventColumns.map(quoteIdent).join(", ");
 
-  // Explicit zero rows can be folded into `surveyed.bin` when within-replicate
-  // aggregation is `sum` (adding 0 does not change the replicate sum). When
-  // `withinReplicateOp === "mean"`, dropping explicit 0 rows in a replicate
-  // that also has positive rows would bias the within-replicate average upward.
-  const canFoldExplicitZeros =
-    subjectColumn !== null && config.withinReplicateOp !== "mean";
+  // Explicit zero rows can be folded into `surveyed.bin` for `sum` columns
+  // (adding 0 does not change the replicate sum) as long as no `sum` column
+  // needs an observation-level effort weight on explicit-zero rows AND no
+  // `mean` column has a non-null value on that row (e.g. a real 0 °C reading).
+  // On mixed tables (e.g. `count: sum` + `fish_tl: mean`), rows with `count = 0`
+  // and `fish_tl = NULL` stay cleanly handled without inflating `fish_tl`.
+  const hasSumObsWeight = valueColumns.some((c) => {
+    const calc = columnCalculations[c];
+    return (
+      calc?.withinReplicateOp === "sum" &&
+      typeof calc.weightColumn === "string" &&
+      observationColumns.includes(calc.weightColumn)
+    );
+  });
+  const canFoldExplicitZeros = subjectColumn !== null && !hasSumObsWeight;
   const obsKeepWhere = canFoldExplicitZeros
-    ? `NOT __is_zero_sentinel AND (__has_non_zero_val OR __is_mixed_zero_null)`
+    ? `NOT __is_zero_sentinel AND (__has_non_zero_val OR __is_mixed_zero_null OR __has_non_null_mean_val)`
     : `NOT __is_zero_sentinel AND __has_non_null_val`;
   const obsKeepWhereC = canFoldExplicitZeros
-    ? `NOT c.__is_zero_sentinel AND (c.__has_non_zero_val OR c.__is_mixed_zero_null)`
+    ? `NOT c.__is_zero_sentinel AND (c.__has_non_zero_val OR c.__is_mixed_zero_null OR c.__has_non_null_mean_val)`
     : `NOT c.__is_zero_sentinel AND c.__has_non_null_val`;
 
   const obsColsSql = observationColumns.map(quoteIdent).join(", ");
@@ -1676,7 +1843,7 @@ export async function buildV2SourcePipeline(
          COUNT(*) FILTER (WHERE ${obsKeepWhere})::BIGINT AS __obs_cnt,
          ${
            canFoldExplicitZeros
-             ? `COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __is_explicit_zero AND NOT __is_mixed_zero_null)::BIGINT`
+             ? `COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __is_explicit_zero AND NOT __is_mixed_zero_null AND NOT __has_non_null_mean_val)::BIGINT`
              : `0::BIGINT`
          } AS __folded_zero_cnt,
          COUNT(*) FILTER (WHERE NOT __is_zero_sentinel AND __is_explicit_zero)::BIGINT AS __explicit_zero_cnt,
@@ -2019,6 +2186,13 @@ export async function buildV2SourcePipeline(
     subjectColumn,
     valueColumns,
     detailColumns,
+    columnCalculations,
+    weightColumns,
+    weightColumn,
+    weightColumnTypeMismatches,
+    weightColumnTypeMismatch,
+    acrossReplicateWeighting,
+    canFoldExplicitZeros,
     replicateColumns,
     temporalSourceColumns,
     hasTemporal,
@@ -2324,6 +2498,40 @@ async function queryReplicateSpotChecks(
     .map((c, i) => `ANY_VALUE(CAST(e.${quoteIdent(c)} AS VARCHAR)) AS rid_${i}`)
     .join(", ");
 
+  const spotValueCols = ctx.valueColumns.slice(0, 8);
+  const spotWeightForCol = (vCol: string): string | null => {
+    const w = ctx.columnCalculations[vCol]?.weightColumn ?? null;
+    if (
+      w &&
+      (ctx.observationColumns.includes(w) || ctx.eventColumns.includes(w))
+    ) {
+      return w;
+    }
+    return null;
+  };
+  const spotWeightCol = spotWeightForCol(primaryValueCol);
+  const perColSelectParts: string[] = [];
+  for (let i = 0; i < spotValueCols.length; i++) {
+    const vCol = spotValueCols[i];
+    const qV = quoteIdent(vCol);
+    perColSelectParts.push(`SUM(TRY_CAST(o.${qV} AS DOUBLE)) AS vc_sum_${i}`);
+    perColSelectParts.push(`AVG(TRY_CAST(o.${qV} AS DOUBLE)) AS vc_mean_${i}`);
+    const wCol = spotWeightForCol(vCol);
+    if (wCol) {
+      const wExpr = ctx.observationColumns.includes(wCol)
+        ? `TRY_CAST(o.${quoteIdent(wCol)} AS DOUBLE)`
+        : `TRY_CAST(e.${quoteIdent(wCol)} AS DOUBLE)`;
+      perColSelectParts.push(
+        `SUM(TRY_CAST(o.${qV} AS DOUBLE) * ${wExpr}) FILTER (WHERE TRY_CAST(o.${qV} AS DOUBLE) IS NOT NULL AND ${wExpr} > 0) / NULLIF(SUM(${wExpr}) FILTER (WHERE TRY_CAST(o.${qV} AS DOUBLE) IS NOT NULL AND ${wExpr} > 0), 0) AS vc_wmean_${i}`,
+      );
+      perColSelectParts.push(
+        `SUM(${wExpr}) FILTER (WHERE TRY_CAST(o.${qV} AS DOUBLE) IS NOT NULL AND ${wExpr} > 0) AS vc_wsum_${i}`,
+      );
+    }
+  }
+  const perColSelectSql =
+    perColSelectParts.length > 0 ? `, ${perColSelectParts.join(", ")}` : "";
+
   const useEventPeriods = Boolean(options.periodLookup);
   const periodJoinSql = useEventPeriods
     ? `LEFT JOIN _v2_event_periods ep ON e.event_id = ep.event_id`
@@ -2340,9 +2548,7 @@ async function queryReplicateSpotChecks(
            e.replicate_id,
            ${subjectExpr} AS subject,
            COUNT(DISTINCT e.event_id)::BIGINT AS event_cnt,
-           COUNT(o.event_id)::BIGINT AS obs_cnt,
-           SUM(TRY_CAST(o.${qVal} AS DOUBLE)) AS within_sum,
-           AVG(TRY_CAST(o.${qVal} AS DOUBLE)) AS within_mean,
+           COUNT(o.event_id)::BIGINT AS obs_cnt${perColSelectSql},
            ANY_VALUE(CAST(e.${qJoin} AS VARCHAR)) AS join_key
            ${periodSelectSql}
            ${idSelects ? `, ${idSelects}` : ""}
@@ -2358,9 +2564,7 @@ async function queryReplicateSpotChecks(
          SELECT
            e.replicate_id,
            COUNT(DISTINCT e.event_id)::BIGINT AS event_cnt,
-           COUNT(o.event_id)::BIGINT AS obs_cnt,
-           SUM(TRY_CAST(o.${qVal} AS DOUBLE)) AS within_sum,
-           AVG(TRY_CAST(o.${qVal} AS DOUBLE)) AS within_mean,
+           COUNT(o.event_id)::BIGINT AS obs_cnt${perColSelectSql},
            ANY_VALUE(CAST(e.${qJoin} AS VARCHAR)) AS join_key
            ${periodSelectSql}
            ${idSelects ? `, ${idSelects}` : ""}
@@ -2510,8 +2714,7 @@ async function queryReplicateSpotChecks(
       new Set(spotRows.map((r) => toInt(r.replicate_id))),
     );
     const repIdListSql = repIdsUnique.join(", ");
-    const canFoldExplicitZeros =
-      subjectColumn !== null && ctx.config.withinReplicateOp !== "mean";
+    const canFoldExplicitZeros = ctx.canFoldExplicitZeros;
     const srcRowExpr = ctx.hasSourceRowColumn
       ? quoteIdent(SOURCE_ROW_COLUMN)
       : "NULL::BIGINT";
@@ -2522,7 +2725,7 @@ async function queryReplicateSpotChecks(
     let ptrSql: string;
     if (ctx.stats.isRowPerEventSummary) {
       const obsKeepWhere = canFoldExplicitZeros
-        ? `NOT __is_zero_sentinel AND (__has_non_zero_val OR __is_mixed_zero_null)`
+        ? `NOT __is_zero_sentinel AND (__has_non_zero_val OR __is_mixed_zero_null OR __has_non_null_mean_val)`
         : `NOT __is_zero_sentinel AND __has_non_null_val`;
       const pairFilter = subjectColumn
         ? `AND (${spotRows
@@ -2561,7 +2764,7 @@ async function queryReplicateSpotChecks(
         )
         .join(" AND ");
       const obsKeepWhereC = canFoldExplicitZeros
-        ? `NOT c.__is_zero_sentinel AND (c.__has_non_zero_val OR c.__is_mixed_zero_null)`
+        ? `NOT c.__is_zero_sentinel AND (c.__has_non_zero_val OR c.__is_mixed_zero_null OR c.__has_non_null_mean_val)`
         : `NOT c.__is_zero_sentinel AND c.__has_non_null_val`;
       const pairFilter = subjectColumn
         ? `AND (${spotRows
@@ -2619,7 +2822,8 @@ async function queryReplicateSpotChecks(
 
   const spotHighlightColumns = Array.from(
     new Set([
-      primaryValueCol,
+      ...spotValueCols,
+      ...ctx.weightColumns,
       ctx.joinColumn,
       ...ctx.temporalSourceColumns.filter(
         (c) => c !== WHEN_START_COLUMN && c !== WHEN_END_COLUMN,
@@ -2642,7 +2846,7 @@ async function queryReplicateSpotChecks(
     const periodKey = options.periodLookup
       ? (options.periodLookup.periods[toInt(r.period_idx)]?.key ?? "all")
       : ctx.hasTemporal
-        ? formatEpochPeriodKey(r.when_start, defaultRes)
+        ? formatEpochPeriodKey(r.when_start, defaultRes ?? "year")
         : "all";
     const joinKey = String(r.join_key ?? "");
     const subjectVal =
@@ -2672,6 +2876,24 @@ async function queryReplicateSpotChecks(
       totalMatchingRows: obsCount,
     });
 
+    const perColumn: Record<string, ReplicateSpotCheckColumnResult> = {};
+    for (let i = 0; i < spotValueCols.length; i++) {
+      const vCol = spotValueCols[i];
+      const wCol = spotWeightForCol(vCol);
+      perColumn[vCol] = {
+        withinSum: toFiniteOrNull(r[`vc_sum_${i}`]),
+        withinMean: toFiniteOrNull(r[`vc_mean_${i}`]),
+        ...(wCol
+          ? {
+              weightColumn: wCol,
+              withinWeightedMean: toFiniteOrNull(r[`vc_wmean_${i}`]),
+              withinWeightSum: toFiniteOrNull(r[`vc_wsum_${i}`]),
+            }
+          : {}),
+      };
+    }
+    const primaryRes = perColumn[primaryValueCol];
+
     items.push({
       joinKey,
       periodKey,
@@ -2680,8 +2902,16 @@ async function queryReplicateSpotChecks(
       eventCount: toInt(r.event_cnt),
       observationCount: obsCount,
       valueColumn: primaryValueCol,
-      withinSum: toFiniteOrNull(r.within_sum),
-      withinMean: toFiniteOrNull(r.within_mean),
+      withinSum: primaryRes ? primaryRes.withinSum : null,
+      withinMean: primaryRes ? primaryRes.withinMean : null,
+      ...(spotWeightCol && primaryRes
+        ? {
+            weightColumn: spotWeightCol,
+            withinWeightedMean: primaryRes.withinWeightedMean ?? null,
+            withinWeightSum: primaryRes.withinWeightSum ?? null,
+          }
+        : {}),
+      ...(spotValueCols.length > 0 ? { perColumn } : {}),
       ...(samplePointer ? { samplePointer } : {}),
     });
   }
@@ -3567,6 +3797,11 @@ export async function computeAuthoringCoverageSummary(
       modeMismatchSuggested = "filtered_subjects_only";
     } else if (
       ctx.config.zeroPopulationMode === "filtered_subjects_only" &&
+      hasAnySumValueColumn({
+        visualizationColumns: ctx.valueColumns,
+        columnCalculations: ctx.columnCalculations,
+        withinReplicateOp: ctx.config.withinReplicateOp,
+      }) &&
       ctx.stats.explicitZeroRowCount === 0 &&
       ctx.stats.positiveRowCount + ctx.stats.negativeRowCount > 0
     ) {
@@ -3579,6 +3814,7 @@ export async function computeAuthoringCoverageSummary(
   let neverObservedSubjectCount: number | undefined;
   let subjectSummaries: AuthoringSubjectCoverageEntry[] | undefined;
   let subjectSummariesTruncated: boolean | undefined;
+  let siteOccupancyKeys: string[] | undefined;
 
   if (
     ctx.subjectColumn &&
@@ -3787,6 +4023,77 @@ export async function computeAuthoringCoverageSummary(
       }
     }
 
+    const occupancyKeys = Array.from(new Set(sites.map((site) => site.joinKey))).sort(
+      compareJoinKeys,
+    );
+    if (occupancyKeys.length > 0 && allEntries.length > 0) {
+      const minJoinPred = ctx.minimalEventJoinCols
+        .map((c) => `c.${quoteIdent(c)} IS NOT DISTINCT FROM e.${quoteIdent(c)}`)
+        .join(" AND ");
+      const surveyedSql =
+        ctx.config.zeroPopulationMode === "filtered_subjects_only"
+          ? ctx.hasSurveyedPairsTable
+            ? `SELECT p.subject AS subject, CAST(e.${qJoin} AS VARCHAR) AS site
+               FROM _v2_surveyed_pairs p
+               INNER JOIN _v2_events e ON p.event_id = e.event_id
+               WHERE e.${qJoin} IS NOT NULL
+               GROUP BY 1, 2`
+            : `SELECT CAST(c.${qSubj} AS VARCHAR) AS subject, CAST(e.${qJoin} AS VARCHAR) AS site
+               FROM _v2_cleaned c
+               INNER JOIN _v2_events e ON ${minJoinPred}
+               WHERE NOT c.__is_null_sentinel
+                 AND NOT c.__is_zero_sentinel
+                 AND c.__has_non_null_val
+                 AND c.${qSubj} IS NOT NULL
+                 AND TRIM(CAST(c.${qSubj} AS VARCHAR)) <> ''
+                 AND e.${qJoin} IS NOT NULL
+               GROUP BY 1, 2`
+          : `SELECT s.subject AS subject, CAST(e.${qJoin} AS VARCHAR) AS site
+             FROM _v2_events e
+             CROSS JOIN _v2_subjects s
+             LEFT JOIN _v2_explicit_null_only_pairs n
+               ON n.event_id = e.event_id AND n.subject = s.subject
+             WHERE e.${qJoin} IS NOT NULL AND n.event_id IS NULL
+             GROUP BY 1, 2`;
+      const surveyedRows = await all<{ subject: string; site: string }>(
+        conn,
+        surveyedSql,
+      );
+      const observedRows = await all<{ subject: string; site: string }>(
+        conn,
+        `SELECT CAST(o.${qSubj} AS VARCHAR) AS subject, CAST(e.${qJoin} AS VARCHAR) AS site
+         FROM _v2_observations o
+         INNER JOIN _v2_events e ON o.event_id = e.event_id
+         WHERE o.${qSubj} IS NOT NULL AND e.${qJoin} IS NOT NULL
+         GROUP BY 1, 2`,
+      );
+      const surveyedBySubject = new Map<string, Set<string>>();
+      for (const row of surveyedRows) {
+        const subject = String(row.subject);
+        const set = surveyedBySubject.get(subject) ?? new Set<string>();
+        set.add(String(row.site));
+        surveyedBySubject.set(subject, set);
+      }
+      const observedBySubject = new Map<string, Set<string>>();
+      for (const row of observedRows) {
+        const subject = String(row.subject);
+        const set = observedBySubject.get(subject) ?? new Set<string>();
+        set.add(String(row.site));
+        observedBySubject.set(subject, set);
+      }
+      for (const entry of allEntries) {
+        const surveyed = surveyedBySubject.get(entry.subject);
+        const observed = observedBySubject.get(entry.subject);
+        entry.surveyedOccupancy = encodeSiteOccupancy(
+          occupancyKeys.map((key) => surveyed?.has(key) ?? false),
+        );
+        entry.observedOccupancy = encodeSiteOccupancy(
+          occupancyKeys.map((key) => observed?.has(key) ?? false),
+        );
+      }
+      siteOccupancyKeys = occupancyKeys;
+    }
+
     universalSubjectCount = allEntries.filter(
       (e) => e.surveyedEvents === ctx.stats.eventCount,
     ).length;
@@ -3833,7 +4140,13 @@ export async function computeAuthoringCoverageSummary(
 
   const coverage: AuthoringCoverageSanity = {
     zeroPopulationMode: ctx.config.zeroPopulationMode,
-    withinReplicateOp: ctx.config.withinReplicateOp,
+    withinReplicateOp:
+      (ctx.valueColumns[0]
+        ? ctx.columnCalculations[ctx.valueColumns[0]]?.withinReplicateOp
+        : undefined) ?? ctx.config.withinReplicateOp,
+    columnCalculations: ctx.columnCalculations,
+    weightColumn: ctx.weightColumn,
+    acrossReplicateWeighting: ctx.acrossReplicateWeighting,
     distinctSubjects: ctx.stats.distinctSubjects,
     explicitZeroRowCount: ctx.stats.explicitZeroRowCount,
     explicitNullRowCount: ctx.stats.explicitNullRowCount,
@@ -3851,6 +4164,7 @@ export async function computeAuthoringCoverageSummary(
     ...(subjectSummariesTruncated !== undefined
       ? { subjectSummariesTruncated }
       : {}),
+    ...(siteOccupancyKeys !== undefined ? { siteOccupancyKeys } : {}),
   };
 
   // -------------------------------------------------------------------------
@@ -4107,6 +4421,76 @@ export async function computeAuthoringCoverageSummary(
       },
       ...(samplePointers.length > 0 ? { samplePointers } : {}),
     });
+  }
+
+  for (const mismatch of ctx.weightColumnTypeMismatches) {
+    warnings.push({
+      code: "WEIGHT_COLUMN_NON_NUMERIC",
+      severity: "error",
+      message: `Weight column "${mismatch.column}" is not numeric (${mismatch.columnType}) and cannot be used to weight averages.`,
+      details: {
+        column: mismatch.column,
+        columnType: mismatch.columnType,
+      },
+    });
+  }
+
+  for (const wCol of ctx.weightColumns) {
+    const qW = quoteIdent(wCol);
+    const weightedValueCols = ctx.valueColumns.filter(
+      (vc) => ctx.columnCalculations[vc]?.weightColumn === wCol,
+    );
+    const valNonNullPred =
+      weightedValueCols.length > 0
+        ? `(${weightedValueCols.map((vc) => `TRY_CAST(${quoteIdent(vc)} AS DOUBLE) IS NOT NULL`).join(" OR ")})`
+        : "__has_non_null_val";
+    const wStatsRows = await all<{
+      total_rows: number;
+      non_positive_rows: number;
+      null_rows: number;
+      zero_or_neg_rows: number;
+    }>(
+      conn,
+      `SELECT
+         COUNT(*)::BIGINT AS total_rows,
+         COUNT(*) FILTER (WHERE TRY_CAST(${qW} AS DOUBLE) IS NULL OR TRY_CAST(${qW} AS DOUBLE) <= 0)::BIGINT AS non_positive_rows,
+         COUNT(*) FILTER (WHERE TRY_CAST(${qW} AS DOUBLE) IS NULL)::BIGINT AS null_rows,
+         COUNT(*) FILTER (WHERE TRY_CAST(${qW} AS DOUBLE) <= 0)::BIGINT AS zero_or_neg_rows
+       FROM _v2_cleaned
+       WHERE NOT __is_null_sentinel
+         AND NOT __is_zero_sentinel
+         AND ${valNonNullPred}`,
+    );
+    const wStats = wStatsRows[0];
+    const totalWRows = toInt(wStats?.total_rows);
+    const nonPosWRows = toInt(wStats?.non_positive_rows);
+    if (nonPosWRows > 0) {
+      const allNonPos = totalWRows > 0 && nonPosWRows >= totalWRows;
+      let samplePointers: SourceRowPointer[] | undefined;
+      const ptr = await sampleRowsFromCleaned(
+        `NOT __is_null_sentinel AND NOT __is_zero_sentinel AND ${valNonNullPred} AND (TRY_CAST(${qW} AS DOUBLE) IS NULL OR TRY_CAST(${qW} AS DOUBLE) <= 0)`,
+        {
+          label: `Rows with missing or non-positive ${wCol}`,
+          highlightColumns: [wCol, ...weightedValueCols.slice(0, 2)],
+          totalMatchingRows: nonPosWRows,
+        },
+      );
+      if (ptr) samplePointers = [ptr];
+      warnings.push({
+        code: "WEIGHT_COLUMN_NON_POSITIVE",
+        severity: allNonPos ? "error" : "warning",
+        message: `${nonPosWRows.toLocaleString()} row(s) have a blank or non-positive value in weight column "${wCol}" and will be ignored when computing weighted averages.`,
+        details: {
+          column: wCol,
+          weightedValueColumns: weightedValueCols,
+          nonPositiveRowCount: nonPosWRows,
+          nullRowCount: toInt(wStats?.null_rows),
+          zeroOrNegativeRowCount: toInt(wStats?.zero_or_neg_rows),
+          totalRowCount: totalWRows,
+        },
+        ...(samplePointers ? { samplePointers } : {}),
+      });
+    }
   }
 
   if (modeMismatchSuggested === "filtered_subjects_only") {
@@ -4434,8 +4818,14 @@ export async function computeV2ColumnStats(
       eventCount: ctx.stats.eventCount,
       replicateCount: ctx.stats.replicateCount,
       observationCount: ctx.stats.observationCount,
-      withinReplicateOp: ctx.config.withinReplicateOp,
+      withinReplicateOp:
+        (ctx.valueColumns[0]
+          ? ctx.columnCalculations[ctx.valueColumns[0]]?.withinReplicateOp
+          : undefined) ?? ctx.config.withinReplicateOp,
+      columnCalculations: ctx.columnCalculations,
       zeroPopulationMode: ctx.config.zeroPopulationMode,
+      weightColumn: ctx.weightColumn,
+      acrossReplicateWeighting: ctx.acrossReplicateWeighting,
     },
   };
 }

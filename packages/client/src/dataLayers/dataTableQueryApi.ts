@@ -1,6 +1,13 @@
 /* eslint-disable i18next/no-literal-string -- query URL serialization, not UI copy */
 
-import { SOURCE_ROW_COLUMN } from "@seasketch/data-tables";
+import {
+  AcrossReplicateWeighting,
+  getFilterableMeasurementColumns,
+  parseValueColumnCalculations,
+  ResolvedValueColumnCalculation,
+  resolveValueColumnCalculation,
+  SOURCE_ROW_COLUMN,
+} from "@seasketch/data-tables";
 import {
   expandTemporalClock,
   expandTemporalIso,
@@ -264,6 +271,25 @@ export function withinOpForColumn(
   return "sum";
 }
 
+export function resolveV2ColumnCalculation(
+  constraints: Pick<
+    DataTableVisualizationConstraints,
+    "columnCalculations" | "withinReplicateOp"
+  >,
+  column: string | undefined
+): ResolvedValueColumnCalculation {
+  const parsed = parseValueColumnCalculations(constraints.columnCalculations);
+  return resolveValueColumnCalculation(
+    {
+      columnCalculations: parsed,
+      withinReplicateOp: normalizeV2WithinReplicateOp(
+        constraints.withinReplicateOp
+      ),
+    },
+    column
+  );
+}
+
 /**
  * Query fields that turn on two-stage aggregation.
  * `replicateBy` lists only extra identifier columns. With none, the replicate
@@ -272,10 +298,20 @@ export function withinOpForColumn(
 export function replicateQueryFields(
   constraints: DataTableVisualizationConstraints,
   column: string | undefined
-): Pick<DataTableQuerySettings, "replicateBy" | "within"> {
+): Pick<
+  DataTableQuerySettings,
+  "replicateBy" | "within" | "weightColumn" | "acrossWeighting"
+> {
   if (isDataTableV2Metadata(constraints)) {
+    const calc = resolveV2ColumnCalculation(constraints, column);
     return {
-      within: normalizeV2WithinReplicateOp(constraints.withinReplicateOp),
+      within: calc.withinReplicateOp,
+      ...(calc.weightColumn
+        ? {
+            weightColumn: calc.weightColumn,
+            acrossWeighting: calc.acrossReplicateWeighting,
+          }
+        : {}),
     };
   }
   if (constraints.calculationMode !== "replicates") {
@@ -428,6 +464,10 @@ export interface DataTableQuerySettings {
   replicateBy?: string[];
   /** Within a replicate. */
   within?: WithinReplicateOp;
+  /** Optional v2 weight column for weighted within/across-replicate means. */
+  weightColumn?: string | null;
+  /** Optional v2 across-replicate weighting (`equal` or `weighted`). */
+  acrossWeighting?: AcrossReplicateWeighting;
   /** Survey filters. Sent as `q.*`. */
   filters?: DataTableFilter[];
   /** Subject and detail filters. Sent as `v.*`. */
@@ -546,6 +586,7 @@ export interface DataTableVisualizationConstraints {
   filterColumnLabels?: unknown;
   derivedProductVersion?: number | null;
   withinReplicateOp?: string | null;
+  columnCalculations?: unknown;
   calculationMode?: string | null;
   additionalReplicateIdentifiers?: (string | null)[] | null;
   replicateLabel?: string | null;
@@ -679,7 +720,7 @@ export function configuredDataTableVisualizationColumns(
 }
 
 /**
- * Columns that can be the map value — and therefore stay out of filters.
+ * Columns that can be the map value.
  * Uses the admin list when it is non-empty; otherwise every numeric column.
  */
 export function allowedDataTableVisualizationColumns(
@@ -688,6 +729,78 @@ export function allowedDataTableVisualizationColumns(
 ): string[] {
   const configured = configuredDataTableVisualizationColumns(constraints);
   return configured.length > 0 ? configured : numericColumns;
+}
+
+/**
+ * Measurement visualization columns (`withinReplicateOp === "mean"`) explicitly
+ * enabled with `allowAsFilter: true` when at least one other visualization
+ * column is configured. Treated as Subject Observation Detail (`v.*`) columns
+ * when used as filters while visualizing another column.
+ */
+export function filterableMeasurementColumns(
+  constraints?: DataTableVisualizationConstraints | null
+): string[] {
+  if (!constraints) return [];
+  const visualizationColumns = configuredDataTableVisualizationColumns(
+    constraints
+  );
+  if (visualizationColumns.length < 2) return [];
+  const parsed = parseValueColumnCalculations(constraints.columnCalculations);
+  const rawWithin =
+    typeof constraints.withinReplicateOp === "string"
+      ? constraints.withinReplicateOp.toLowerCase()
+      : "";
+  const withinReplicateOp =
+    rawWithin === "mean" ? "mean" : rawWithin === "sum" ? "sum" : undefined;
+  return getFilterableMeasurementColumns({
+    visualizationColumns,
+    columnCalculations: parsed,
+    withinReplicateOp,
+  });
+}
+
+export function isFilterableMeasurementColumn(
+  column: string,
+  constraints?: DataTableVisualizationConstraints | null
+): boolean {
+  if (!column || !constraints) return false;
+  return filterableMeasurementColumns(constraints).includes(column);
+}
+
+/**
+ * Visualization columns that cannot be used as filters while `activeColumn` is
+ * being visualized on the map:
+ * - Always excludes `activeColumn` itself (cannot filter the column currently
+ *   being visualized).
+ * - Excludes every other allowed visualization column EXCEPT Measurement
+ *   columns enabled with `allowAsFilter: true`.
+ */
+export function excludedVisualizationFilterColumns(
+  constraints: DataTableVisualizationConstraints | undefined,
+  numericColumns: string[],
+  activeColumn?: string | null
+): string[] {
+  const allowed = allowedDataTableVisualizationColumns(
+    constraints,
+    numericColumns
+  );
+  const filterable = new Set(filterableMeasurementColumns(constraints));
+  const excluded: string[] = [];
+  const seen = new Set<string>();
+  const add = (col?: string | null) => {
+    if (!col || seen.has(col)) return;
+    seen.add(col);
+    excluded.push(col);
+  };
+  for (const col of allowed) {
+    if (col === activeColumn || !filterable.has(col)) {
+      add(col);
+    }
+  }
+  if (activeColumn) {
+    add(activeColumn);
+  }
+  return excluded;
 }
 
 /** Normalize admin-required filter column names (drop empties, preserve order). */
@@ -817,6 +930,7 @@ export function dataTableFilterRole(
     (name): name is string => Boolean(name)
   );
   if (details.includes(column)) return "detail";
+  if (isFilterableMeasurementColumn(column, constraints)) return "detail";
   const values = (constraints.visualizationColumns || []).filter(
     (name): name is string => Boolean(name)
   );
@@ -861,8 +975,13 @@ export function partitionDataTableFilters(
   const excluded = excludedValueFilters(parseExcludedValues(constraints.excludedValues));
   const replicateMode = constraints.calculationMode === "replicates";
   const subject = constraints.subjectColumn || undefined;
-  const detailColumns = (constraints.observationDetailColumns || []).filter(
-    (name): name is string => Boolean(name)
+  const detailColumns = Array.from(
+    new Set([
+      ...(constraints.observationDetailColumns || []).filter(
+        (name): name is string => Boolean(name)
+      ),
+      ...filterableMeasurementColumns(constraints),
+    ])
   );
   const effortMarkers = (constraints.effortMarkerValues || []).filter(
     (value): value is string => Boolean(value)
@@ -1053,6 +1172,15 @@ export function buildDataTableV2QuerySearchParams(
 
   if (settings.within === "sum" || settings.within === "mean") {
     params.set("within", settings.within);
+  }
+  if (settings.weightColumn) {
+    params.set("weight", settings.weightColumn);
+    if (
+      settings.acrossWeighting === "equal" ||
+      settings.acrossWeighting === "weighted"
+    ) {
+      params.set("acrossWeighting", settings.acrossWeighting);
+    }
   }
 
   for (const filter of settings.filters ?? []) {
@@ -1481,6 +1609,12 @@ export function deriveDataTableCalculationAuditQuery(
     groupBy: joinColumn,
     replicateBy: statsQuery.replicateBy,
     within: statsQuery.within,
+    ...(statsQuery.weightColumn
+      ? {
+          weightColumn: statsQuery.weightColumn,
+          acrossWeighting: statsQuery.acrossWeighting,
+        }
+      : {}),
     filters: [
       ...(statsQuery.filters ?? []),
       { column: joinColumn, op: "eq", value: String(featureId) },
@@ -1598,6 +1732,12 @@ export function deriveDataTableV2CalculationRowsQuery(
     groupBy: joinColumn,
     column: statsQuery.column,
     within: statsQuery.within,
+    ...(statsQuery.weightColumn
+      ? {
+          weightColumn: statsQuery.weightColumn,
+          acrossWeighting: statsQuery.acrossWeighting,
+        }
+      : {}),
     filters: [
       ...(statsQuery.filters ?? []),
       { column: joinColumn, op: "eq", value: String(featureId) },

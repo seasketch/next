@@ -45,6 +45,56 @@ export function isWithinReplicateOp(
 }
 
 /**
+ * How contributing replicates are weighted when averaging across replicates
+ * (within a site/group or time-series bucket):
+ * - `"equal"` (default): every contributing replicate has weight `1`.
+ * - `"weighted"`: every contributing replicate is weighted by its weight from
+ *   `weightColumn` (total row weight for `withinReplicateOp === "mean"`, or
+ *   replicate effort/sample weight for `withinReplicateOp === "sum"`).
+ */
+export type AcrossReplicateWeighting = "equal" | "weighted";
+
+export const ACROSS_REPLICATE_WEIGHTINGS: readonly AcrossReplicateWeighting[] =
+  ["equal", "weighted"];
+
+export function isAcrossReplicateWeighting(
+  value: unknown
+): value is AcrossReplicateWeighting {
+  return value === "equal" || value === "weighted";
+}
+
+/**
+ * Per-value-column aggregation and optional weighting configuration:
+ * - `withinReplicateOp`: `"sum"` (Quantity — counts, biomass, cover) or
+ *   `"mean"` (Measurement — length, size, temperature).
+ * - `weightColumn`: optional numeric column used to weight rows (and pool
+ *   across replicates) when `withinReplicateOp === "mean"` (e.g. `fish_tl`
+ *   weighted by `count`). May reference another visualization column, just
+ *   never the value column itself.
+ * - `acrossReplicateWeighting`: optional override; when omitted, defaults to
+ *   `"weighted"` whenever `weightColumn` is set and `"equal"` otherwise.
+ * - `allowAsFilter`: when `true` on a Measurement column (`withinReplicateOp === "mean"`),
+ *   end users may also filter on this column while visualizing another value
+ *   column. Treated as a Subject Observation Detail (`v.*`) for zero-population
+ *   and query routing.
+ */
+export interface ValueColumnCalculation {
+  withinReplicateOp: WithinReplicateOp;
+  weightColumn?: string | null;
+  acrossReplicateWeighting?: AcrossReplicateWeighting;
+  allowAsFilter?: boolean;
+}
+
+export type ValueColumnCalculations = Record<string, ValueColumnCalculation>;
+
+export interface ResolvedValueColumnCalculation {
+  withinReplicateOp: WithinReplicateOp;
+  weightColumn: string | null;
+  acrossReplicateWeighting: AcrossReplicateWeighting;
+  allowAsFilter: boolean;
+}
+
+/**
  * How missing `(event, subject)` pairs are interpreted during v2 compilation:
  * - `"any_missing_subjects"`: sparse / presence-only table; every valid event with
  *   at least one non-null measurement or zero-sentinel counts all subjects (absent = `0`).
@@ -199,8 +249,24 @@ export interface DataTableV2Config {
   replicateLabel?: string;
   /** Free-text replicate unit label when `replicateLabel === "custom"` (max 40 chars). */
   replicateLabelCustom?: string | null;
-  /** How multiple rows inside one replicate are reduced before averaging across replicates. */
+  /**
+   * Per-column aggregation & weighting rules keyed by visualization column name.
+   * Supersedes the legacy single-table `withinReplicateOp` / `weightColumn` /
+   * `acrossReplicateWeighting` fields when present.
+   */
+  columnCalculations?: ValueColumnCalculations;
+  /** How multiple rows inside one replicate are reduced before averaging across replicates (default / primary column). */
   withinReplicateOp: WithinReplicateOp;
+  /**
+   * Legacy single-table weight column (retained for backwards compatibility with
+   * older configs/artifacts; new configs store per-column weights in `columnCalculations`).
+   */
+  weightColumn?: string | null;
+  /**
+   * Legacy single-table across-replicate weighting mode (retained for backwards
+   * compatibility; new configs derive across-replicate weighting per column).
+   */
+  acrossReplicateWeighting?: AcrossReplicateWeighting;
   /** How missing `(event, subject)` pairs are treated when building `surveyed.bin`. */
   zeroPopulationMode: ZeroPopulationMode;
   /** Rules classifying effort-marker (`"zero"`) and aborted-event (`"null"`) rows. */
@@ -346,6 +412,251 @@ export function parseSentinelRules(value: unknown): SentinelRule[] {
   return value.filter(isSentinelRule);
 }
 
+export function isValueColumnCalculation(
+  value: unknown
+): value is ValueColumnCalculation {
+  if (!isPlainRecord(value)) return false;
+  if (!isWithinReplicateOp(value.withinReplicateOp)) return false;
+  if (
+    "weightColumn" in value &&
+    value.weightColumn !== undefined &&
+    value.weightColumn !== null &&
+    (typeof value.weightColumn !== "string" ||
+      value.weightColumn.trim().length === 0)
+  ) {
+    return false;
+  }
+  if (
+    "acrossReplicateWeighting" in value &&
+    value.acrossReplicateWeighting !== undefined &&
+    !isAcrossReplicateWeighting(value.acrossReplicateWeighting)
+  ) {
+    return false;
+  }
+  if (
+    "allowAsFilter" in value &&
+    value.allowAsFilter !== undefined &&
+    typeof value.allowAsFilter !== "boolean"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function isValueColumnCalculations(
+  value: unknown
+): value is ValueColumnCalculations {
+  if (!isPlainRecord(value)) return false;
+  for (const [key, entry] of Object.entries(value)) {
+    if (key.trim().length === 0) return false;
+    if (!isValueColumnCalculation(entry)) return false;
+    if (
+      typeof entry.weightColumn === "string" &&
+      entry.weightColumn.trim() === key
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Defensively parse untrusted JSON (e.g. GraphQL `JSON` or `column-stats.json`)
+ * into a clean `ValueColumnCalculations` map, dropping malformed entries and
+ * self-referencing weight columns.
+ */
+export function parseValueColumnCalculations(
+  value: unknown
+): ValueColumnCalculations {
+  if (!isPlainRecord(value)) return {};
+  const out: ValueColumnCalculations = {};
+  for (const [rawKey, rawEntry] of Object.entries(value)) {
+    const key = rawKey.trim();
+    if (!key || !isPlainRecord(rawEntry)) continue;
+    const opRaw =
+      typeof rawEntry.withinReplicateOp === "string"
+        ? rawEntry.withinReplicateOp.toLowerCase()
+        : null;
+    const withinReplicateOp: WithinReplicateOp =
+      opRaw === "mean" ? "mean" : opRaw === "sum" ? "sum" : "sum";
+    const weightRaw =
+      typeof rawEntry.weightColumn === "string"
+        ? rawEntry.weightColumn.trim()
+        : "";
+    const weightColumn = weightRaw && weightRaw !== key ? weightRaw : null;
+    const acrossRaw =
+      typeof rawEntry.acrossReplicateWeighting === "string"
+        ? rawEntry.acrossReplicateWeighting.toLowerCase()
+        : null;
+    const acrossReplicateWeighting: AcrossReplicateWeighting = !weightColumn
+      ? "equal"
+      : acrossRaw === "equal"
+        ? "equal"
+        : "weighted";
+    const allowAsFilter =
+      withinReplicateOp === "mean" && rawEntry.allowAsFilter === true;
+    out[key] = {
+      withinReplicateOp,
+      ...(weightColumn
+        ? { weightColumn, acrossReplicateWeighting }
+        : {}),
+      ...(allowAsFilter ? { allowAsFilter: true } : {}),
+    };
+  }
+  return out;
+}
+
+export interface ColumnCalculationSource {
+  columnCalculations?: ValueColumnCalculations | null;
+  withinReplicateOp?: WithinReplicateOp | null;
+  weightColumn?: string | null;
+  acrossReplicateWeighting?: AcrossReplicateWeighting | null;
+}
+
+/**
+ * Resolve the effective `(withinReplicateOp, weightColumn, acrossReplicateWeighting)`
+ * for a specific value column. Looks up `columnCalculations[column]` first,
+ * falling back to legacy single-table fields when absent.
+ *
+ * When a `weightColumn` is set and `acrossReplicateWeighting` is omitted,
+ * across-replicate weighting defaults to `"weighted"` (pooling counted
+ * individuals or weighting replicates by effort).
+ */
+export function resolveValueColumnCalculation(
+  source: ColumnCalculationSource | null | undefined,
+  column: string | null | undefined
+): ResolvedValueColumnCalculation {
+  const col = typeof column === "string" ? column.trim() : "";
+  const map = source?.columnCalculations ?? undefined;
+  const entry = col && map && isPlainRecord(map) ? map[col] : undefined;
+
+  if (entry && isValueColumnCalculation(entry)) {
+    const withinReplicateOp = entry.withinReplicateOp;
+    const weightRaw =
+      typeof entry.weightColumn === "string" ? entry.weightColumn.trim() : "";
+    const weightColumn = weightRaw && weightRaw !== col ? weightRaw : null;
+    const acrossReplicateWeighting: AcrossReplicateWeighting = !weightColumn
+      ? "equal"
+      : withinReplicateOp === "sum"
+        ? "weighted"
+        : entry.acrossReplicateWeighting === "equal"
+          ? "equal"
+          : "weighted";
+    const allowAsFilter =
+      withinReplicateOp === "mean" && entry.allowAsFilter === true;
+    return {
+      withinReplicateOp,
+      weightColumn,
+      acrossReplicateWeighting,
+      allowAsFilter,
+    };
+  }
+
+  const fallbackOp: WithinReplicateOp = isWithinReplicateOp(
+    source?.withinReplicateOp
+  )
+    ? source!.withinReplicateOp
+    : "sum";
+  const fallbackWeightRaw =
+    typeof source?.weightColumn === "string" ? source.weightColumn.trim() : "";
+  const fallbackWeight =
+    fallbackWeightRaw && fallbackWeightRaw !== col ? fallbackWeightRaw : null;
+  const fallbackAcross: AcrossReplicateWeighting = !fallbackWeight
+    ? "equal"
+    : fallbackOp === "sum"
+      ? "weighted"
+      : source?.acrossReplicateWeighting === "equal"
+        ? "equal"
+        : "weighted";
+  return {
+    withinReplicateOp: fallbackOp,
+    weightColumn: fallbackWeight,
+    acrossReplicateWeighting: fallbackAcross,
+    allowAsFilter: false,
+  };
+}
+
+/**
+ * Return visualization columns configured as Measurement (`withinReplicateOp === "mean"`)
+ * with `allowAsFilter: true`, provided at least one other visualization column exists.
+ */
+export function getFilterableMeasurementColumns(
+  source: ColumnCalculationSource & { visualizationColumns?: string[] }
+): string[] {
+  const cols = Array.isArray(source.visualizationColumns)
+    ? source.visualizationColumns
+    : [];
+  if (cols.length < 2) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const col of cols) {
+    if (!col || seen.has(col)) continue;
+    const resolved = resolveValueColumnCalculation(source, col);
+    if (resolved.withinReplicateOp === "mean" && resolved.allowAsFilter) {
+      seen.add(col);
+      out.push(col);
+    }
+  }
+  return out;
+}
+
+/**
+ * Return every deduplicated weight column referenced by any visualization
+ * column (or legacy table-level `weightColumn`).
+ */
+export function getAllWeightColumns(
+  source: ColumnCalculationSource & { visualizationColumns?: string[] }
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const cols = Array.isArray(source.visualizationColumns)
+    ? source.visualizationColumns
+    : [];
+  for (const col of cols) {
+    const resolved = resolveValueColumnCalculation(source, col);
+    if (resolved.weightColumn && !seen.has(resolved.weightColumn)) {
+      seen.add(resolved.weightColumn);
+      out.push(resolved.weightColumn);
+    }
+  }
+  if (cols.length === 0 && typeof source.weightColumn === "string") {
+    const trimmed = source.weightColumn.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+export function hasAnySumValueColumn(
+  source: ColumnCalculationSource & { visualizationColumns?: string[] }
+): boolean {
+  const cols = Array.isArray(source.visualizationColumns)
+    ? source.visualizationColumns
+    : [];
+  if (cols.length === 0) {
+    return resolveValueColumnCalculation(source, null).withinReplicateOp === "sum";
+  }
+  return cols.some(
+    (col) => resolveValueColumnCalculation(source, col).withinReplicateOp === "sum"
+  );
+}
+
+export function hasAnyMeanValueColumn(
+  source: ColumnCalculationSource & { visualizationColumns?: string[] }
+): boolean {
+  const cols = Array.isArray(source.visualizationColumns)
+    ? source.visualizationColumns
+    : [];
+  if (cols.length === 0) {
+    return resolveValueColumnCalculation(source, null).withinReplicateOp === "mean";
+  }
+  return cols.some(
+    (col) => resolveValueColumnCalculation(source, col).withinReplicateOp === "mean"
+  );
+}
+
 export function isDataTableV2Config(
   value: unknown
 ): value is DataTableV2Config {
@@ -370,6 +681,28 @@ export function isDataTableV2Config(
   if (!isStringArray(value.observationDetailColumns)) return false;
   if (!isStringArray(value.additionalReplicateIdentifiers)) return false;
   if (!isWithinReplicateOp(value.withinReplicateOp)) return false;
+  if (
+    "columnCalculations" in value &&
+    value.columnCalculations !== undefined &&
+    !isValueColumnCalculations(value.columnCalculations)
+  ) {
+    return false;
+  }
+  if (
+    "weightColumn" in value &&
+    value.weightColumn !== undefined &&
+    value.weightColumn !== null &&
+    (typeof value.weightColumn !== "string" || value.weightColumn.length === 0)
+  ) {
+    return false;
+  }
+  if (
+    "acrossReplicateWeighting" in value &&
+    value.acrossReplicateWeighting !== undefined &&
+    !isAcrossReplicateWeighting(value.acrossReplicateWeighting)
+  ) {
+    return false;
+  }
   if (!isZeroPopulationMode(value.zeroPopulationMode)) return false;
   if (
     !Array.isArray(value.sentinelRules) ||

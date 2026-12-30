@@ -483,6 +483,10 @@ export default function SpeciesChecklistPanel({
                         {row.span || row.fileSpan ? (
                           <GeographicRangeBar
                             studySpan={studySpan}
+                            sites={siteMatrix.sites}
+                            occupancyKeys={coverage.siteOccupancyKeys}
+                            surveyedOccupancy={row.surveyedOccupancy}
+                            observedOccupancy={row.observedOccupancy}
                             surveyedSpan={row.fileSpan}
                             observedSpan={row.span}
                             orientation={siteMatrix.orientation}
@@ -626,7 +630,7 @@ export default function SpeciesChecklistPanel({
             {t("All sites with a value")}
           </span>
         )}
-        {showRange && t("Ranges connect outermost mapped sites only.")}
+        {showRange && t("Gaps mark mapped sites where the taxon was not recorded.")}
         {(sort !== "sites" || ascending) && (
           <button
             type="button"

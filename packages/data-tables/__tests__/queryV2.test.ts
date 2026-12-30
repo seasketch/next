@@ -99,6 +99,22 @@ describe("v2 query wire contract", () => {
       () => parseV2QueryParams("groupBy=site&limit=-5"),
       V2QueryParseError
     );
+    assert.throws(
+      () => parseV2QueryParams("groupBy=site&acrossWeighting=pooled"),
+      V2QueryParseError
+    );
+  });
+
+  it("parses and round-trips weight and acrossWeighting parameters", () => {
+    const parsed = parseV2QueryParams(
+      "groupBy=site&column=size&within=mean&weight=count&acrossWeighting=weighted"
+    );
+    assert.equal(parsed.weightColumn, "count");
+    assert.equal(parsed.acrossWeighting, "weighted");
+    const serialized = serializeV2QueryParams(parsed);
+    assert.equal(serialized.get("weight"), "count");
+    assert.equal(serialized.get("acrossWeighting"), "weighted");
+    assert.deepEqual(parseV2QueryParams(serialized), parsed);
   });
 
   it("builds canonical revisioned v2 URLs", () => {

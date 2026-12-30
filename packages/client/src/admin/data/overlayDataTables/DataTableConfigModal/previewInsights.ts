@@ -46,6 +46,8 @@ export function tabForWarningCode(code: string): ConfigTab | null {
       return "sampling";
     case "ZERO_POPULATION_MODE_MISMATCH":
     case "UNIFORM_SUBJECT_CHECKLIST":
+    case "WEIGHT_COLUMN_NON_POSITIVE":
+    case "WEIGHT_COLUMN_NON_NUMERIC":
       return "sampling";
     case "UNCONFIGURED_SENTINEL_CANDIDATES":
       return "cleaning";

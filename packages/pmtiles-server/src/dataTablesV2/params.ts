@@ -80,6 +80,10 @@ export interface ParsedV2RequestParams {
   query: ParsedV2Query;
   /** Whether the request explicitly provided `within=...` (vs. using the parser default). */
   withinExplicit: boolean;
+  /** Whether the request explicitly provided `weight=...` (including empty `?weight=` to disable). */
+  weightExplicit: boolean;
+  /** Whether the request explicitly provided `acrossWeighting=...`. */
+  acrossWeightingExplicit: boolean;
   /** Include hidden `_when_start` / `_when_end` in raw rows (debug/QA option). */
   includeWhen: boolean;
   nocache: boolean;
@@ -111,6 +115,10 @@ export function parseV2RequestParams(
 
   const withinRaw = search.get("within");
   const withinExplicit = withinRaw !== null && withinRaw !== "";
+  const weightExplicit = search.has("weight");
+  const acrossWeightingRaw = search.get("acrossWeighting");
+  const acrossWeightingExplicit =
+    acrossWeightingRaw !== null && acrossWeightingRaw !== "";
   const includeWhen =
     search.get("includeWhen") === "1" || search.get("includeWhen") === "true";
   const nocache = v2NocacheRequested(search);
@@ -120,6 +128,8 @@ export function parseV2RequestParams(
   return {
     query,
     withinExplicit,
+    weightExplicit,
+    acrossWeightingExplicit,
     includeWhen,
     nocache,
     canonicalQuery: canonical,

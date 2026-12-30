@@ -1,12 +1,16 @@
 import {
   DataTableV2Config,
   ExclusionRule,
+  getFilterableMeasurementColumns,
   isExclusionRule,
   isSentinelRule,
   parseExclusionRules,
   parseSentinelRules,
+  parseValueColumnCalculations,
+  resolveValueColumnCalculation,
   SentinelRule,
   translateV1ToV2Config,
+  ValueColumnCalculations,
   WithinReplicateOp,
   ZeroPopulationMode,
 } from "@seasketch/data-tables";
@@ -42,6 +46,7 @@ export interface DataTableV2Draft {
   replicateLabel: string;
   replicateLabelCustom: string;
   withinReplicateOp: WithinReplicateOp;
+  columnCalculations: ValueColumnCalculations;
   zeroPopulationMode: ZeroPopulationMode;
   sentinelRules: SentinelRule[];
   exclusionRules: ExclusionRule[];
@@ -69,6 +74,52 @@ function normalizeZeroPopulationMode(value: unknown): ZeroPopulationMode {
     if (lower === "any_missing_subjects") return "any_missing_subjects";
   }
   return "any_missing_subjects";
+}
+
+function cleanColumnCalculations(
+  visualizationColumns: string[],
+  raw: ValueColumnCalculations | undefined,
+  fallbackOp: WithinReplicateOp,
+  excluded: {
+    subjectColumn: string | null;
+    joinColumn?: string | null;
+  }
+): ValueColumnCalculations {
+  const out: ValueColumnCalculations = {};
+  for (const col of visualizationColumns) {
+    const existing = raw?.[col];
+    const withinReplicateOp: WithinReplicateOp = existing
+      ? normalizeWithinOp(existing.withinReplicateOp)
+      : fallbackOp;
+    const rawWeight =
+      typeof existing?.weightColumn === "string"
+        ? existing.weightColumn.trim()
+        : "";
+    const validWeight =
+      withinReplicateOp === "mean" &&
+      rawWeight &&
+      rawWeight !== col &&
+      rawWeight !== excluded.subjectColumn &&
+      (!excluded.joinColumn || rawWeight !== excluded.joinColumn)
+        ? rawWeight
+        : null;
+    const allowAsFilter =
+      withinReplicateOp === "mean" && existing?.allowAsFilter === true;
+    out[col] = {
+      withinReplicateOp,
+      ...(validWeight
+        ? {
+            weightColumn: validWeight,
+            acrossReplicateWeighting:
+              existing?.acrossReplicateWeighting === "equal"
+                ? "equal"
+                : "weighted",
+          }
+        : {}),
+      ...(allowAsFilter ? { allowAsFilter: true } : {}),
+    };
+  }
+  return out;
 }
 
 function cleanStringArray(values: unknown): string[] {
@@ -149,6 +200,15 @@ export function initDraftFromTable(
       replicateLabel: translated.replicateLabel || "replicate",
       replicateLabelCustom: translated.replicateLabelCustom || "",
       withinReplicateOp: translated.withinReplicateOp,
+      columnCalculations: cleanColumnCalculations(
+        translated.visualizationColumns,
+        translated.columnCalculations,
+        translated.withinReplicateOp,
+        {
+          subjectColumn: translated.subjectColumn,
+          joinColumn: table.joinColumn,
+        }
+      ),
       zeroPopulationMode: translated.zeroPopulationMode,
       sentinelRules: translated.sentinelRules,
       exclusionRules: translated.exclusionRules,
@@ -176,21 +236,38 @@ export function initDraftFromTable(
     }
   }
 
+  const subjectCol =
+    typeof table.subjectColumn === "string" && table.subjectColumn.trim()
+      ? table.subjectColumn.trim()
+      : null;
+  const fallbackWithinOp = normalizeWithinOp(table.withinReplicateOp);
+  const parsedCalcs = parseValueColumnCalculations(table.columnCalculations);
+  const cleanedCalcs = cleanColumnCalculations(
+    visCols,
+    parsedCalcs,
+    fallbackWithinOp,
+    {
+      subjectColumn: subjectCol,
+      joinColumn: table.joinColumn,
+    }
+  );
+  const primaryOp =
+    (visCols[0] ? cleanedCalcs[visCols[0]]?.withinReplicateOp : undefined) ??
+    fallbackWithinOp;
+
   return {
     name: table.name,
     description: table.description || "",
     visualizationColumns: visCols,
-    subjectColumn:
-      typeof table.subjectColumn === "string" && table.subjectColumn.trim()
-        ? table.subjectColumn.trim()
-        : null,
+    subjectColumn: subjectCol,
     observationDetailColumns: cleanStringArray(table.observationDetailColumns),
     additionalReplicateIdentifiers: cleanStringArray(
       table.additionalReplicateIdentifiers
     ),
     replicateLabel: table.replicateLabel || "replicate",
     replicateLabelCustom: table.replicateLabelCustom || "",
-    withinReplicateOp: normalizeWithinOp(table.withinReplicateOp),
+    withinReplicateOp: primaryOp,
+    columnCalculations: cleanedCalcs,
     zeroPopulationMode: normalizeZeroPopulationMode(table.zeroPopulationMode),
     sentinelRules: parseSentinelRules(table.sentinelRules),
     exclusionRules: parseExclusionRules(table.exclusionRules),
@@ -224,6 +301,32 @@ export function extractPendingDraftFromJob(
     return null;
   }
   const p = pending as Record<string, unknown>;
+  const visCols = Array.isArray(p.visualizationColumns)
+    ? cleanStringArray(p.visualizationColumns)
+    : fallbackDraft.visualizationColumns;
+  const subjectCol =
+    typeof p.subjectColumn === "string" && p.subjectColumn.trim()
+      ? p.subjectColumn.trim()
+      : p.subjectColumn === null
+        ? null
+        : fallbackDraft.subjectColumn;
+  const fallbackWithinOp =
+    p.withinReplicateOp !== undefined
+      ? normalizeWithinOp(p.withinReplicateOp)
+      : fallbackDraft.withinReplicateOp;
+  const parsedPendingCalcs =
+    p.columnCalculations !== undefined
+      ? parseValueColumnCalculations(p.columnCalculations)
+      : fallbackDraft.columnCalculations;
+  const cleanedPendingCalcs = cleanColumnCalculations(
+    visCols,
+    parsedPendingCalcs,
+    fallbackWithinOp,
+    { subjectColumn: subjectCol }
+  );
+  const primaryOp =
+    (visCols[0] ? cleanedPendingCalcs[visCols[0]]?.withinReplicateOp : undefined) ??
+    fallbackWithinOp;
   return {
     name:
       typeof p.name === "string" && p.name.trim()
@@ -235,15 +338,8 @@ export function extractPendingDraftFromJob(
         : p.description === null
           ? ""
           : fallbackDraft.description,
-    visualizationColumns: Array.isArray(p.visualizationColumns)
-      ? cleanStringArray(p.visualizationColumns)
-      : fallbackDraft.visualizationColumns,
-    subjectColumn:
-      typeof p.subjectColumn === "string" && p.subjectColumn.trim()
-        ? p.subjectColumn.trim()
-        : p.subjectColumn === null
-          ? null
-          : fallbackDraft.subjectColumn,
+    visualizationColumns: visCols,
+    subjectColumn: subjectCol,
     observationDetailColumns: Array.isArray(p.observationDetailColumns)
       ? cleanStringArray(p.observationDetailColumns)
       : fallbackDraft.observationDetailColumns,
@@ -262,10 +358,8 @@ export function extractPendingDraftFromJob(
         : p.replicateLabelCustom === null
           ? ""
           : fallbackDraft.replicateLabelCustom,
-    withinReplicateOp:
-      p.withinReplicateOp !== undefined
-        ? normalizeWithinOp(p.withinReplicateOp)
-        : fallbackDraft.withinReplicateOp,
+    withinReplicateOp: primaryOp,
+    columnCalculations: cleanedPendingCalcs,
     zeroPopulationMode:
       p.zeroPopulationMode !== undefined
         ? normalizeZeroPopulationMode(p.zeroPopulationMode)
@@ -373,14 +467,43 @@ export function draftToPreviewConfig(
   draft: DataTableV2Draft,
   table: Pick<OverlayDataTableDetailsFragment, "joinColumn" | "overlayJoinColumn">
 ): DataTableV2Config {
+  const cleanedCalcs = cleanColumnCalculations(
+    draft.visualizationColumns,
+    draft.columnCalculations,
+    draft.withinReplicateOp,
+    {
+      joinColumn: table.joinColumn,
+      subjectColumn: draft.subjectColumn,
+    }
+  );
+  const primaryCol = draft.visualizationColumns[0];
+  const primaryResolved = resolveValueColumnCalculation(
+    {
+      columnCalculations: cleanedCalcs,
+      withinReplicateOp: draft.withinReplicateOp,
+    },
+    primaryCol
+  );
+  const visSet = new Set(draft.visualizationColumns);
+  const observationDetailColumns = draft.observationDetailColumns.filter(
+    (col) => !visSet.has(col)
+  );
+  const additionalReplicateIdentifiers =
+    draft.additionalReplicateIdentifiers.filter((col) => !visSet.has(col));
+  const previewCalcs: ValueColumnCalculations = {};
+  for (const [col, calc] of Object.entries(cleanedCalcs)) {
+    const { allowAsFilter: _ignore, ...rest } = calc;
+    previewCalcs[col] = rest;
+  }
   return {
     joinColumn: table.joinColumn,
     overlayJoinColumn: table.overlayJoinColumn,
     visualizationColumns: draft.visualizationColumns,
     subjectColumn: draft.subjectColumn,
-    observationDetailColumns: draft.observationDetailColumns,
-    additionalReplicateIdentifiers: draft.additionalReplicateIdentifiers,
-    withinReplicateOp: draft.withinReplicateOp,
+    observationDetailColumns,
+    additionalReplicateIdentifiers,
+    withinReplicateOp: primaryResolved.withinReplicateOp,
+    columnCalculations: previewCalcs,
     zeroPopulationMode: draft.zeroPopulationMode,
     sentinelRules: draft.sentinelRules
       .filter(isSentinelRule)
@@ -405,23 +528,60 @@ export function draftToSaveInput(
       cleanedLabels[col] = trimmed;
     }
   }
+  const cleanedCalcs = cleanColumnCalculations(
+    draft.visualizationColumns,
+    draft.columnCalculations,
+    draft.withinReplicateOp,
+    {
+      subjectColumn: draft.subjectColumn,
+    }
+  );
+  const primaryCol = draft.visualizationColumns[0];
+  const primaryResolved = resolveValueColumnCalculation(
+    {
+      columnCalculations: cleanedCalcs,
+      withinReplicateOp: draft.withinReplicateOp,
+    },
+    primaryCol
+  );
+  const visSet = new Set(draft.visualizationColumns);
+  const filterableVizSet = new Set(
+    getFilterableMeasurementColumns({
+      visualizationColumns: draft.visualizationColumns,
+      columnCalculations: cleanedCalcs,
+      withinReplicateOp: draft.withinReplicateOp,
+    })
+  );
+  const observationDetailColumns = draft.observationDetailColumns.filter(
+    (col) => !visSet.has(col)
+  );
+  const additionalReplicateIdentifiers =
+    draft.additionalReplicateIdentifiers.filter((col) => !visSet.has(col));
+  const hiddenFilterColumns = draft.hiddenFilterColumns.filter(
+    (col) => !visSet.has(col) || filterableVizSet.has(col)
+  );
+  const hiddenSet = new Set(hiddenFilterColumns);
+  const requiredFilterColumns = draft.requiredFilterColumns.filter(
+    (col) => (!visSet.has(col) || filterableVizSet.has(col)) && !hiddenSet.has(col)
+  );
   return {
     tableId,
     name: draft.name.trim(),
     description: draft.description.trim() || null,
     visualizationColumns: draft.visualizationColumns,
     subjectColumn: draft.subjectColumn || null,
-    observationDetailColumns: draft.observationDetailColumns,
-    additionalReplicateIdentifiers: draft.additionalReplicateIdentifiers,
+    observationDetailColumns,
+    additionalReplicateIdentifiers,
     replicateLabel: draft.replicateLabel || "replicate",
     replicateLabelCustom:
       draft.replicateLabel === "custom" && draft.replicateLabelCustom.trim()
         ? draft.replicateLabelCustom.trim()
         : null,
     withinReplicateOp:
-      draft.withinReplicateOp === "mean"
+      primaryResolved.withinReplicateOp === "mean"
         ? OverlayDataTableWithinReplicateOp.Mean
         : OverlayDataTableWithinReplicateOp.Sum,
+    columnCalculations: cleanedCalcs,
     zeroPopulationMode:
       draft.zeroPopulationMode === "filtered_subjects_only"
         ? OverlayDataTableZeroPopulationMode.FilteredSubjectsOnly
@@ -430,8 +590,8 @@ export function draftToSaveInput(
     exclusionRules: draft.exclusionRules,
     nodataValues: draft.nodataValues,
     temporal: draft.temporal,
-    hiddenFilterColumns: draft.hiddenFilterColumns,
-    requiredFilterColumns: draft.requiredFilterColumns,
+    hiddenFilterColumns,
+    requiredFilterColumns,
     filterColumnLabels: cleanedLabels,
     organism: draft.organism ?? null,
   };
@@ -467,8 +627,17 @@ export function draftComparisonKey(draft: DataTableV2Draft): string {
   for (const key of Object.keys(rawLabels).sort()) {
     sortedLabels[key] = rawLabels[key];
   }
+  const rawCalcs =
+    input.columnCalculations && typeof input.columnCalculations === "object"
+      ? (input.columnCalculations as Record<string, unknown>)
+      : {};
+  const sortedCalcs: Record<string, unknown> = {};
+  for (const key of Object.keys(rawCalcs).sort()) {
+    sortedCalcs[key] = rawCalcs[key];
+  }
   return JSON.stringify({
     ...input,
+    columnCalculations: sortedCalcs,
     filterColumnLabels: sortedLabels,
     temporal: normalizeTemporalForComparison(draft.temporal),
   });

@@ -1,6 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { TableIcon } from "@radix-ui/react-icons";
-import { ReplicateSpotCheck, WithinReplicateOp } from "@seasketch/data-tables";
+import {
+  ReplicateSpotCheck,
+  resolveValueColumnCalculation,
+  ValueColumnCalculations,
+  WithinReplicateOp,
+} from "@seasketch/data-tables";
 import { capitalizeUnit } from "../draftState";
 import {
   tableCellClassName,
@@ -19,6 +24,9 @@ export default function SamplingUnitExamples({
   examples,
   unit,
   selectedOp,
+  visualizationColumns,
+  columnCalculations,
+  weightColumn,
   subjectColumn,
   onInspectExample,
   maxHeightClassName,
@@ -27,6 +35,10 @@ export default function SamplingUnitExamples({
   examples: ReplicateSpotCheck[];
   unit: string;
   selectedOp: WithinReplicateOp;
+  visualizationColumns?: string[];
+  columnCalculations?: ValueColumnCalculations;
+  /** Optional weight column when weighted mean is active (single-column fallback). */
+  weightColumn?: string | null;
   /** Column name shown when each example is one subject on one sampling unit. */
   subjectColumn?: string | null;
   onInspectExample?: (example: ReplicateSpotCheck, index: number) => void;
@@ -39,6 +51,28 @@ export default function SamplingUnitExamples({
   if (examples.length === 0) return null;
 
   const identifierColumns = Object.keys(examples[0].replicateIdentifiers);
+  const multiCols = (visualizationColumns ?? []).filter((col) =>
+    examples.some((ex) => ex.perColumn && ex.perColumn[col])
+  );
+  const showMultiColumn =
+    (visualizationColumns?.length ?? 0) > 1 && multiCols.length > 1;
+
+  const primaryCol = visualizationColumns?.[0];
+  const primaryResolved = resolveValueColumnCalculation(
+    { columnCalculations, withinReplicateOp: selectedOp },
+    primaryCol
+  );
+  const effectiveOp = primaryResolved.withinReplicateOp;
+  const activeWeightColumn =
+    primaryResolved.weightColumn ||
+    weightColumn ||
+    examples.find((ex) => ex.weightColumn)?.weightColumn ||
+    null;
+  const showWeightedMean =
+    !showMultiColumn &&
+    effectiveOp === "mean" &&
+    Boolean(activeWeightColumn) &&
+    examples.some((ex) => ex.withinWeightedMean != null);
   const usedClassName = "font-semibold text-gray-900";
   const unusedClassName = "text-gray-500";
   const hasInspectableRows = Boolean(
@@ -68,7 +102,9 @@ export default function SamplingUnitExamples({
         >
           <tr>
             <th className={tableHeaderCellClassName}>{t("Site")}</th>
-            <th className={tableHeaderCellClassName}>{t("Observation period")}</th>
+            <th className={tableHeaderCellClassName}>
+              {t("Observation period")}
+            </th>
             {identifierColumns.length === 0 ? (
               <th className={tableHeaderCellClassName}>
                 {capitalizeUnit(unit)}
@@ -89,16 +125,55 @@ export default function SamplingUnitExamples({
               </th>
             ) : null}
             <th className={`${tableHeaderCellClassName} text-right`}>
-              {t("Rows above zero")}
+              {t("Rows")}
             </th>
-            <th className={`${tableHeaderCellClassName} text-right`}>
-              {selectedOp === "sum"
-                ? t("Added together (in use)")
-                : t("Added together")}
-            </th>
-            <th className={`${tableHeaderCellClassName} text-right`}>
-              {selectedOp === "mean" ? t("Averaged (in use)") : t("Averaged")}
-            </th>
+            {showMultiColumn ? (
+              multiCols.map((col) => {
+                const resolved = resolveValueColumnCalculation(
+                  { columnCalculations, withinReplicateOp: selectedOp },
+                  col
+                );
+                const subLabel =
+                  resolved.withinReplicateOp === "mean"
+                    ? resolved.weightColumn
+                      ? t("Mean · wt {{weight}}", {
+                          weight: resolved.weightColumn,
+                        })
+                      : t("Mean")
+                    : t("Sum");
+                return (
+                  <th
+                    key={col}
+                    className={`${tableHeaderCellClassName} text-right`}
+                  >
+                    <div className="font-mono text-gray-900">{col}</div>
+                    <div className="text-[11px] font-normal text-gray-500">
+                      {subLabel}
+                    </div>
+                  </th>
+                );
+              })
+            ) : (
+              <>
+                <th className={`${tableHeaderCellClassName} text-right`}>
+                  {effectiveOp === "sum"
+                    ? t("Added together (in use)")
+                    : t("Added together")}
+                </th>
+                <th className={`${tableHeaderCellClassName} text-right`}>
+                  {effectiveOp === "mean" && !showWeightedMean
+                    ? t("Averaged (in use)")
+                    : t("Averaged")}
+                </th>
+                {showWeightedMean && activeWeightColumn && (
+                  <th className={`${tableHeaderCellClassName} text-right`}>
+                    {t("Weighted by {{column}} (in use)", {
+                      column: activeWeightColumn,
+                    })}
+                  </th>
+                )}
+              </>
+            )}
             {hasInspectableRows && (
               <th
                 className={`${tableHeaderCellClassName} sticky right-0 ${
@@ -161,20 +236,76 @@ export default function SamplingUnitExamples({
                 >
                   {formatCount(example.observationCount)}
                 </td>
-                <td
-                  className={`${tableCellClassName} text-right tabular-nums ${
-                    selectedOp === "sum" ? usedClassName : unusedClassName
-                  }`}
-                >
-                  {formatMeasurement(example.withinSum)}
-                </td>
-                <td
-                  className={`${tableCellClassName} text-right tabular-nums ${
-                    selectedOp === "mean" ? usedClassName : unusedClassName
-                  }`}
-                >
-                  {formatMeasurement(example.withinMean)}
-                </td>
+                {showMultiColumn ? (
+                  multiCols.map((col) => {
+                    const colResult = example.perColumn?.[col];
+                    const resolved = resolveValueColumnCalculation(
+                      { columnCalculations, withinReplicateOp: selectedOp },
+                      col
+                    );
+                    const isWeighted =
+                      resolved.withinReplicateOp === "mean" &&
+                      Boolean(resolved.weightColumn) &&
+                      colResult?.withinWeightedMean != null;
+                    const displayedVal = !colResult
+                      ? null
+                      : resolved.withinReplicateOp === "sum"
+                        ? colResult.withinSum
+                        : isWeighted
+                          ? colResult.withinWeightedMean
+                          : colResult.withinMean;
+                    return (
+                      <td
+                        key={col}
+                        className={`${tableCellClassName} text-right tabular-nums ${usedClassName}`}
+                      >
+                        <div>{formatMeasurement(displayedVal)}</div>
+                        {isWeighted && colResult?.withinWeightSum != null && (
+                          <div className="text-[11px] font-normal text-gray-500">
+                            {t("total {{w}}", {
+                              w: formatCount(colResult.withinWeightSum),
+                            })}
+                          </div>
+                        )}
+                      </td>
+                    );
+                  })
+                ) : (
+                  <>
+                    <td
+                      className={`${tableCellClassName} text-right tabular-nums ${
+                        effectiveOp === "sum" ? usedClassName : unusedClassName
+                      }`}
+                    >
+                      {formatMeasurement(example.withinSum)}
+                    </td>
+                    <td
+                      className={`${tableCellClassName} text-right tabular-nums ${
+                        effectiveOp === "mean" && !showWeightedMean
+                          ? usedClassName
+                          : unusedClassName
+                      }`}
+                    >
+                      {formatMeasurement(example.withinMean)}
+                    </td>
+                    {showWeightedMean && (
+                      <td
+                        className={`${tableCellClassName} text-right tabular-nums ${usedClassName}`}
+                      >
+                        <div>
+                          {formatMeasurement(example.withinWeightedMean)}
+                        </div>
+                        {example.withinWeightSum != null && (
+                          <div className="text-[11px] font-normal text-gray-500">
+                            {t("total {{w}}", {
+                              w: formatCount(example.withinWeightSum),
+                            })}
+                          </div>
+                        )}
+                      </td>
+                    )}
+                  </>
+                )}
                 {hasInspectableRows && (
                   <td
                     className={`${tableCellClassName} sticky right-0 z-10 bg-white text-right shadow-[-1px_0_0_0_#e5e7eb,-6px_0_10px_-6px_rgba(15,23,42,0.14)] group-hover:bg-gray-50`}

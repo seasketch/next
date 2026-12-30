@@ -7659,6 +7659,10 @@ select{
   max-height:20rem
 }
 
+.max-h-\[222px\]{
+  max-height:222px
+}
+
 .max-h-\[22rem\]{
   max-height:22rem
 }
@@ -8289,6 +8293,10 @@ select{
 
 .min-w-\[1\.6rem\]{
   min-width:1.6rem
+}
+
+.min-w-\[10\.5rem\]{
+  min-width:10.5rem
 }
 
 .min-w-\[10rem\]{
@@ -9894,6 +9902,10 @@ select{
   border-top-right-radius:0.125rem
 }
 
+.rounded-bl{
+  border-bottom-left-radius:0.25rem
+}
+
 .rounded-bl-lg{
   border-bottom-left-radius:0.5rem
 }
@@ -9957,6 +9969,10 @@ select{
 .border-y{
   border-top-width:1px;
   border-bottom-width:1px
+}
+
+.\!border-t-0{
+  border-top-width:0px !important
 }
 
 .border-b{
@@ -10316,6 +10332,10 @@ select{
   border-color:rgb(71 163 220 / var(--tw-border-opacity, 1))
 }
 
+.border-primary-300\/90{
+  border-color:rgb(71 163 220 / 0.9)
+}
+
 .border-primary-400{
   --tw-border-opacity:1;
   border-color:rgb(61 153 210 / var(--tw-border-opacity, 1))
@@ -10556,6 +10576,11 @@ select{
 .border-l-orange-500{
   --tw-border-opacity:1;
   border-left-color:rgb(249 115 22 / var(--tw-border-opacity, 1))
+}
+
+.border-l-primary-500{
+  --tw-border-opacity:1;
+  border-left-color:rgb(46 115 182 / var(--tw-border-opacity, 1))
 }
 
 .border-l-red-500{
@@ -15597,6 +15622,10 @@ input[type="checkbox"][indeterminate="true"]:checked {
   background-color:rgb(243 244 246 / var(--tw-bg-opacity, 1))
 }
 
+.hover\:bg-gray-100\/60:hover{
+  background-color:rgb(243 244 246 / 0.6)
+}
+
 .hover\:bg-gray-100\/70:hover{
   background-color:rgb(243 244 246 / 0.7)
 }
@@ -16544,6 +16573,11 @@ input[type="checkbox"][indeterminate="true"]:checked {
 .focus-visible\:bg-blue-50:focus-visible{
   --tw-bg-opacity:1;
   background-color:rgb(239 246 255 / var(--tw-bg-opacity, 1))
+}
+
+.focus-visible\:bg-gray-100:focus-visible{
+  --tw-bg-opacity:1;
+  background-color:rgb(243 244 246 / var(--tw-bg-opacity, 1))
 }
 
 .focus-visible\:bg-gray-600:focus-visible{
@@ -17528,8 +17562,8 @@ input[type="checkbox"][indeterminate="true"]:checked {
     grid-template-columns:repeat(3, minmax(0, 1fr))
   }
 
-  .sm\:grid-cols-\[13rem_minmax\(0\2c 1fr\)\]{
-    grid-template-columns:13rem minmax(0,1fr)
+  .sm\:grid-cols-\[15rem_minmax\(0\2c 1fr\)\]{
+    grid-template-columns:15rem minmax(0,1fr)
   }
 
   .sm\:grid-cols-\[9rem_minmax\(0\2c 1fr\)\]{

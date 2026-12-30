@@ -13,8 +13,8 @@ import Spinner from "../components/Spinner";
 import { MapManagerContext } from "./MapContextManager";
 import {
   isDataTableV2Metadata,
-  normalizeV2WithinReplicateOp,
   parseWithinReplicateOperations,
+  resolveV2ColumnCalculation,
   V2_ZERO_OBSERVED_STATUS,
   withinOpForColumn,
   WithinReplicateOp,
@@ -678,7 +678,7 @@ export default function DataTableCalculationRowsModal({
       return null;
     }
     const within: WithinReplicateOp = isV2
-      ? normalizeV2WithinReplicateOp(table.withinReplicateOp)
+      ? resolveV2ColumnCalculation(table, settings.query.column).withinReplicateOp
       : withinOpForColumn(
           parseWithinReplicateOperations(table.withinReplicateOperations),
           settings.query.column

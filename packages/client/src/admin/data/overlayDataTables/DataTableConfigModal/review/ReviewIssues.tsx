@@ -159,9 +159,16 @@ export default function ReviewIssues({
           ),
         };
       }
-      case "ZERO_POPULATION_MODE_MISMATCH":
+      case "ZERO_POPULATION_MODE_MISMATCH": {
+        const calcEntries = coverage.columnCalculations
+          ? Object.values(coverage.columnCalculations)
+          : [];
+        const allMean =
+          calcEntries.length > 0
+            ? calcEntries.every((c) => c.withinReplicateOp === "mean")
+            : coverage.withinReplicateOp === "mean";
         if (
-          coverage.withinReplicateOp === "mean" &&
+          allMean &&
           coverage.modeMismatchSuggested === "filtered_subjects_only"
         ) {
           return {
@@ -194,6 +201,7 @@ export default function ReviewIssues({
             </p>
           ),
         };
+      }
       case "UNIFORM_SUBJECT_CHECKLIST":
         return {
           title: t("Every event has the same list of {{n}} subjects", {
@@ -277,6 +285,52 @@ export default function ReviewIssues({
               </p>
               <p className="mt-1 font-mono">{exampleList(values)}</p>
             </>
+          ),
+        };
+      }
+      case "WEIGHT_COLUMN_NON_NUMERIC": {
+        const col =
+          typeof warning.details?.column === "string"
+            ? warning.details.column
+            : "";
+        return {
+          title: t('Weight column "{{column}}" is not numeric', {
+            column: col,
+          }),
+          body: (
+            <p>
+              {t(
+                "Choose a numeric count or effort column (or clear the weight column) so averages can be computed."
+              )}
+            </p>
+          ),
+        };
+      }
+      case "WEIGHT_COLUMN_NON_POSITIVE": {
+        const col =
+          typeof warning.details?.column === "string"
+            ? warning.details.column
+            : "";
+        const count =
+          typeof warning.details?.nonPositiveRowCount === "number"
+            ? warning.details.nonPositiveRowCount
+            : 0;
+        return {
+          title:
+            count === 1
+              ? t('1 row has a blank or zero value in "{{column}}"', {
+                  column: col,
+                })
+              : t('{{n}} rows have blank or non-positive values in "{{column}}"', {
+                  n: formatCount(count),
+                  column: col,
+                }),
+          body: (
+            <p>
+              {t(
+                "Rows whose weight is blank, zero, or negative are left out of weighted averages. Inspect the sample rows to confirm whether these rows should be excluded or use a different weight column."
+              )}
+            </p>
           ),
         };
       }

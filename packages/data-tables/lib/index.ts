@@ -11,4 +11,5 @@ export * from "./diagnostics.js";
 export * from "./surveyedBin.js";
 export * from "./queryV2.js";
 export * from "./authoringHelpers.js";
+export * from "./siteOccupancy.js";
 export * from "./v1Translate.js";

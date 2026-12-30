@@ -13,6 +13,7 @@ fragment ClientOverlayDataTable on OverlayDataTable {
   derivedProductVersion
   derivedProductRevision
   withinReplicateOp
+  columnCalculations
   queryUrl
   queryV2Url
   orgQueryUrl
@@ -63,6 +64,7 @@ fragment OverlayDataTableDetails on OverlayDataTable {
   taxonProductRemote
   withinReplicateOp
   zeroPopulationMode
+  columnCalculations
   sentinelRules
   exclusionRules
   columnStatsUrl
@@ -104,6 +106,7 @@ query OverlayDataTableVisualizationMetadata($id: Int!) {
     derivedProductVersion
     derivedProductRevision
     withinReplicateOp
+    columnCalculations
     queryUrl
     queryV2Url
     orgQueryUrl
@@ -135,6 +138,7 @@ query OverlayDataTableVisualizationMetadataForLayer($tocItemId: Int!) {
       derivedProductVersion
       derivedProductRevision
       withinReplicateOp
+      columnCalculations
       queryUrl
       queryV2Url
       orgQueryUrl

@@ -8,8 +8,11 @@ import {
 import {
   AuthoringCoverageSummary,
   DataTableV2Config,
+  hasAnyMeanValueColumn,
+  hasAnySumValueColumn,
   ReplicateSpotCheck,
   SOURCE_ROW_COLUMN,
+  ValueColumnCalculation,
   WithinEventVaryingColumnDetail,
   ZeroPopulationMode,
 } from "@seasketch/data-tables";
@@ -29,10 +32,10 @@ import {
   shortPluralUnitLabel,
   shortSingularUnitLabel,
 } from "../draftState";
+import Callout from "../components/Callout";
 import ConfigSection from "../components/ConfigSection";
 import OptionCard from "../components/OptionCard";
 import SettingsEffect from "../components/SettingsEffect";
-import { linkButtonClassName } from "../components/fieldStyles";
 import useColumnHints from "../components/useColumnHints";
 import {
   ConfigTab,
@@ -87,8 +90,6 @@ export default function SamplingUnitsSection({
 }) {
   const { t } = useTranslation("admin:data");
   const columnHint = useColumnHints(columnStats);
-  const [showUnusedAggregationChoice, setShowUnusedAggregationChoice] =
-    useState(false);
   const [varyingDetailsOpen, setVaryingDetailsOpen] = useState(false);
   const [zeroPopDetailsOpen, setZeroPopDetailsOpen] = useState(false);
 
@@ -111,6 +112,50 @@ export default function SamplingUnitsSection({
   );
 
   const handleSetColumnRole = (column: string, role: EditableColumnRole) => {
+    if (role === "value_quantity" || role === "value_measurement") {
+      const nextViz = draft.visualizationColumns.includes(column)
+        ? draft.visualizationColumns
+        : [...draft.visualizationColumns, column];
+      const existing = draft.columnCalculations[column];
+      const nextEntry: ValueColumnCalculation =
+        role === "value_quantity"
+          ? { withinReplicateOp: "sum" }
+          : existing?.withinReplicateOp === "mean"
+            ? existing
+            : { withinReplicateOp: "mean" };
+      const nextCalcs = {
+        ...draft.columnCalculations,
+        [column]: nextEntry,
+      };
+      const primaryOp =
+        (nextViz[0] ? nextCalcs[nextViz[0]]?.withinReplicateOp : undefined) ??
+        draft.withinReplicateOp;
+      const keepAsFilter =
+        nextEntry.withinReplicateOp === "mean" &&
+        Boolean(nextEntry.allowAsFilter) &&
+        nextViz.length > 1;
+      onChange({
+        visualizationColumns: nextViz,
+        columnCalculations: nextCalcs,
+        withinReplicateOp: primaryOp,
+        additionalReplicateIdentifiers:
+          draft.additionalReplicateIdentifiers.filter((c) => c !== column),
+        observationDetailColumns: draft.observationDetailColumns.filter(
+          (c) => c !== column
+        ),
+        ...(keepAsFilter
+          ? {}
+          : {
+              hiddenFilterColumns: draft.hiddenFilterColumns.filter(
+                (c) => c !== column
+              ),
+              requiredFilterColumns: draft.requiredFilterColumns.filter(
+                (c) => c !== column
+              ),
+            }),
+      });
+      return;
+    }
     if (role === "replicate_key") {
       onAddUnitIdentifier(column);
       return;
@@ -119,7 +164,16 @@ export default function SamplingUnitsSection({
       onAddObservationDetailColumn(column);
       return;
     }
+    const nextViz = draft.visualizationColumns.filter((c) => c !== column);
+    const nextCalcs = { ...draft.columnCalculations };
+    delete nextCalcs[column];
+    const primaryOp =
+      (nextViz[0] ? nextCalcs[nextViz[0]]?.withinReplicateOp : undefined) ??
+      draft.withinReplicateOp;
     onChange({
+      visualizationColumns: nextViz,
+      columnCalculations: nextCalcs,
+      withinReplicateOp: primaryOp,
       additionalReplicateIdentifiers:
         draft.additionalReplicateIdentifiers.filter((c) => c !== column),
       observationDetailColumns: draft.observationDetailColumns.filter(
@@ -127,6 +181,47 @@ export default function SamplingUnitsSection({
       ),
     });
   };
+
+  const handleUpdateColumnCalculation = (
+    column: string,
+    calculation: ValueColumnCalculation
+  ) => {
+    const nextCalcs = {
+      ...draft.columnCalculations,
+      [column]: calculation,
+    };
+    const primaryCol = draft.visualizationColumns[0];
+    const canFilter =
+      calculation.withinReplicateOp === "mean" &&
+      Boolean(calculation.allowAsFilter);
+    onChange({
+      columnCalculations: nextCalcs,
+      withinReplicateOp:
+        primaryCol === column
+          ? calculation.withinReplicateOp
+          : (primaryCol
+              ? nextCalcs[primaryCol]?.withinReplicateOp
+              : undefined) ?? draft.withinReplicateOp,
+      ...(canFilter
+        ? {}
+        : {
+            hiddenFilterColumns: draft.hiddenFilterColumns.filter(
+              (c) => c !== column
+            ),
+            requiredFilterColumns: draft.requiredFilterColumns.filter(
+              (c) => c !== column
+            ),
+          }),
+    });
+  };
+
+  const hasSumValueColumn = hasAnySumValueColumn(draft);
+  const hasMeanValueColumn = hasAnyMeanValueColumn(draft);
+  const allMeanValueColumns =
+    draft.visualizationColumns.length > 0 &&
+    !hasSumValueColumn &&
+    hasMeanValueColumn;
+  const mixedValueColumns = hasSumValueColumn && hasMeanValueColumn;
 
   const hasDates = dateColumns.length > 0;
   const hasSpecies = Boolean(draft.subjectColumn);
@@ -159,17 +254,6 @@ export default function SamplingUnitsSection({
       setVaryingDetailsOpen(false);
     }
   }, [hasVaryingColumns]);
-  // Adding one row and averaging it are the same number, so the choice only
-  // matters when a subject is repeated on a transect, or — with no subject
-  // column — when a transect has more than one row.
-  const aggregationChoiceIsUnused = hasSpecies
-    ? replicates?.spotChecksGroupedBySubject === true &&
-      replicates.spotChecks.length === 0
-    : replicates != null &&
-      replicates.totalReplicates > 0 &&
-      replicates.observationsPerReplicateQuantiles.max <= 1;
-  const aggregationChoiceCollapsed =
-    aggregationChoiceIsUnused && !showUnusedAggregationChoice;
 
   const totalCoverageRows = coverage
     ? coverage.positiveRowCount +
@@ -254,7 +338,29 @@ export default function SamplingUnitsSection({
               )}
             </p>
             <dl className="divide-y divide-gray-200 border-y border-gray-200">
-              <div className="grid grid-cols-1 gap-y-1 py-3.5 sm:grid-cols-[13rem_minmax(0,1fr)] sm:items-start sm:gap-x-6">
+              <div className="grid grid-cols-1 gap-y-1 py-3.5 sm:grid-cols-[15rem_minmax(0,1fr)] sm:items-start sm:gap-x-6">
+                <dt className="text-sm font-medium leading-5 text-gray-900">
+                  {t("Visualized Column: Quantity", { nsSeparator: false })}
+                </dt>
+                <dd className="text-gray-600">
+                  {t(
+                    "Additive numeric metrics represented on thematic maps and charts, such as count, percent cover, or biomass. Multiple rows within a {{unit}} are summed before averaging across {{units}}.",
+                    { unit, units }
+                  )}
+                </dd>
+              </div>
+              <div className="grid grid-cols-1 gap-y-1 py-3.5 sm:grid-cols-[15rem_minmax(0,1fr)] sm:items-start sm:gap-x-6">
+                <dt className="text-sm font-medium leading-5 text-gray-900">
+                  {t("Visualized Column: Measurement", { nsSeparator: false })}
+                </dt>
+                <dd className="text-gray-600">
+                  {t(
+                    "Intensive measurements represented on maps and charts, such as length, body size, or temperature. Rows within a {{unit}} are averaged, optionally weighted by a count or abundance column.",
+                    { unit }
+                  )}
+                </dd>
+              </div>
+              <div className="grid grid-cols-1 gap-y-1 py-3.5 sm:grid-cols-[15rem_minmax(0,1fr)] sm:items-start sm:gap-x-6">
                 <dt className="text-sm font-medium leading-5 text-gray-900">
                   {t("Replicate Primary Key")}
                 </dt>
@@ -284,7 +390,7 @@ export default function SamplingUnitsSection({
                 </dd>
               </div>
               {hasSpecies && (
-                <div className="grid grid-cols-1 gap-y-1 py-3.5 sm:grid-cols-[13rem_minmax(0,1fr)] sm:items-start sm:gap-x-6">
+                <div className="grid grid-cols-1 gap-y-1 py-3.5 sm:grid-cols-[15rem_minmax(0,1fr)] sm:items-start sm:gap-x-6">
                   <dt className="text-sm font-medium leading-5 text-gray-900">
                     {t("Subject Observation Details")}
                   </dt>
@@ -300,7 +406,7 @@ export default function SamplingUnitsSection({
                   </dd>
                 </div>
               )}
-              <div className="grid grid-cols-1 gap-y-1 py-3.5 sm:grid-cols-[13rem_minmax(0,1fr)] sm:items-start sm:gap-x-6">
+              <div className="grid grid-cols-1 gap-y-1 py-3.5 sm:grid-cols-[15rem_minmax(0,1fr)] sm:items-start sm:gap-x-6">
                 <dt className="text-sm font-medium leading-5 text-gray-900">
                   {t("{{unitCap}} Details", { unitCap })}
                 </dt>
@@ -322,13 +428,22 @@ export default function SamplingUnitsSection({
           subjectColumn={draft.subjectColumn}
           secondarySubjectColumns={secondarySubjectColumns ?? []}
           valueColumns={draft.visualizationColumns}
+          columnCalculations={draft.columnCalculations}
+          fallbackWithinReplicateOp={draft.withinReplicateOp}
           additionalReplicateIdentifiers={draft.additionalReplicateIdentifiers}
           observationDetailColumns={draft.observationDetailColumns}
           unit={unit}
           unitCap={unitCap}
           onSetRole={handleSetColumnRole}
+          onUpdateColumnCalculation={handleUpdateColumnCalculation}
           onGoToTab={onGoToTab}
         />
+
+        {draft.visualizationColumns.length === 0 && (
+          <Callout level="warning">
+            {t("Assign at least one Visualized Column before saving.")}
+          </Callout>
+        )}
 
         <SettingsEffect
           status={previewStatus}
@@ -457,51 +572,91 @@ export default function SamplingUnitsSection({
             </div>
           )}
         </SettingsEffect>
+
+        {replicates && replicates.spotChecks.length > 0 && (
+          <MultiRowExamplesExplorer
+            tableId={tableId}
+            previewConfig={previewConfig}
+            previewKey={previewKey}
+            joinColumn={joinColumn}
+            previewExamples={replicates.spotChecks}
+            totalReplicates={replicates.totalReplicates}
+            multiRowReplicateCount={replicates.multiRowReplicateCount}
+            multiRowGroupCount={replicates.multiRowGroupCount}
+            multiRowJoinKeyCount={replicates.multiRowJoinKeyCount}
+            multiRowJoinKeys={replicates.multiRowJoinKeys}
+            groupedBySubject={Boolean(replicates.spotChecksGroupedBySubject)}
+            unit={unit}
+            units={units}
+            subjectNoun={subjectNoun}
+            selectedOp={draft.withinReplicateOp}
+            visualizationColumns={draft.visualizationColumns}
+            columnCalculations={draft.columnCalculations}
+            subjectColumn={
+              replicates.spotChecksGroupedBySubject
+                ? draft.subjectColumn
+                : undefined
+            }
+            onInspectExample={onInspectSpotCheck}
+          />
+        )}
       </ConfigSection>
 
       {hasSpecies && (
         <ConfigSection
           title={t("Zero-population setting")}
-          description={t(
-            "When a {{subject}} has no row for a {{unit}}, these settings decide whether to assume the {{subject}} was not looked for at all (null value), or if it just not observed (0 value).",
-            { units, subject: subjectNoun, unit }
-          )}
+          description={
+            mixedValueColumns
+              ? t(
+                  "When a {{subject}} has no row for a {{unit}}, these settings decide whether to assume the {{subject}} was not looked for at all (null value), or if it was just not observed (0 value). Applies to Quantity columns only — Measurement columns always exclude missing rows.",
+                  { units, subject: subjectNoun, unit }
+                )
+              : t(
+                  "When a {{subject}} has no row for a {{unit}}, these settings decide whether to assume the {{subject}} was not looked for at all (null value), or if it just not observed (0 value).",
+                  { units, subject: subjectNoun, unit }
+                )
+          }
         >
-          <div
-            role="radiogroup"
-            className="grid grid-cols-1 gap-3 sm:grid-cols-2"
-          >
-            <OptionCard
-              title={t("Source data is already zero-populated")}
-              badge={suggestedBadge("filtered_subjects_only")}
-              description={t(
-                "The system will assume that if a row is not present for a given {{subject}} on a {{unit}}, it was not looked for at all. Missing observations will count as null (no data).",
-                { unit, subject: subjectNoun }
+          {allMeanValueColumns ? (
+            <Callout level="info">
+              {t(
+                "All selected Visualized Columns are Measurements (averaged within each {{unit}}), so {{units}} without a measurement for a {{subject}} are always excluded from the average rather than counted as 0.",
+                { unit, units, subject: subjectNoun }
               )}
-              // consequence={t(
-              //   "Only {{units}} with a row for the {{subject}} count toward its average. If the file actually leaves zeros out, averages come out too high.",
-              //   { units, subject: subjectNoun }
-              // )}
-              selected={draft.zeroPopulationMode === "filtered_subjects_only"}
-              onSelect={() =>
-                onChange({ zeroPopulationMode: "filtered_subjects_only" })
-              }
-            />
-            <OptionCard
-              title={t("Dynamically zero-populate missing {{subjects}}", {
-                subjects: subjectsNoun,
-              })}
-              badge={suggestedBadge("any_missing_subjects")}
-              description={t(
-                "The file only lists what was seen. Every {{subject}} in the file is assumed to have been looked for on every {{unit}}. Missing observations will count as 0.",
-                { unit, subject: subjectNoun }
-              )}
-              selected={draft.zeroPopulationMode === "any_missing_subjects"}
-              onSelect={() =>
-                onChange({ zeroPopulationMode: "any_missing_subjects" })
-              }
-            />
-          </div>
+            </Callout>
+          ) : (
+            <div
+              role="radiogroup"
+              className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+            >
+              <OptionCard
+                title={t("Source data is already zero-populated")}
+                badge={suggestedBadge("filtered_subjects_only")}
+                description={t(
+                  "The system will assume that if a row is not present for a given {{subject}} on a {{unit}}, it was not looked for at all. Missing observations will count as null (no data).",
+                  { unit, subject: subjectNoun }
+                )}
+                selected={draft.zeroPopulationMode === "filtered_subjects_only"}
+                onSelect={() =>
+                  onChange({ zeroPopulationMode: "filtered_subjects_only" })
+                }
+              />
+              <OptionCard
+                title={t("Dynamically zero-populate missing {{subjects}}", {
+                  subjects: subjectsNoun,
+                })}
+                badge={suggestedBadge("any_missing_subjects")}
+                description={t(
+                  "The file only lists what was seen. Every {{subject}} in the file is assumed to have been looked for on every {{unit}}. Missing observations will count as 0.",
+                  { unit, subject: subjectNoun }
+                )}
+                selected={draft.zeroPopulationMode === "any_missing_subjects"}
+                onSelect={() =>
+                  onChange({ zeroPopulationMode: "any_missing_subjects" })
+                }
+              />
+            </div>
+          )}
 
           <SettingsEffect
             status={previewStatus}
@@ -684,119 +839,6 @@ export default function SamplingUnitsSection({
           </SettingsEffect>
         </ConfigSection>
       )}
-
-      <ConfigSection
-        title={
-          hasSpecies
-            ? t("When a {{unit}} has several rows for the same {{subject}}", {
-                unit,
-                subject: subjectNoun,
-              })
-            : t("When a {{unit}} has several rows for the same subject", {
-                unit,
-              })
-        }
-        description={
-          aggregationChoiceCollapsed
-            ? hasSpecies
-              ? t(
-                  "Every {{subject}} has at most one row on each {{unit}}, so adding the rows and averaging them give the same number.",
-                  { unit, subject: subjectNoun }
-                )
-              : t(
-                  "Every {{unit}} has at most one row, so adding the rows and averaging them give the same number.",
-                  { unit }
-                )
-            : t(
-                "Not relevant for all datasets. If a subject is counted or measured more than once within a {{unit}}, you will need to specify how to aggregate those observations within the {{unit}}. For example, if a fish was counted within seperate size classes, you should choose to sum those counts.",
-                { unit, units }
-              )
-        }
-      >
-        {aggregationChoiceCollapsed ? (
-          <button
-            type="button"
-            className={linkButtonClassName}
-            onClick={() => setShowUnusedAggregationChoice(true)}
-          >
-            {t("Choose how to combine them anyway")}
-          </button>
-        ) : (
-          <>
-            <div
-              role="radiogroup"
-              className="grid grid-cols-1 gap-3 sm:grid-cols-2"
-            >
-              <OptionCard
-                title={t("Add the rows together")}
-                description={t(
-                  "For counts, biomass, or cover recorded in parts, such as fish tallied separately by size class or sex."
-                )}
-                // consequence={
-                //   hasSpecies
-                //     ? t(
-                //         "A {{unit}} where a species was looked for and not seen counts as 0 for that species, which lowers its site average.",
-                //         { unit }
-                //       )
-                //     : t(
-                //         "A {{unit}} recorded with a zero counts as 0, which lowers the site average.",
-                //         { unit }
-                //       )
-                // }
-                selected={draft.withinReplicateOp === "sum"}
-                onSelect={() => onChange({ withinReplicateOp: "sum" })}
-              />
-              <OptionCard
-                title={t("Average the rows")}
-                description={t(
-                  "For measurements of individuals, such as fish length, shell size, or a concentration measured in sub-samples."
-                )}
-                // consequence={
-                //   hasSpecies
-                //     ? t(
-                //         "{{unitsCap}} where a species was not seen are left out of its site average instead of counting as 0.",
-                //         { unitsCap }
-                //       )
-                //     : t(
-                //         "{{unitsCap}} without a measurement are left out of the site average instead of counting as 0.",
-                //         { unitsCap }
-                //       )
-                // }
-                selected={draft.withinReplicateOp === "mean"}
-                onSelect={() => onChange({ withinReplicateOp: "mean" })}
-              />
-            </div>
-
-            {replicates && replicates.spotChecks.length > 0 && (
-              <MultiRowExamplesExplorer
-                tableId={tableId}
-                previewConfig={previewConfig}
-                previewKey={previewKey}
-                joinColumn={joinColumn}
-                previewExamples={replicates.spotChecks}
-                totalReplicates={replicates.totalReplicates}
-                multiRowReplicateCount={replicates.multiRowReplicateCount}
-                multiRowGroupCount={replicates.multiRowGroupCount}
-                multiRowJoinKeyCount={replicates.multiRowJoinKeyCount}
-                multiRowJoinKeys={replicates.multiRowJoinKeys}
-                groupedBySubject={Boolean(
-                  replicates.spotChecksGroupedBySubject
-                )}
-                unit={unit}
-                units={units}
-                subjectNoun={subjectNoun}
-                selectedOp={draft.withinReplicateOp}
-                subjectColumn={
-                  replicates.spotChecksGroupedBySubject
-                    ? draft.subjectColumn
-                    : undefined
-                }
-                onInspectExample={onInspectSpotCheck}
-              />
-            )}
-          </>
-        )}
-      </ConfigSection>
     </div>
   );
 }

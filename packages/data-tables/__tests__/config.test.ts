@@ -4,6 +4,7 @@ import {
   DERIVED_PRODUCT_VERSION,
   isDerivedProductVersion,
   isWithinReplicateOp,
+  isAcrossReplicateWeighting,
   isZeroPopulationMode,
   isExclusionOp,
   isExclusionCondition,
@@ -12,6 +13,14 @@ import {
   isSentinelEffect,
   isSentinelRule,
   parseSentinelRules,
+  isValueColumnCalculation,
+  isValueColumnCalculations,
+  parseValueColumnCalculations,
+  resolveValueColumnCalculation,
+  getAllWeightColumns,
+  getFilterableMeasurementColumns,
+  hasAnySumValueColumn,
+  hasAnyMeanValueColumn,
   isDataTableV2Config,
 } from "../lib/config.js";
 
@@ -44,6 +53,14 @@ describe("config primitive & enum guards", () => {
     assert.equal(isWithinReplicateOp("mean"), true);
     for (const v of [...BAD_PRIMITIVES, "max", "min", "SUM"]) {
       assert.equal(isWithinReplicateOp(v), false);
+    }
+  });
+
+  it("validates AcrossReplicateWeighting defensively", () => {
+    assert.equal(isAcrossReplicateWeighting("equal"), true);
+    assert.equal(isAcrossReplicateWeighting("weighted"), true);
+    for (const v of [...BAD_PRIMITIVES, "EQUAL", "pooled", "sum"]) {
+      assert.equal(isAcrossReplicateWeighting(v), false);
     }
   });
 
@@ -218,6 +235,31 @@ describe("SentinelRule and DataTableV2Config guards", () => {
       true
     );
 
+    // Weighted mean configuration variants
+    assert.equal(
+      isDataTableV2Config({
+        ...valid,
+        withinReplicateOp: "mean",
+        weightColumn: "count",
+        acrossReplicateWeighting: "weighted",
+      }),
+      true
+    );
+    assert.equal(
+      isDataTableV2Config({
+        ...valid,
+        weightColumn: null,
+        acrossReplicateWeighting: "equal",
+      }),
+      true
+    );
+    assert.equal(isDataTableV2Config({ ...valid, weightColumn: "" }), false);
+    assert.equal(isDataTableV2Config({ ...valid, weightColumn: 123 }), false);
+    assert.equal(
+      isDataTableV2Config({ ...valid, acrossReplicateWeighting: "pooled" }),
+      false
+    );
+
     // Invalid variants
     assert.equal(isDataTableV2Config({ ...valid, joinColumn: "" }), false);
     assert.equal(isDataTableV2Config({ ...valid, withinReplicateOp: "max" }), false);
@@ -228,5 +270,178 @@ describe("SentinelRule and DataTableV2Config guards", () => {
       isDataTableV2Config({ ...valid, filterColumnLabels: { a: 123 } }),
       false
     );
+    assert.equal(
+      isDataTableV2Config({
+        ...valid,
+        visualizationColumns: ["count", "fish_tl"],
+        columnCalculations: {
+          count: { withinReplicateOp: "sum" },
+          fish_tl: { withinReplicateOp: "mean", weightColumn: "count" },
+        },
+      }),
+      true
+    );
+    assert.equal(
+      isDataTableV2Config({
+        ...valid,
+        columnCalculations: {
+          fish_tl: { withinReplicateOp: "mean", weightColumn: "fish_tl" },
+        },
+      }),
+      false
+    );
+  });
+});
+
+describe("per-column ValueColumnCalculation guards & resolvers", () => {
+  it("validates ValueColumnCalculation and ValueColumnCalculations defensively", () => {
+    for (const v of BAD_PRIMITIVES) {
+      assert.equal(isValueColumnCalculation(v), false);
+    }
+    for (const v of [null, undefined, false, true, 0, 42, NaN, "", "invalid", []]) {
+      assert.equal(isValueColumnCalculations(v), false);
+    }
+    assert.equal(isValueColumnCalculations({}), true);
+    assert.equal(isValueColumnCalculation({ withinReplicateOp: "sum" }), true);
+    assert.equal(
+      isValueColumnCalculation({
+        withinReplicateOp: "mean",
+        weightColumn: "count",
+        acrossReplicateWeighting: "weighted",
+        allowAsFilter: true,
+      }),
+      true
+    );
+    assert.equal(
+      isValueColumnCalculation({
+        withinReplicateOp: "mean",
+        allowAsFilter: false,
+      }),
+      true
+    );
+    assert.equal(
+      isValueColumnCalculation({
+        withinReplicateOp: "mean",
+        allowAsFilter: "yes",
+      }),
+      false
+    );
+    assert.equal(
+      isValueColumnCalculation({
+        withinReplicateOp: "mean",
+        allowAsFilter: null,
+      }),
+      false
+    );
+    assert.equal(
+      isValueColumnCalculation({ withinReplicateOp: "mean", weightColumn: null }),
+      true
+    );
+    assert.equal(
+      isValueColumnCalculation({ withinReplicateOp: "mean", weightColumn: "   " }),
+      false
+    );
+    assert.equal(
+      isValueColumnCalculation({ withinReplicateOp: "max" }),
+      false
+    );
+    assert.equal(
+      isValueColumnCalculations({
+        count: { withinReplicateOp: "sum" },
+        fish_tl: { withinReplicateOp: "mean", weightColumn: "count" },
+      }),
+      true
+    );
+    // Self-weighting must be rejected
+    assert.equal(
+      isValueColumnCalculations({
+        fish_tl: { withinReplicateOp: "mean", weightColumn: "fish_tl" },
+      }),
+      false
+    );
+  });
+
+  it("parses and resolves mixed multi-column configs with legacy fallback", () => {
+    assert.deepEqual(parseValueColumnCalculations(null), {});
+    assert.deepEqual(parseValueColumnCalculations(undefined), {});
+    assert.deepEqual(parseValueColumnCalculations("bad"), {});
+    assert.deepEqual(
+      parseValueColumnCalculations({
+        count: { withinReplicateOp: "sum", allowAsFilter: true },
+        fish_tl: {
+          withinReplicateOp: "mean",
+          weightColumn: "count",
+          allowAsFilter: true,
+        },
+        size_only: { withinReplicateOp: "mean", allowAsFilter: false },
+        self_bad: { withinReplicateOp: "mean", weightColumn: "self_bad" },
+      }),
+      {
+        count: { withinReplicateOp: "sum" },
+        fish_tl: {
+          withinReplicateOp: "mean",
+          weightColumn: "count",
+          acrossReplicateWeighting: "weighted",
+          allowAsFilter: true,
+        },
+        size_only: { withinReplicateOp: "mean" },
+        self_bad: { withinReplicateOp: "mean" },
+      }
+    );
+
+    const kfmConfig = {
+      visualizationColumns: ["count", "fish_tl"],
+      withinReplicateOp: "sum" as const,
+      columnCalculations: {
+        count: { withinReplicateOp: "sum" as const },
+        fish_tl: {
+          withinReplicateOp: "mean" as const,
+          weightColumn: "count",
+          allowAsFilter: true,
+        },
+      },
+    };
+    assert.deepEqual(resolveValueColumnCalculation(kfmConfig, "count"), {
+      withinReplicateOp: "sum",
+      weightColumn: null,
+      acrossReplicateWeighting: "equal",
+      allowAsFilter: false,
+    });
+    assert.deepEqual(resolveValueColumnCalculation(kfmConfig, "fish_tl"), {
+      withinReplicateOp: "mean",
+      weightColumn: "count",
+      acrossReplicateWeighting: "weighted",
+      allowAsFilter: true,
+    });
+    assert.deepEqual(getAllWeightColumns(kfmConfig), ["count"]);
+    assert.deepEqual(getFilterableMeasurementColumns(kfmConfig), ["fish_tl"]);
+    // Single-column measurement cannot be used as a filter when no other value column exists
+    assert.deepEqual(
+      getFilterableMeasurementColumns({
+        visualizationColumns: ["fish_tl"],
+        columnCalculations: {
+          fish_tl: { withinReplicateOp: "mean", allowAsFilter: true },
+        },
+      }),
+      []
+    );
+    assert.equal(hasAnySumValueColumn(kfmConfig), true);
+    assert.equal(hasAnyMeanValueColumn(kfmConfig), true);
+
+    // Legacy fallback when columnCalculations is absent
+    const legacyMean = {
+      visualizationColumns: ["size"],
+      withinReplicateOp: "mean" as const,
+      weightColumn: "count",
+      acrossReplicateWeighting: "weighted" as const,
+    };
+    assert.deepEqual(resolveValueColumnCalculation(legacyMean, "size"), {
+      withinReplicateOp: "mean",
+      weightColumn: "count",
+      acrossReplicateWeighting: "weighted",
+      allowAsFilter: false,
+    });
+    assert.equal(hasAnySumValueColumn(legacyMean), false);
+    assert.equal(hasAnyMeanValueColumn(legacyMean), true);
   });
 });

@@ -15,6 +15,7 @@ import {
   MultiRowJoinKeySummary,
   ReplicateSpotCheck,
   ReplicateSpotChecksPage,
+  ValueColumnCalculations,
   WithinReplicateOp,
 } from "@seasketch/data-tables";
 import Spinner from "../../../../../components/Spinner";
@@ -179,6 +180,9 @@ export default function MultiRowExamplesExplorer({
   units,
   subjectNoun,
   selectedOp,
+  visualizationColumns,
+  columnCalculations,
+  weightColumn,
   subjectColumn,
   onInspectExample,
 }: {
@@ -197,6 +201,9 @@ export default function MultiRowExamplesExplorer({
   units: string;
   subjectNoun: string;
   selectedOp: WithinReplicateOp;
+  visualizationColumns?: string[];
+  columnCalculations?: ValueColumnCalculations;
+  weightColumn?: string | null;
   subjectColumn?: string | null;
   onInspectExample?: (
     examples: ReplicateSpotCheck[],
@@ -602,6 +609,9 @@ export default function MultiRowExamplesExplorer({
                 examples={displayedExamples}
                 unit={unit}
                 selectedOp={selectedOp}
+                visualizationColumns={visualizationColumns}
+                columnCalculations={columnCalculations}
+                weightColumn={weightColumn}
                 subjectColumn={subjectColumn}
                 maxHeightClassName={
                   displayedExamples.length > 8 ? "max-h-[20rem]" : undefined

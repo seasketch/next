@@ -4,7 +4,10 @@ import {
   buildDataTableQuerySearchParams,
   configuredDataTableVisualizationColumns,
   dataTableFilterLabel,
+  dataTableFilterRole,
   effectiveDataTableVisualizationColumn,
+  excludedVisualizationFilterColumns,
+  filterableMeasurementColumns,
   hiddenDataTableFilterColumns,
   isAlwaysHiddenFilterColumn,
   isFilterColumnLabels,
@@ -303,5 +306,66 @@ describe("partitionDataTableFilters", () => {
     expect(params.get("effortMarkers")).toBe("NO_ORG");
     expect(params.get("coverageMode")).toBe("coverage_file");
     expect(parseExcludedValues(null)).toEqual({});
+  });
+
+  it("treats filterable Measurement columns as subject observation details (v.*) and only excludes them when actively visualized", () => {
+    const constraints = {
+      derivedProductVersion: 2,
+      subjectColumn: "classcode",
+      visualizationColumns: ["count", "fish_tl"],
+      columnCalculations: {
+        count: { withinReplicateOp: "sum" },
+        fish_tl: {
+          withinReplicateOp: "mean",
+          weightColumn: "count",
+          allowAsFilter: true,
+        },
+      },
+    };
+
+    expect(filterableMeasurementColumns(constraints)).toEqual(["fish_tl"]);
+    expect(
+      excludedVisualizationFilterColumns(
+        constraints,
+        ["count", "fish_tl", "depth"],
+        "count"
+      )
+    ).toEqual(["count"]);
+    expect(
+      excludedVisualizationFilterColumns(
+        constraints,
+        ["count", "fish_tl", "depth"],
+        "fish_tl"
+      )
+    ).toEqual(["count", "fish_tl"]);
+
+    // Single-column measurement cannot be used as a filter
+    expect(
+      filterableMeasurementColumns({
+        ...constraints,
+        visualizationColumns: ["fish_tl"],
+      })
+    ).toEqual([]);
+
+    // Routed as "detail" (v.fish_tl) for zero-population semantics
+    expect(dataTableFilterRole("fish_tl", constraints, "site")).toBe("detail");
+    expect(dataTableFilterRole("count", constraints, "site")).toBe("value");
+
+    const split = partitionDataTableFilters(
+      [
+        { column: "classcode", op: "eq", value: "CPUN" },
+        { column: "fish_tl", op: "gte", value: "15" },
+        { column: "campus", op: "eq", value: "UCSB" },
+      ],
+      constraints,
+      "site"
+    );
+    expect(split.contributionFilters).toEqual([
+      { column: "classcode", op: "eq", value: "CPUN" },
+      { column: "fish_tl", op: "gte", value: "15" },
+    ]);
+    expect(split.filters).toEqual([
+      { column: "campus", op: "eq", value: "UCSB" },
+    ]);
   });
 });

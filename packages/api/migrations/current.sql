@@ -39,6 +39,7 @@ ALTER TABLE public.overlay_data_tables
   ADD COLUMN IF NOT EXISTS taxon_product_revision integer DEFAULT 0 NOT NULL,
   ADD COLUMN IF NOT EXISTS taxon_product_remote text,
   ADD COLUMN IF NOT EXISTS within_replicate_op public.overlay_data_table_within_replicate_op DEFAULT 'sum' NOT NULL,
+  ADD COLUMN IF NOT EXISTS column_calculations jsonb DEFAULT '{}'::jsonb NOT NULL,
   ADD COLUMN IF NOT EXISTS zero_population_mode public.overlay_data_table_zero_population_mode DEFAULT 'any_missing_subjects' NOT NULL,
   ADD COLUMN IF NOT EXISTS sentinel_rules jsonb DEFAULT '[]'::jsonb NOT NULL,
   ADD COLUMN IF NOT EXISTS exclusion_rules jsonb DEFAULT '[]'::jsonb NOT NULL;
@@ -90,7 +91,10 @@ COMMENT ON COLUMN public.overlay_data_tables.taxon_product_remote IS
   'R2 directory prefix (r2://bucket/projects/<slug>/.../dataTables/<stableId>/taxon/<rev>) holding independent taxonomy sidecars (organism-catalog.parquet, organism-search.json, organism-preview.json).';
 
 COMMENT ON COLUMN public.overlay_data_tables.within_replicate_op IS
-  'v2 within-replicate aggregation operation (sum or mean). Across-replicate aggregation is always mean.';
+  'v2 primary/fallback within-replicate aggregation operation (sum or mean), synced with the primary visualization column in column_calculations.';
+
+COMMENT ON COLUMN public.overlay_data_tables.column_calculations IS
+  'v2 per-value-column aggregation and optional weighting settings keyed by visualization column name: { "<col>": { "withinReplicateOp": "sum" | "mean", "weightColumn"?: "<col>", "acrossReplicateWeighting"?: "equal" | "weighted" } }.';
 
 COMMENT ON COLUMN public.overlay_data_tables.zero_population_mode IS
   'v2 surveyed-event zero-population inference mode (any_missing_subjects or filtered_subjects_only).';
@@ -327,6 +331,7 @@ begin
     taxon_product_revision,
     taxon_product_remote,
     within_replicate_op,
+    column_calculations,
     zero_population_mode,
     sentinel_rules,
     exclusion_rules
@@ -376,6 +381,7 @@ begin
     odt.taxon_product_revision,
     odt.taxon_product_remote,
     odt.within_replicate_op,
+    odt.column_calculations,
     odt.zero_population_mode,
     odt.sentinel_rules,
     odt.exclusion_rules
@@ -475,6 +481,7 @@ begin
     taxon_product_revision,
     taxon_product_remote,
     within_replicate_op,
+    column_calculations,
     zero_population_mode,
     sentinel_rules,
     exclusion_rules
@@ -526,6 +533,7 @@ begin
     odt.taxon_product_revision,
     odt.taxon_product_remote,
     odt.within_replicate_op,
+    odt.column_calculations,
     odt.zero_population_mode,
     odt.sentinel_rules,
     odt.exclusion_rules
@@ -609,6 +617,7 @@ AS $$
         'taxon_product_revision', odt.taxon_product_revision,
         'taxon_product_remote', odt.taxon_product_remote,
         'within_replicate_op', odt.within_replicate_op,
+        'column_calculations', odt.column_calculations,
         'zero_population_mode', odt.zero_population_mode,
         'sentinel_rules', odt.sentinel_rules,
         'exclusion_rules', odt.exclusion_rules
@@ -758,6 +767,7 @@ begin
     taxon_product_revision,
     taxon_product_remote,
     within_replicate_op,
+    column_calculations,
     zero_population_mode,
     sentinel_rules,
     exclusion_rules
@@ -815,6 +825,7 @@ begin
     coalesce(old_row.taxon_product_revision, 0),
     old_row.taxon_product_remote,
     coalesce(old_row.within_replicate_op, 'sum'::public.overlay_data_table_within_replicate_op),
+    coalesce(old_row.column_calculations, '{}'::jsonb),
     coalesce(old_row.zero_population_mode, 'any_missing_subjects'::public.overlay_data_table_zero_population_mode),
     coalesce(old_row.sentinel_rules, '[]'::jsonb),
     coalesce(old_row.exclusion_rules, '[]'::jsonb)
@@ -1908,6 +1919,13 @@ $$;
 
 -- 7. New v2 configuration, compile completion, and taxon-source mutations
 
+DROP FUNCTION IF EXISTS public.save_overlay_data_table_v2_config(
+  integer, text, text, text[], text, text[], text[], text, text,
+  public.overlay_data_table_within_replicate_op,
+  public.overlay_data_table_zero_population_mode,
+  jsonb, jsonb, jsonb, jsonb, text[], text[], jsonb, jsonb
+);
+
 CREATE OR REPLACE FUNCTION public.save_overlay_data_table_v2_config(
   table_id integer,
   name text DEFAULT NULL::text,
@@ -1927,7 +1945,8 @@ CREATE OR REPLACE FUNCTION public.save_overlay_data_table_v2_config(
   hidden_filter_columns text[] DEFAULT '{}'::text[],
   required_filter_columns text[] DEFAULT '{}'::text[],
   filter_column_labels jsonb DEFAULT '{}'::jsonb,
-  organism jsonb DEFAULT NULL::jsonb
+  organism jsonb DEFAULT NULL::jsonb,
+  column_calculations jsonb DEFAULT '{}'::jsonb
 ) RETURNS public.overlay_data_table_uploads
   LANGUAGE plpgsql SECURITY DEFINER
   SET search_path TO 'public', 'pg_temp'
@@ -1957,6 +1976,14 @@ declare
   new_nodata jsonb;
   new_organism jsonb;
   new_within_op public.overlay_data_table_within_replicate_op;
+  new_column_calculations jsonb;
+  calc_rec record;
+  calc_op text;
+  calc_weight text;
+  calc_across text;
+  calc_allow_filter boolean;
+  calc_entry jsonb;
+  viz_col text;
   new_zero_mode public.overlay_data_table_zero_population_mode;
   needs_compile boolean;
   updated_tbl overlay_data_tables;
@@ -2107,6 +2134,87 @@ begin
     save_overlay_data_table_v2_config.within_replicate_op,
     'sum'::public.overlay_data_table_within_replicate_op
   );
+
+  if save_overlay_data_table_v2_config.column_calculations is not null
+     and jsonb_typeof(save_overlay_data_table_v2_config.column_calculations) <> 'object' then
+    raise exception 'column_calculations must be a JSON object';
+  end if;
+
+  new_column_calculations := '{}'::jsonb;
+  for calc_rec in
+    select key, value
+    from jsonb_each(coalesce(save_overlay_data_table_v2_config.column_calculations, '{}'::jsonb))
+  loop
+    if jsonb_typeof(calc_rec.value) <> 'object' then
+      raise exception 'column_calculations entry for % must be a JSON object', calc_rec.key;
+    end if;
+    calc_op := lower(coalesce(calc_rec.value->>'withinReplicateOp', ''));
+    if calc_op not in ('sum', 'mean') then
+      raise exception 'column_calculations.%.withinReplicateOp must be sum or mean', calc_rec.key;
+    end if;
+    calc_weight := nullif(btrim(coalesce(calc_rec.value->>'weightColumn', '')), '');
+    if calc_weight is not null then
+      if calc_weight = calc_rec.key then
+        raise exception 'weightColumn for % cannot reference the same column', calc_rec.key;
+      end if;
+      if calc_weight = old_tbl.join_column then
+        raise exception 'weightColumn cannot be the join column';
+      end if;
+      if new_subject is not null and calc_weight = new_subject then
+        raise exception 'weightColumn cannot be the subject column';
+      end if;
+    end if;
+    calc_across := lower(nullif(btrim(coalesce(calc_rec.value->>'acrossReplicateWeighting', '')), ''));
+    if calc_across is not null and calc_across not in ('equal', 'weighted') then
+      raise exception 'column_calculations.%.acrossReplicateWeighting must be equal or weighted', calc_rec.key;
+    end if;
+    calc_allow_filter := false;
+    if calc_rec.value ? 'allowAsFilter' then
+      if jsonb_typeof(calc_rec.value->'allowAsFilter') not in ('boolean', 'null') then
+        raise exception 'column_calculations.%.allowAsFilter must be a boolean', calc_rec.key;
+      end if;
+      calc_allow_filter := (calc_op = 'mean') and coalesce((calc_rec.value->>'allowAsFilter')::boolean, false);
+    end if;
+    if calc_rec.key = any(new_viz_cols) then
+      if calc_weight is not null then
+        calc_entry := jsonb_build_object(
+          'withinReplicateOp', calc_op,
+          'weightColumn', calc_weight,
+          'acrossReplicateWeighting',
+            case
+              when calc_op = 'sum' then 'weighted'
+              else coalesce(calc_across, 'weighted')
+            end
+        );
+      else
+        calc_entry := jsonb_build_object('withinReplicateOp', calc_op);
+      end if;
+      if calc_allow_filter then
+        calc_entry := calc_entry || jsonb_build_object('allowAsFilter', true);
+      end if;
+      new_column_calculations := jsonb_set(
+        new_column_calculations,
+        array[calc_rec.key],
+        calc_entry
+      );
+    end if;
+  end loop;
+
+  foreach viz_col in array new_viz_cols loop
+    if not (new_column_calculations ? viz_col) then
+      new_column_calculations := jsonb_set(
+        new_column_calculations,
+        array[viz_col],
+        jsonb_build_object('withinReplicateOp', new_within_op::text)
+      );
+    end if;
+  end loop;
+
+  if array_length(new_viz_cols, 1) >= 1
+     and (new_column_calculations ? new_viz_cols[1]) then
+    new_within_op := (new_column_calculations->new_viz_cols[1]->>'withinReplicateOp')::public.overlay_data_table_within_replicate_op;
+  end if;
+
   new_zero_mode := coalesce(
     save_overlay_data_table_v2_config.zero_population_mode,
     'any_missing_subjects'::public.overlay_data_table_zero_population_mode
@@ -2126,6 +2234,13 @@ begin
     or new_details is distinct from coalesce(old_tbl.observation_detail_columns, '{}'::text[])
     or new_identifiers is distinct from coalesce(old_tbl.additional_replicate_identifiers, '{}'::text[])
     or new_within_op is distinct from old_tbl.within_replicate_op
+    or (
+      select coalesce(jsonb_object_agg(key, value - 'allowAsFilter'), '{}'::jsonb)
+      from jsonb_each(coalesce(new_column_calculations, '{}'::jsonb))
+    ) is distinct from (
+      select coalesce(jsonb_object_agg(key, value - 'allowAsFilter'), '{}'::jsonb)
+      from jsonb_each(coalesce(old_tbl.column_calculations, '{}'::jsonb))
+    )
     or new_zero_mode is distinct from old_tbl.zero_population_mode
     or new_sentinels is distinct from coalesce(old_tbl.sentinel_rules, '[]'::jsonb)
     or new_exclusions is distinct from coalesce(old_tbl.exclusion_rules, '[]'::jsonb)
@@ -2150,6 +2265,7 @@ begin
         description = new_description,
         replicate_label = new_label,
         replicate_label_custom = new_label_custom,
+        column_calculations = new_column_calculations,
         hidden_filter_columns = new_hidden,
         required_filter_columns = new_required,
         filter_column_labels = new_labels,
@@ -2163,6 +2279,7 @@ begin
       or new_description is distinct from old_tbl.description
       or new_label is distinct from old_tbl.replicate_label
       or new_label_custom is distinct from old_tbl.replicate_label_custom
+      or new_column_calculations is distinct from coalesce(old_tbl.column_calculations, '{}'::jsonb)
       or new_hidden is distinct from coalesce(old_tbl.hidden_filter_columns, '{}'::text[])
       or new_required is distinct from coalesce(old_tbl.required_filter_columns, '{}'::text[])
       or new_labels is distinct from coalesce(old_tbl.filter_column_labels, '{}'::jsonb)
@@ -2185,6 +2302,7 @@ begin
           'replicateLabel', old_tbl.replicate_label,
           'replicateLabelCustom', old_tbl.replicate_label_custom,
           'withinReplicateOp', old_tbl.within_replicate_op,
+          'columnCalculations', old_tbl.column_calculations,
           'zeroPopulationMode', old_tbl.zero_population_mode,
           'sentinelRules', old_tbl.sentinel_rules,
           'exclusionRules', old_tbl.exclusion_rules,
@@ -2207,6 +2325,7 @@ begin
           'replicateLabel', updated_tbl.replicate_label,
           'replicateLabelCustom', updated_tbl.replicate_label_custom,
           'withinReplicateOp', updated_tbl.within_replicate_op,
+          'columnCalculations', updated_tbl.column_calculations,
           'zeroPopulationMode', updated_tbl.zero_population_mode,
           'sentinelRules', updated_tbl.sentinel_rules,
           'exclusionRules', updated_tbl.exclusion_rules,
@@ -2244,6 +2363,7 @@ begin
     'replicateLabel', new_label,
     'replicateLabelCustom', new_label_custom,
     'withinReplicateOp', new_within_op,
+    'columnCalculations', new_column_calculations,
     'zeroPopulationMode', new_zero_mode,
     'sentinelRules', new_sentinels,
     'exclusionRules', new_exclusions,
@@ -2329,14 +2449,16 @@ COMMENT ON FUNCTION public.save_overlay_data_table_v2_config(
   integer, text, text, text[], text, text[], text[], text, text,
   public.overlay_data_table_within_replicate_op,
   public.overlay_data_table_zero_population_mode,
-  jsonb, jsonb, jsonb, jsonb, text[], text[], jsonb, jsonb
+  jsonb, jsonb, jsonb, jsonb, text[], text[], jsonb, jsonb,
+  jsonb
 ) IS 'Admin-only. Validates and stages v2 data table configuration on a compileV2 background job (leaving the live row untouched until compileV2 succeeds) and enqueues compilation.';
 
 GRANT ALL ON FUNCTION public.save_overlay_data_table_v2_config(
   integer, text, text, text[], text, text[], text[], text, text,
   public.overlay_data_table_within_replicate_op,
   public.overlay_data_table_zero_population_mode,
-  jsonb, jsonb, jsonb, jsonb, text[], text[], jsonb, jsonb
+  jsonb, jsonb, jsonb, jsonb, text[], text[], jsonb, jsonb,
+  jsonb
 ) TO seasketch_user;
 
 DROP FUNCTION IF EXISTS public.complete_overlay_data_table_v2_compile(
@@ -2450,6 +2572,11 @@ begin
           nullif(v_cfg->>'withinReplicateOp', '')::public.overlay_data_table_within_replicate_op,
           v_old.within_replicate_op
         ),
+        column_calculations = case
+          when v_cfg ? 'columnCalculations' and jsonb_typeof(v_cfg->'columnCalculations') = 'object'
+            then v_cfg->'columnCalculations'
+          else v_old.column_calculations
+        end,
         zero_population_mode = coalesce(
           nullif(v_cfg->>'zeroPopulationMode', '')::public.overlay_data_table_zero_population_mode,
           v_old.zero_population_mode
@@ -2533,6 +2660,7 @@ begin
         'replicateLabel', v_old.replicate_label,
         'replicateLabelCustom', v_old.replicate_label_custom,
         'withinReplicateOp', v_old.within_replicate_op,
+        'columnCalculations', v_old.column_calculations,
         'zeroPopulationMode', v_old.zero_population_mode,
         'sentinelRules', v_old.sentinel_rules,
         'exclusionRules', v_old.exclusion_rules,
@@ -2555,6 +2683,7 @@ begin
         'replicateLabel', v_row.replicate_label,
         'replicateLabelCustom', v_row.replicate_label_custom,
         'withinReplicateOp', v_row.within_replicate_op,
+        'columnCalculations', v_row.column_calculations,
         'zeroPopulationMode', v_row.zero_population_mode,
         'sentinelRules', v_row.sentinel_rules,
         'exclusionRules', v_row.exclusion_rules,

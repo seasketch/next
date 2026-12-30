@@ -10,6 +10,8 @@ import {
   isEventSurveyed,
   isSourceRowPointer,
   parseSurveyedBinDirectory,
+  siteOccupancyBit,
+  siteOccupancyIndex,
   SOURCE_ROW_COLUMN,
   type DataTableV2Config,
 } from "@seasketch/data-tables";
@@ -27,6 +29,7 @@ import { compileV2ToDirectory } from "./compileV2";
 import {
   buildV2SourcePipeline,
   computeAuthoringCoverageSummary,
+  computeV2ColumnStats,
 } from "./sourcePipeline";
 import { buildTaxonSourceParquet } from "./taxonSource";
 
@@ -284,6 +287,24 @@ describe("Data Tables v2 DuckDB sourcePipeline, authoringCoverage & compileV2", 
       assert.ok(spul.surveyedSpan && spul.observedSpan);
       assert.ok(spul.surveyedSpan.max > 39 && spul.surveyedSpan.min < 33);
       assert.ok(Math.abs(spul.observedSpan.max - 32.8) < 0.01);
+
+      const occupancy = siteOccupancyIndex(summary.coverage.siteOccupancyKeys || []);
+      assert.deepEqual(summary.coverage.siteOccupancyKeys, [
+        "MID_B",
+        "MISSING_SITE",
+        "NORTH_A",
+        "SOUTH_C",
+        "UNUSED_D",
+      ]);
+      assert.ok(spul.surveyedOccupancy && spul.observedOccupancy);
+      assert.equal(siteOccupancyBit(spul.surveyedOccupancy, occupancy.get("NORTH_A")!), true);
+      assert.equal(siteOccupancyBit(spul.surveyedOccupancy, occupancy.get("MID_B")!), true);
+      assert.equal(siteOccupancyBit(spul.surveyedOccupancy, occupancy.get("SOUTH_C")!), true);
+      assert.equal(siteOccupancyBit(spul.surveyedOccupancy, occupancy.get("UNUSED_D")!), false);
+      assert.equal(siteOccupancyBit(spul.observedOccupancy, occupancy.get("SOUTH_C")!), true);
+      assert.equal(siteOccupancyBit(spul.observedOccupancy, occupancy.get("NORTH_A")!), false);
+      assert.equal(siteOccupancyBit(spul.observedOccupancy, occupancy.get("MID_B")!), false);
+      assert.equal(ghost.observedOccupancy && siteOccupancyBit(ghost.observedOccupancy, occupancy.get("SOUTH_C")!), false);
 
       // Warning codes
       const warningCodes = new Set(summary.warnings.map((w) => w.code));
@@ -1522,6 +1543,398 @@ describe("Data Tables v2 DuckDB sourcePipeline, authoringCoverage & compileV2", 
         JSON.stringify(summary.funnel.exclusions).includes("parquet"),
         false,
       );
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("pins row-level tally weightColumn to observations, computes spot-check weighted means, and suppresses zero-fill mismatch on mean tables", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const parquetPath = path.join(tmp.name, "source.parquet");
+      await withDuckDb(async (conn) => {
+        await run(
+          conn,
+          `COPY (
+            SELECT * FROM (VALUES
+              ('SITE_A', '2024-06-01', 1, 'STRPUR', 2.0, 1),
+              ('SITE_A', '2024-06-01', 1, 'STRPUR', 10.0, 9),
+              ('SITE_A', '2024-06-01', 2, 'STRPUR', 4.0, 5),
+              ('SITE_B', '2024-06-01', 1, 'STRPUR', 6.0, 0),
+              ('SITE_B', '2024-06-01', 1, 'STRPUR', 8.0, 4)
+            ) AS t(site, survey_date, transect, species, size_cm, tally)
+          ) TO '${parquetPath.replace(/'/g, "''")}' (FORMAT PARQUET)`,
+        );
+      });
+
+      await withDuckDb(async (conn) => {
+        const ctx = await buildV2SourcePipeline(conn, {
+          sourceParquetPath: parquetPath,
+          config: {
+            joinColumn: "site",
+            overlayJoinColumn: "site",
+            visualizationColumns: ["size_cm"],
+            subjectColumn: "species",
+            observationDetailColumns: [],
+            additionalReplicateIdentifiers: ["transect"],
+            withinReplicateOp: "mean",
+            zeroPopulationMode: "filtered_subjects_only",
+            weightColumn: "tally",
+            acrossReplicateWeighting: "weighted",
+            sentinelRules: [],
+            exclusionRules: [],
+            nodataValues: [],
+            temporal: {
+              version: 1,
+              granularity: "row",
+              coverage: {
+                kind: "interval",
+                start: "2024-01-01",
+                end: "2024-12-31",
+                precision: "day",
+              },
+              nativeResolution: "day",
+              mapping: {
+                type: "row",
+                startColumn: "_when_start",
+                endColumn: "_when_end",
+                sourceColumns: {
+                  kind: "instant",
+                  column: "survey_date",
+                  format: "iso",
+                },
+              },
+            },
+          },
+        });
+
+        // `tally` has low cardinality (5) and varies within replicate, yet must
+        // be pinned to observations.parquet without splitting events or warning.
+        assert.equal(ctx.weightColumn, "tally");
+        assert.equal(ctx.acrossReplicateWeighting, "weighted");
+        assert.equal(ctx.observationColumns.includes("tally"), true);
+        assert.equal(ctx.eventColumns.includes("tally"), false);
+        assert.equal(ctx.withinEventVaryingSurveyColumns.length, 0);
+        assert.equal(ctx.stats.eventCount, 3);
+        assert.equal(ctx.stats.replicateCount, 3);
+
+        const summary = await computeAuthoringCoverageSummary(conn, ctx, {
+          tableName: "invertebrate_size",
+        });
+
+        assert.equal(summary.coverage.weightColumn, "tally");
+        assert.equal(summary.coverage.acrossReplicateWeighting, "weighted");
+        // No bogus suggestion to switch a `mean` size table to `any_missing_subjects`
+        assert.equal(summary.coverage.modeMismatchSuggested, null);
+        assert.equal(
+          summary.warnings.some((w) => w.code === "ZERO_POPULATION_MODE_MISMATCH"),
+          false,
+        );
+        // Non-positive weight warning surfaces for the tally=0 row
+        const nonPosWarn = summary.warnings.find(
+          (w) => w.code === "WEIGHT_COLUMN_NON_POSITIVE",
+        );
+        assert.ok(nonPosWarn);
+        assert.equal(nonPosWarn.severity, "warning");
+        assert.equal(nonPosWarn.details?.nonPositiveRowCount, 1);
+
+        // Spot checks report exact weighted mean & weight sum
+        const siteASpot = summary.replicates.spotChecks.find(
+          (s) => s.joinKey === "SITE_A" && s.replicateIdentifiers.transect === "1",
+        );
+        assert.ok(siteASpot);
+        assert.equal(siteASpot.weightColumn, "tally");
+        assert.equal(siteASpot.withinMean, 6);
+        assert.ok(
+          Math.abs((siteASpot.withinWeightedMean ?? 0) - 9.2) < 1e-9,
+          `expected 9.2, got ${siteASpot.withinWeightedMean}`,
+        );
+        assert.equal(siteASpot.withinWeightSum, 10);
+
+        const stats = await computeV2ColumnStats(conn, ctx, {
+          tableName: "invertebrate_size",
+          summary,
+        });
+        assert.equal(stats.v2.weightColumn, "tally");
+        assert.equal(stats.v2.acrossReplicateWeighting, "weighted");
+      });
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("handles event-level and observation-level effort weights on sum tables correctly", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      // 1. Event-level area weight (constant per survey): stays in events.parquet & still folds zeros
+      const eventWeightedPath = path.join(tmp.name, "event_weighted.parquet");
+      // 2. Observation-level effort weight (varies per species within survey): promotes to observations.parquet & preserves explicit zeros
+      const obsWeightedPath = path.join(tmp.name, "obs_weighted.parquet");
+
+      await withDuckDb(async (conn) => {
+        await run(
+          conn,
+          `COPY (
+            SELECT * FROM (VALUES
+              ('SITE_A', '2024-01-01', 'PISOCH', 2.0, 100.0),
+              ('SITE_A', '2024-01-01', 'STRPUR', 0.0, 100.0),
+              ('SITE_A', '2024-06-01', 'PISOCH', 0.0, 50.0),
+              ('SITE_A', '2024-06-01', 'STRPUR', 1.0, 50.0)
+            ) AS t(site, survey_date, species, density, area_m2)
+          ) TO '${eventWeightedPath.replace(/'/g, "''")}' (FORMAT PARQUET)`,
+        );
+        await run(
+          conn,
+          `COPY (
+            SELECT * FROM (VALUES
+              ('SITE_A', '2024-01-01', 'WOLF_EEL', 0.0, 6),
+              ('SITE_A', '2024-01-01', 'KELP_BASS', 5.0, 18),
+              ('SITE_A', '2024-06-01', 'WOLF_EEL', 1.0, 12),
+              ('SITE_A', '2024-06-01', 'KELP_BASS', 0.0, 18)
+            ) AS t(site, survey_date, species, count_val, transect_n)
+          ) TO '${obsWeightedPath.replace(/'/g, "''")}' (FORMAT PARQUET)`,
+        );
+      });
+
+      await withDuckDb(async (conn) => {
+        const ctx1 = await buildV2SourcePipeline(conn, {
+          sourceParquetPath: eventWeightedPath,
+          config: {
+            joinColumn: "site",
+            overlayJoinColumn: "site",
+            visualizationColumns: ["density"],
+            subjectColumn: "species",
+            observationDetailColumns: [],
+            additionalReplicateIdentifiers: [],
+            withinReplicateOp: "sum",
+            zeroPopulationMode: "filtered_subjects_only",
+            weightColumn: "area_m2",
+            acrossReplicateWeighting: "equal", // normalized to "weighted" for sum + weightColumn
+            sentinelRules: [],
+            exclusionRules: [],
+            nodataValues: [],
+            temporal: {
+              version: 1,
+              granularity: "row",
+              coverage: {
+                kind: "interval",
+                start: "2024-01-01",
+                end: "2024-12-31",
+                precision: "day",
+              },
+              nativeResolution: "day",
+              mapping: {
+                type: "row",
+                startColumn: "_when_start",
+                endColumn: "_when_end",
+                sourceColumns: {
+                  kind: "instant",
+                  column: "survey_date",
+                  format: "iso",
+                },
+              },
+            },
+          },
+        });
+        assert.equal(ctx1.weightColumn, "area_m2");
+        assert.equal(ctx1.acrossReplicateWeighting, "weighted");
+        assert.equal(ctx1.eventColumns.includes("area_m2"), true);
+        assert.equal(ctx1.observationColumns.includes("area_m2"), false);
+        assert.equal(ctx1.stats.foldedZeroRows, 2);
+
+        const ctx2 = await buildV2SourcePipeline(conn, {
+          sourceParquetPath: obsWeightedPath,
+          config: {
+            joinColumn: "site",
+            overlayJoinColumn: "site",
+            visualizationColumns: ["count_val"],
+            subjectColumn: "species",
+            observationDetailColumns: [],
+            additionalReplicateIdentifiers: [],
+            withinReplicateOp: "sum",
+            zeroPopulationMode: "filtered_subjects_only",
+            weightColumn: "transect_n",
+            acrossReplicateWeighting: "weighted",
+            sentinelRules: [],
+            exclusionRules: [],
+            nodataValues: [],
+            temporal: {
+              version: 1,
+              granularity: "row",
+              coverage: {
+                kind: "interval",
+                start: "2024-01-01",
+                end: "2024-12-31",
+                precision: "day",
+              },
+              nativeResolution: "day",
+              mapping: {
+                type: "row",
+                startColumn: "_when_start",
+                endColumn: "_when_end",
+                sourceColumns: {
+                  kind: "instant",
+                  column: "survey_date",
+                  format: "iso",
+                },
+              },
+            },
+          },
+        });
+        assert.equal(ctx2.weightColumn, "transect_n");
+        assert.equal(ctx2.acrossReplicateWeighting, "weighted");
+        assert.equal(ctx2.observationColumns.includes("transect_n"), true);
+        assert.equal(ctx2.eventColumns.includes("transect_n"), false);
+        assert.equal(ctx2.withinEventVaryingSurveyColumns.length, 0);
+        // Zero rows MUST stay in observations.parquet so WOLF_EEL's transect_n=6 is preserved
+        assert.equal(ctx2.stats.foldedZeroRows, 0);
+        assert.equal(ctx2.stats.observationCount, 4);
+      });
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("emits WEIGHT_COLUMN_NON_NUMERIC error when weightColumn is a string column", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const parquetPath = path.join(tmp.name, "non_num_weight.parquet");
+      await withDuckDb(async (conn) => {
+        await run(
+          conn,
+          `COPY (
+            SELECT * FROM (VALUES
+              ('SITE_A', 'STRPUR', 4.0, 'heavy'),
+              ('SITE_A', 'STRPUR', 6.0, 'light')
+            ) AS t(site, species, size_cm, label_w)
+          ) TO '${parquetPath.replace(/'/g, "''")}' (FORMAT PARQUET)`,
+        );
+      });
+
+      await withDuckDb(async (conn) => {
+        const ctx = await buildV2SourcePipeline(conn, {
+          sourceParquetPath: parquetPath,
+          config: {
+            joinColumn: "site",
+            overlayJoinColumn: "site",
+            visualizationColumns: ["size_cm"],
+            subjectColumn: "species",
+            observationDetailColumns: [],
+            additionalReplicateIdentifiers: [],
+            withinReplicateOp: "mean",
+            zeroPopulationMode: "filtered_subjects_only",
+            weightColumn: "label_w",
+            acrossReplicateWeighting: "weighted",
+            sentinelRules: [],
+            exclusionRules: [],
+            nodataValues: [],
+            temporal: null,
+          },
+        });
+        assert.equal(ctx.weightColumn, null);
+        assert.equal(ctx.acrossReplicateWeighting, "equal");
+        const summary = await computeAuthoringCoverageSummary(conn, ctx, {
+          tableName: "bad_weight",
+        });
+        const warn = summary.warnings.find(
+          (w) => w.code === "WEIGHT_COLUMN_NON_NUMERIC",
+        );
+        assert.ok(warn);
+        assert.equal(warn.severity, "error");
+      });
+    } finally {
+      tmp.removeCallback();
+    }
+  });
+
+  it("supports mixed per-column calculations where one value column (count) weights another (fish_tl)", async () => {
+    const tmp = dirSync({ unsafeCleanup: true });
+    try {
+      const parquetPath = path.join(tmp.name, "kfm_fish_mixed.parquet");
+      await withDuckDb(async (conn) => {
+        await run(
+          conn,
+          `COPY (
+            SELECT * FROM (VALUES
+              ('NAPLES', 'T4', 'CPUN', 1,   20.0, 0.115),
+              ('NAPLES', 'T4', 'CPUN', 6,   15.0, 0.289),
+              ('NAPLES', 'T4', 'CPUN', 500, 16.0, 29.299),
+              ('NAPLES', 'T4', 'CPUN', 11,  25.0, 2.478),
+              ('NAPLES', 'T1', 'PCLA', 0,   NULL, 0.0)
+            ) AS t(site, transect, classcode, count, fish_tl, row_biomass)
+          ) TO '${parquetPath.replace(/'/g, "''")}' (FORMAT PARQUET)`,
+        );
+      });
+
+      await withDuckDb(async (conn) => {
+        const ctx = await buildV2SourcePipeline(conn, {
+          sourceParquetPath: parquetPath,
+          config: {
+            joinColumn: "site",
+            overlayJoinColumn: "site",
+            visualizationColumns: ["count", "fish_tl", "row_biomass"],
+            subjectColumn: "classcode",
+            observationDetailColumns: [],
+            additionalReplicateIdentifiers: ["transect"],
+            withinReplicateOp: "sum",
+            columnCalculations: {
+              count: { withinReplicateOp: "sum" },
+              fish_tl: {
+                withinReplicateOp: "mean",
+                weightColumn: "count",
+                acrossReplicateWeighting: "weighted",
+              },
+              row_biomass: { withinReplicateOp: "sum" },
+            },
+            zeroPopulationMode: "filtered_subjects_only",
+            sentinelRules: [],
+            exclusionRules: [],
+            nodataValues: [],
+            temporal: null,
+          },
+        });
+
+        assert.deepEqual(ctx.columnCalculations, {
+          count: { withinReplicateOp: "sum" },
+          fish_tl: {
+            withinReplicateOp: "mean",
+            weightColumn: "count",
+            acrossReplicateWeighting: "weighted",
+          },
+          row_biomass: { withinReplicateOp: "sum" },
+        });
+        assert.deepEqual(ctx.weightColumns, ["count"]);
+        assert.equal(ctx.observationColumns.includes("count"), true);
+        assert.equal(ctx.observationColumns.includes("fish_tl"), true);
+        assert.equal(ctx.observationColumns.includes("row_biomass"), true);
+        // Zero-count row with NULL fish_tl folds into surveyed.bin cleanly
+        // because mean columns never zero-fill from surveyed.bin.
+        assert.equal(ctx.stats.foldedZeroRows, 1);
+        assert.equal(ctx.stats.observationCount, 4);
+
+        const summary = await computeAuthoringCoverageSummary(conn, ctx, {
+          tableName: "kfm_fish",
+        });
+        assert.deepEqual(summary.coverage.columnCalculations, ctx.columnCalculations);
+        const spot = summary.replicates.spotChecks.find((s) => s.subject === "CPUN");
+        assert.ok(spot);
+        assert.equal(spot.perColumn?.count?.withinSum, 518);
+        assert.equal(spot.perColumn?.fish_tl?.weightColumn, "count");
+        assert.equal(spot.perColumn?.fish_tl?.withinWeightSum, 518);
+        const expectedWeightedTl = (1 * 20 + 6 * 15 + 500 * 16 + 11 * 25) / 518;
+        assert.ok(
+          Math.abs((spot.perColumn?.fish_tl?.withinWeightedMean ?? 0) - expectedWeightedTl) < 1e-6,
+        );
+        assert.ok(
+          Math.abs((spot.perColumn?.row_biomass?.withinSum ?? 0) - 32.181) < 1e-6,
+        );
+
+        const stats = await computeV2ColumnStats(conn, ctx, {
+          tableName: "kfm_fish",
+          summary,
+        });
+        assert.deepEqual(stats.v2?.columnCalculations, ctx.columnCalculations);
+      });
     } finally {
       tmp.removeCallback();
     }

@@ -1,9 +1,9 @@
 /* eslint-disable i18next/no-literal-string */
-import { describe, expect, it } from "@jest/globals";
-import { render, screen } from "@testing-library/react";
+import { describe, expect, it, jest } from "@jest/globals";
+import { fireEvent, render, screen } from "@testing-library/react";
 import DataTableVisualizationControls from "./DataTableVisualizationControls";
 import { resolveDataTableUnitLabel } from "./dataTableQueryApi";
-import { MapOverlayContext } from "./MapContextManager";
+import { MapManagerContext, MapOverlayContext } from "./MapContextManager";
 
 const identityT = (key: string) => key;
 
@@ -321,5 +321,155 @@ describe("DataTableVisualizationControls labels", () => {
     expect(screen.getByLabelText("Value column")).toBeTruthy();
     expect(screen.getByText("per")).toBeTruthy();
     expect(screen.getByText("transect")).toBeTruthy();
+  });
+
+  it("strips filters on a filterable Measurement when switching to visualize it, and ensures required filters when switching away", () => {
+    const setLayerDataTable = jest.fn();
+    let currentState = {
+      stableId: "fish-v2",
+      column: "count",
+      op: "mean" as const,
+      filters: [
+        { column: "classcode", op: "eq" as const, value: "CPUN" },
+        { column: "fish_tl", op: "gte" as const, value: "15" },
+      ],
+    };
+    const mockManager = {
+      getLayerDataTable: () => currentState,
+      setLayerDataTable: (layerId: string, next: typeof currentState) => {
+        setLayerDataTable(layerId, next);
+        currentState = next;
+      },
+    } as any;
+
+    const columnStatsState = {
+      loading: false,
+      columnStats: {
+        table: "fish.csv",
+        rowCount: 100,
+        columns: [
+          {
+            attribute: "classcode",
+            type: "string" as const,
+            count: 100,
+            values: { CPUN: 100 },
+          },
+          {
+            attribute: "count",
+            type: "number" as const,
+            count: 100,
+            min: 0,
+            max: 50,
+            values: {},
+            stats: {},
+          },
+          {
+            attribute: "fish_tl",
+            type: "number" as const,
+            count: 100,
+            min: 2,
+            max: 40,
+            values: {},
+            stats: {},
+          },
+        ],
+        join: {
+          column: "site",
+          overlayAttribute: "site",
+          matchRate: 1,
+          matchedRows: 100,
+          unmatchedRows: 0,
+          unmatchedOverlayValues: 0,
+        },
+      },
+    };
+
+    const metadata = {
+      derivedProductVersion: 2,
+      withinReplicateOp: "SUM",
+      replicateLabel: "transect",
+      visualizationColumns: ["count", "fish_tl"],
+      requiredFilterColumns: ["classcode", "fish_tl"],
+      columnCalculations: {
+        count: { withinReplicateOp: "sum" },
+        fish_tl: {
+          withinReplicateOp: "mean",
+          weightColumn: "count",
+          allowAsFilter: true,
+        },
+      },
+    };
+
+    const { rerender } = render(
+      <MapManagerContext.Provider
+        value={{ manager: mockManager, ready: true, containerPortal: null }}
+      >
+        <MapOverlayContext.Provider
+          value={{
+            layerStatesByTocStaticId: {
+              sites: { visible: true, loading: false, dataTable: currentState },
+            },
+            styleHash: "",
+          }}
+        >
+          <DataTableVisualizationControls
+            layerId="sites"
+            metadata={metadata}
+            columnStatsState={columnStatsState}
+          />
+        </MapOverlayContext.Provider>
+      </MapManagerContext.Provider>
+    );
+
+    // Switch from `count` to `fish_tl`: the active `fish_tl` filter must be removed.
+    fireEvent.keyDown(screen.getByLabelText("Value column"), {
+      key: "ArrowDown",
+    });
+    const fishTlOption = screen.getByRole("option", { name: "fish_tl" });
+    fireEvent.keyDown(fishTlOption, { key: "Enter" });
+    expect(setLayerDataTable).toHaveBeenLastCalledWith("sites", {
+      stableId: "fish-v2",
+      column: "fish_tl",
+      op: "mean",
+      filters: [{ column: "classcode", op: "eq", value: "CPUN" }],
+    });
+
+    // Rerender with `fish_tl` active, then switch back to `count`:
+    // since `fish_tl` is a required filter, it must be re-added automatically.
+    rerender(
+      <MapManagerContext.Provider
+        value={{ manager: mockManager, ready: true, containerPortal: null }}
+      >
+        <MapOverlayContext.Provider
+          value={{
+            layerStatesByTocStaticId: {
+              sites: { visible: true, loading: false, dataTable: currentState },
+            },
+            styleHash: "",
+          }}
+        >
+          <DataTableVisualizationControls
+            layerId="sites"
+            metadata={metadata}
+            columnStatsState={columnStatsState}
+          />
+        </MapOverlayContext.Provider>
+      </MapManagerContext.Provider>
+    );
+
+    fireEvent.keyDown(screen.getByLabelText("Value column"), {
+      key: "ArrowDown",
+    });
+    const countOption = screen.getByRole("option", { name: "count" });
+    fireEvent.keyDown(countOption, { key: "Enter" });
+    const lastCall =
+      setLayerDataTable.mock.calls[setLayerDataTable.mock.calls.length - 1];
+    expect(lastCall[0]).toBe("sites");
+    const lastPayload = lastCall[1] as typeof currentState;
+    expect(lastPayload.column).toBe("count");
+    expect(lastPayload.filters.some((f) => f.column === "classcode")).toBe(
+      true
+    );
+    expect(lastPayload.filters.some((f) => f.column === "fish_tl")).toBe(true);
   });
 });

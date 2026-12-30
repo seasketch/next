@@ -33,6 +33,8 @@ export interface ExplainedV2Replicate {
   status: "observed" | "surveyed — 0 observed" | "no_value" | "not_surveyed";
   /** Collapsed per-replicate value contributed to the across-replicate mean (or null). */
   value: number | null;
+  /** Replicate weight when a `weightColumn` is active (or null when non-contributing). */
+  weight?: number | null;
   contributes: boolean;
   observationRowCount: number;
   eventCount: number;
@@ -92,6 +94,13 @@ export async function executeRawV2(
       sum: obs.repSum[r],
       valCount: obs.repValCount[r],
       sawExplicitNull: obs.repSawExplicitNull[r] === 1,
+      weightLocation: obs.weightLocation,
+      weightedSum: obs.repWeightedSum ? obs.repWeightedSum[r] : 0,
+      weightSum: obs.repWeightSum ? obs.repWeightSum[r] : 0,
+      weightValCount: obs.repWeightValCount ? obs.repWeightValCount[r] : 0,
+      eventWeight: eventsScan.localRepEventWeight
+        ? eventsScan.localRepEventWeight[r]
+        : 0,
     });
   }
 
@@ -302,6 +311,9 @@ export async function executeRawV2(
           : {}),
         status: outcome.status,
         value: outcome.value,
+        ...(obs.weightLocation !== null
+          ? { weight: outcome.contributes ? outcome.weight : null }
+          : {}),
         contributes: outcome.contributes,
         observationRowCount: obs.repRowCount[r],
         eventCount: eventsScan.localRepEventCount[r],

@@ -10362,6 +10362,8 @@ export type OverlayDataTable = Node & {
   additionalReplicateIdentifiers: Array<Maybe<Scalars['String']>>;
   /** How to turn rows into a map value. simple: each row is already a summary. replicates: rows are observations inside replicates. */
   calculationMode: Scalars['String'];
+  /** v2 per-value-column aggregation and optional weighting settings keyed by visualization column name: { "<col>": { "withinReplicateOp": "sum" | "mean", "weightColumn"?: "<col>", "acrossReplicateWeighting"?: "equal" | "weighted" } }. */
+  columnCalculations: Scalars['JSON'];
   columnStatsRemote: Scalars['String'];
   columnStatsUrl?: Maybe<Scalars['String']>;
   /** When a subject is missing from a replicate. Code name: coverage_mode. all_surveyed: it was surveyed and none were seen. rows_only: nothing can be assumed. coverage_file: it depends on when and where. */
@@ -10460,7 +10462,7 @@ export type OverlayDataTable = Node & {
   visualizationColumns?: Maybe<Array<Maybe<Scalars['String']>>>;
   /** Calculations. Code name: visualization_ops. Used when each row is already a summary. */
   visualizationOps?: Maybe<Array<Maybe<Scalars['String']>>>;
-  /** v2 within-replicate aggregation operation (sum or mean). Across-replicate aggregation is always mean. */
+  /** v2 primary/fallback within-replicate aggregation operation (sum or mean), synced with the primary visualization column in column_calculations. */
   withinReplicateOp: OverlayDataTableWithinReplicateOp;
   /** Within a replicate. Code name: within_replicate_operations. JSON object of value column to sum|mean|min|max. Missing columns default to sum. */
   withinReplicateOperations: Scalars['JSON'];
@@ -14759,6 +14761,7 @@ export type SaveOverlayDataTableV2ConfigInput = {
    * payload verbatim. May be used to track mutations by the client.
    */
   clientMutationId?: Maybe<Scalars['String']>;
+  columnCalculations?: Maybe<Scalars['JSON']>;
   description?: Maybe<Scalars['String']>;
   exclusionRules?: Maybe<Scalars['JSON']>;
   filterColumnLabels?: Maybe<Scalars['JSON']>;
@@ -23508,12 +23511,12 @@ export type GetTilePackageQuery = (
 
 export type ClientOverlayDataTableFragment = (
   { __typename?: 'OverlayDataTable' }
-  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'rowCount' | 'joinColumn' | 'overlayJoinColumn' | 'derivedProductVersion' | 'derivedProductRevision' | 'withinReplicateOp' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'sourceRowsUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism'>
+  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'rowCount' | 'joinColumn' | 'overlayJoinColumn' | 'derivedProductVersion' | 'derivedProductRevision' | 'withinReplicateOp' | 'columnCalculations' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'sourceRowsUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism'>
 );
 
 export type OverlayDataTableDetailsFragment = (
   { __typename?: 'OverlayDataTable' }
-  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'originalCsvUrl' | 'sourceRowsUrl' | 'derivedProductVersion' | 'derivedProductRevision' | 'derivedProductRemote' | 'taxonSourceRemote' | 'taxonSourceFilename' | 'taxonSourceCsvUrl' | 'taxonProductRevision' | 'taxonProductRemote' | 'withinReplicateOp' | 'zeroPopulationMode' | 'sentinelRules' | 'exclusionRules' | 'columnStatsUrl' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'diagnosticsUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
+  & Pick<OverlayDataTable, 'id' | 'stableId' | 'name' | 'description' | 'version' | 'joinColumn' | 'overlayJoinColumn' | 'rowCount' | 'parquetRemote' | 'columnStatsRemote' | 'parquetUrl' | 'sourceCsvFilename' | 'originalCsvUrl' | 'sourceRowsUrl' | 'derivedProductVersion' | 'derivedProductRevision' | 'derivedProductRemote' | 'taxonSourceRemote' | 'taxonSourceFilename' | 'taxonSourceCsvUrl' | 'taxonProductRevision' | 'taxonProductRemote' | 'withinReplicateOp' | 'zeroPopulationMode' | 'columnCalculations' | 'sentinelRules' | 'exclusionRules' | 'columnStatsUrl' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'diagnosticsUrl' | 'deletedAt' | 'replacedById' | 'createdAt' | 'updatedAt' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'coverageRemote' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels' | 'temporal' | 'organism' | 'nodataValues' | 'organismCatalogUrl' | 'organismPreviewUrl'>
 );
 
 export type OverlayDataTableVisualizationMetadataQueryVariables = Exact<{
@@ -23525,7 +23528,7 @@ export type OverlayDataTableVisualizationMetadataQuery = (
   { __typename?: 'Query' }
   & { overlayDataTable?: Maybe<(
     { __typename?: 'OverlayDataTable' }
-    & Pick<OverlayDataTable, 'id' | 'derivedProductVersion' | 'derivedProductRevision' | 'withinReplicateOp' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels'>
+    & Pick<OverlayDataTable, 'id' | 'derivedProductVersion' | 'derivedProductRevision' | 'withinReplicateOp' | 'columnCalculations' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels'>
   )> }
 );
 
@@ -23541,7 +23544,7 @@ export type OverlayDataTableVisualizationMetadataForLayerQuery = (
     & Pick<TableOfContentsItem, 'id'>
     & { overlayDataTables?: Maybe<Array<(
       { __typename?: 'OverlayDataTable' }
-      & Pick<OverlayDataTable, 'id' | 'derivedProductVersion' | 'derivedProductRevision' | 'withinReplicateOp' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels'>
+      & Pick<OverlayDataTable, 'id' | 'derivedProductVersion' | 'derivedProductRevision' | 'withinReplicateOp' | 'columnCalculations' | 'queryUrl' | 'queryV2Url' | 'orgQueryUrl' | 'columnStatsUrl' | 'visualizationColumns' | 'visualizationOps' | 'calculationMode' | 'additionalReplicateIdentifiers' | 'replicateLabel' | 'replicateLabelCustom' | 'withinReplicateOperations' | 'acrossReplicateOperations' | 'subjectColumn' | 'observationDetailColumns' | 'coverageMode' | 'effortMarkerValues' | 'excludedValues' | 'requiredFilterColumns' | 'hiddenFilterColumns' | 'filterColumnLabels'>
     )>> }
   )> }
 );
@@ -28340,6 +28343,7 @@ export const ClientOverlayDataTableFragmentDoc = gql`
   derivedProductVersion
   derivedProductRevision
   withinReplicateOp
+  columnCalculations
   queryUrl
   queryV2Url
   orgQueryUrl
@@ -28647,6 +28651,7 @@ export const OverlayDataTableDetailsFragmentDoc = gql`
   taxonProductRemote
   withinReplicateOp
   zeroPopulationMode
+  columnCalculations
   sentinelRules
   exclusionRules
   columnStatsUrl
@@ -37878,6 +37883,7 @@ export const OverlayDataTableVisualizationMetadataDocument = gql`
     derivedProductVersion
     derivedProductRevision
     withinReplicateOp
+    columnCalculations
     queryUrl
     queryV2Url
     orgQueryUrl
@@ -37938,6 +37944,7 @@ export const OverlayDataTableVisualizationMetadataForLayerDocument = gql`
       derivedProductVersion
       derivedProductRevision
       withinReplicateOp
+      columnCalculations
       queryUrl
       queryV2Url
       orgQueryUrl

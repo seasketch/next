@@ -1,4 +1,9 @@
 import {
+  resolveValueColumnCalculation,
+  ValueColumnCalculations,
+  WithinReplicateOp,
+} from "@seasketch/data-tables";
+import {
   DataTablesColumnStats,
   GeostatsAttribute,
   OrganismColumnRole,
@@ -12,7 +17,8 @@ export type ColumnRoleKind =
   | "date_time"
   | "subject_id"
   | "secondary_subject_id"
-  | "value"
+  | "value_quantity"
+  | "value_measurement"
   | "replicate_key"
   | "observation_detail"
   | "survey_attribute";
@@ -204,6 +210,8 @@ export interface ColumnRoleContext {
   subjectColumn: string | null;
   secondarySubjectColumns: string[];
   valueColumns: string[];
+  columnCalculations?: ValueColumnCalculations;
+  fallbackWithinReplicateOp?: WithinReplicateOp;
   additionalReplicateIdentifiers: string[];
   observationDetailColumns: string[];
 }
@@ -218,10 +226,11 @@ const LOCKED_ROLE_ORDER: Record<ColumnRoleKind, number> = {
   date_time: 1,
   subject_id: 2,
   secondary_subject_id: 3,
-  value: 4,
-  replicate_key: 5,
-  observation_detail: 6,
-  survey_attribute: 7,
+  value_quantity: 4,
+  value_measurement: 5,
+  replicate_key: 6,
+  observation_detail: 7,
+  survey_attribute: 8,
 };
 
 /**
@@ -254,7 +263,20 @@ export function resolveColumnRole(
     };
   }
   if (params.valueColumns.includes(column)) {
-    return { role: "value", locked: true, managedInTab: "basics" };
+    const resolved = resolveValueColumnCalculation(
+      {
+        columnCalculations: params.columnCalculations,
+        withinReplicateOp: params.fallbackWithinReplicateOp,
+      },
+      column
+    );
+    return {
+      role:
+        resolved.withinReplicateOp === "mean"
+          ? "value_measurement"
+          : "value_quantity",
+      locked: false,
+    };
   }
   if (params.additionalReplicateIdentifiers.includes(column)) {
     return { role: "replicate_key", locked: false };

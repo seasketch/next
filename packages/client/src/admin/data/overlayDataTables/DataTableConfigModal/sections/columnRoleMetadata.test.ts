@@ -221,9 +221,17 @@ describe("columnRoleMetadata", () => {
         managedInTab: "species",
       });
       expect(resolveColumnRole("pct_cov", base)).toEqual({
-        role: "value",
-        locked: true,
-        managedInTab: "basics",
+        role: "value_quantity",
+        locked: false,
+      });
+      expect(
+        resolveColumnRole("pct_cov", {
+          ...base,
+          columnCalculations: { pct_cov: { withinReplicateOp: "mean" } },
+        })
+      ).toEqual({
+        role: "value_measurement",
+        locked: false,
       });
       expect(resolveColumnRole("transect", base)).toEqual({
         role: "replicate_key",
@@ -275,14 +283,14 @@ describe("columnRoleMetadata", () => {
         "survey_year",
         "classcode",
         "common_name",
-        "pct_cov",
         "notes",
+        "pct_cov",
         "transect",
         "depth",
         "zone",
       ]);
-      expect(ordered.slice(0, 5).every((e) => e.assignment.locked)).toBe(true);
-      expect(ordered.slice(5).every((e) => !e.assignment.locked)).toBe(true);
+      expect(ordered.slice(0, 4).every((e) => e.assignment.locked)).toBe(true);
+      expect(ordered.slice(4).every((e) => !e.assignment.locked)).toBe(true);
     });
   });
 });

@@ -323,4 +323,225 @@ describe("dataTablesV2 Worker routing, caching, orgQuery, and CSV download", () 
     );
     expect(await allowed.text()).toContain("S1,SPUL,10");
   });
+
+  it("applies default weightColumn & acrossReplicateWeighting from column-stats.json and respects URL overrides", async () => {
+    const weightedPrefix = `${TABLE_PATH}/v2/7`;
+    const eventsBuf = parquetWriteBuffer({
+      columnData: [
+        { name: "event_id", data: [0, 1], type: "INT32" },
+        { name: "replicate_id", data: [0, 1], type: "INT32" },
+        { name: "site", data: ["S1", "S1"], type: "STRING" },
+      ],
+    });
+    const obsBuf = parquetWriteBuffer({
+      columnData: [
+        { name: "event_id", data: [0, 0, 1], type: "INT32" },
+        { name: "classcode", data: ["STRPUR", "STRPUR", "STRPUR"], type: "STRING" },
+        { name: "size_cm", data: [2, 10, 4], type: "DOUBLE" },
+        { name: "count", data: [1, 9, 20], type: "DOUBLE" },
+      ],
+    });
+    const mask = new Uint8Array([0b11]);
+    const surveyedBytes = encodeSurveyedBin({
+      eventCount: 2,
+      subjects: { STRPUR: mask },
+      anySubject: mask,
+    });
+    const statsJson = JSON.stringify({
+      v2: {
+        subjectColumn: "classcode",
+        hasSurveyedBin: true,
+        withinReplicateOp: "mean",
+        weightColumn: "count",
+        acrossReplicateWeighting: "weighted",
+      },
+    });
+    await Promise.all([
+      env.TILES_BUCKET.put(`${weightedPrefix}/events.parquet`, eventsBuf),
+      env.TILES_BUCKET.put(`${weightedPrefix}/observations.parquet`, obsBuf),
+      env.TILES_BUCKET.put(`${weightedPrefix}/surveyed.bin`, surveyedBytes),
+      env.TILES_BUCKET.put(`${weightedPrefix}/column-stats.json`, statsJson),
+    ]);
+
+    // 1. Default from column-stats.json -> pooled weighted mean: (2*1 + 10*9 + 4*20) / 30 = 172/30
+    const resDefault = await handleDataTableQuery(
+      new Request(
+        `https://uploads.seasketch.org/${weightedPrefix}/query?column=size_cm&groupBy=site&v.classcode=STRPUR`,
+      ),
+      env,
+      `${weightedPrefix}/query`,
+    );
+    expect(resDefault.status).toBe(200);
+    const bodyDefault = (await resDefault.json()) as {
+      within: string;
+      weightColumn?: string;
+      acrossWeighting?: string;
+      groups: Array<{ site: string; mean: number }>;
+    };
+    expect(bodyDefault.within).toBe("mean");
+    expect(bodyDefault.weightColumn).toBe("count");
+    expect(bodyDefault.acrossWeighting).toBe("weighted");
+    expect(bodyDefault.groups[0].mean).toBeCloseTo(172 / 30, 10);
+
+    // 2. Override acrossWeighting=equal -> (9.2 + 4.0) / 2 = 6.6
+    const resEqual = await handleDataTableQuery(
+      new Request(
+        `https://uploads.seasketch.org/${weightedPrefix}/query?column=size_cm&groupBy=site&v.classcode=STRPUR&acrossWeighting=equal`,
+      ),
+      env,
+      `${weightedPrefix}/query`,
+    );
+    expect(resEqual.status).toBe(200);
+    const bodyEqual = (await resEqual.json()) as {
+      groups: Array<{ site: string; mean: number }>;
+    };
+    expect(bodyEqual.groups[0].mean).toBeCloseTo(6.6, 10);
+
+    // 3. Explicit empty `?weight=` disables table default -> unweighted ((2+10)/2 + 4)/2 = 5.0
+    const resUnweighted = await handleDataTableQuery(
+      new Request(
+        `https://uploads.seasketch.org/${weightedPrefix}/query?column=size_cm&groupBy=site&v.classcode=STRPUR&weight=`,
+      ),
+      env,
+      `${weightedPrefix}/query`,
+    );
+    expect(resUnweighted.status).toBe(200);
+    const bodyUnweighted = (await resUnweighted.json()) as {
+      weightColumn?: string;
+      groups: Array<{ site: string; mean: number }>;
+    };
+    expect(bodyUnweighted.weightColumn).toBeUndefined();
+    expect(bodyUnweighted.groups[0].mean).toBeCloseTo(5.0, 10);
+  });
+
+  it("resolves distinct per-column calculations from v2.columnCalculations by ?column=", async () => {
+    const mixedPrefix =
+      "projects/ca/public/layer-1/dataTables/tbl-mixed/v2/1";
+    const eventsBuf = parquetWriteBuffer({
+      columnData: [
+        { name: "event_id", data: [0, 1, 2], type: "INT32" },
+        { name: "replicate_id", data: [0, 1, 2], type: "INT32" },
+        { name: "site", data: ["S1", "S1", "S1"], type: "STRING" },
+      ],
+    });
+    // Event 0: CPUN rows (count=1, tl=20) & (count=9, tl=10) -> count sum=10, tl wmean=11.0
+    // Event 1: CPUN row (count=20, tl=16) -> count sum=20, tl wmean=16.0
+    // Event 2: surveyed, CPUN absent -> count=0 (sum), tl=noValue (mean)
+    const obsBuf = parquetWriteBuffer({
+      columnData: [
+        { name: "event_id", data: [0, 0, 1], type: "INT32" },
+        { name: "classcode", data: ["CPUN", "CPUN", "CPUN"], type: "STRING" },
+        { name: "count", data: [1, 9, 20], type: "DOUBLE" },
+        { name: "fish_tl", data: [20, 10, 16], type: "DOUBLE" },
+      ],
+    });
+    const mask = new Uint8Array([0b111]);
+    const surveyedBytes = encodeSurveyedBin({
+      eventCount: 3,
+      subjects: { CPUN: mask },
+      anySubject: mask,
+    });
+    const statsJson = JSON.stringify({
+      v2: {
+        subjectColumn: "classcode",
+        hasSurveyedBin: true,
+        withinReplicateOp: "sum",
+        columnCalculations: {
+          count: { withinReplicateOp: "sum" },
+          fish_tl: {
+            withinReplicateOp: "mean",
+            weightColumn: "count",
+            acrossReplicateWeighting: "weighted",
+          },
+        },
+      },
+    });
+    await Promise.all([
+      env.TILES_BUCKET.put(`${mixedPrefix}/events.parquet`, eventsBuf),
+      env.TILES_BUCKET.put(`${mixedPrefix}/observations.parquet`, obsBuf),
+      env.TILES_BUCKET.put(`${mixedPrefix}/surveyed.bin`, surveyedBytes),
+      env.TILES_BUCKET.put(`${mixedPrefix}/column-stats.json`, statsJson),
+    ]);
+
+    // Querying ?column=count -> sum within replicate + zero-filled across 3 events: (10 + 20 + 0) / 3 = 10
+    const resCount = await handleDataTableQuery(
+      new Request(
+        `https://uploads.seasketch.org/${mixedPrefix}/query?column=count&groupBy=site&v.classcode=CPUN`,
+      ),
+      env,
+      `${mixedPrefix}/query`,
+    );
+    expect(resCount.status).toBe(200);
+    const bodyCount = (await resCount.json()) as {
+      within: string;
+      weightColumn?: string;
+      groups: Array<{
+        site: string;
+        mean: number;
+        replicatesSurveyed: number;
+        replicatesZero: number;
+        replicatesNoValue: number;
+      }>;
+    };
+    expect(bodyCount.within).toBe("sum");
+    expect(bodyCount.weightColumn).toBeUndefined();
+    expect(bodyCount.groups[0].replicatesSurveyed).toBe(3);
+    expect(bodyCount.groups[0].replicatesZero).toBe(1);
+    expect(bodyCount.groups[0].mean).toBeCloseTo(10, 10);
+
+    // Querying ?column=fish_tl -> mean weighted by count, pooled across the 2 observed events (absent event 2 excluded!):
+    // (1*20 + 9*10 + 20*16) / (1 + 9 + 20) = 430 / 30
+    const resTl = await handleDataTableQuery(
+      new Request(
+        `https://uploads.seasketch.org/${mixedPrefix}/query?column=fish_tl&groupBy=site&v.classcode=CPUN`,
+      ),
+      env,
+      `${mixedPrefix}/query`,
+    );
+    expect(resTl.status).toBe(200);
+    const bodyTl = (await resTl.json()) as {
+      within: string;
+      weightColumn?: string;
+      acrossWeighting?: string;
+      groups: Array<{
+        site: string;
+        mean: number;
+        replicatesSurveyed: number;
+        replicatesZero: number;
+        replicatesNoValue: number;
+      }>;
+    };
+    expect(bodyTl.within).toBe("mean");
+    expect(bodyTl.weightColumn).toBe("count");
+    expect(bodyTl.acrossWeighting).toBe("weighted");
+    expect(bodyTl.groups[0].replicatesSurveyed).toBe(3);
+    expect(bodyTl.groups[0].replicatesNoValue).toBe(1);
+    expect(bodyTl.groups[0].mean).toBeCloseTo(430 / 30, 10);
+
+    // Querying ?column=count with a Measurement column used as a Subject Observation Detail filter (v.fish_tl=gte.18):
+    // Event 0 matches (count=1, tl=20); Event 1 (tl=16) and Event 2 (absent) both count as 0 on surveyed replicates!
+    const resCountFilteredByTl = await handleDataTableQuery(
+      new Request(
+        `https://uploads.seasketch.org/${mixedPrefix}/query?column=count&groupBy=site&v.classcode=CPUN&v.fish_tl=gte.18`,
+      ),
+      env,
+      `${mixedPrefix}/query`,
+    );
+    expect(resCountFilteredByTl.status).toBe(200);
+    const bodyFiltered = (await resCountFilteredByTl.json()) as {
+      within: string;
+      groups: Array<{
+        site: string;
+        mean: number;
+        replicatesSurveyed: number;
+        replicatesZero: number;
+        replicatesNoValue: number;
+      }>;
+    };
+    expect(bodyFiltered.within).toBe("sum");
+    expect(bodyFiltered.groups[0].replicatesSurveyed).toBe(3);
+    expect(bodyFiltered.groups[0].replicatesZero).toBe(2);
+    expect(bodyFiltered.groups[0].replicatesNoValue).toBe(0);
+    expect(bodyFiltered.groups[0].mean).toBeCloseTo(1 / 3, 10);
+  });
 });
