@@ -19240,19 +19240,6 @@ export type UpdateBodyFragment = (
   & Pick<FormElement, 'body'>
 );
 
-export type ProjectSearchQueryVariables = Exact<{
-  query: Scalars['String'];
-}>;
-
-
-export type ProjectSearchQuery = (
-  { __typename?: 'Query' }
-  & { searchProjects?: Maybe<Array<(
-    { __typename?: 'Project' }
-    & Pick<Project, 'id' | 'name' | 'description' | 'logoUrl' | 'slug'>
-  )>> }
-);
-
 export type MySketchFragment = (
   { __typename?: 'Sketch' }
   & Pick<Sketch, 'name' | 'isCollection' | 'collectionId' | 'folderId' | 'timestamp' | 'sharedInForum' | 'postId' | 'sketchClassId' | 'bbox' | 'filterMvtUrl' | 'createdAt' | 'updatedAt'>
@@ -23880,6 +23867,19 @@ export type GetProjectBySlugQuery = (
     { __typename?: 'Project' }
     & Pick<Project, 'id' | 'name'>
   )> }
+);
+
+export type ProjectSearchQueryVariables = Exact<{
+  query: Scalars['String'];
+}>;
+
+
+export type ProjectSearchQuery = (
+  { __typename?: 'Query' }
+  & { searchProjects?: Maybe<Array<(
+    { __typename?: 'Project' }
+    & Pick<Project, 'id' | 'name' | 'description' | 'logoUrl' | 'slug'>
+  )>> }
 );
 
 export type ProjectSlugExistsQueryVariables = Exact<{
@@ -29792,17 +29792,6 @@ export const UpdateProjectStorageBucketDocument = /*#__PURE__*/ gql`
   }
 }
     `;
-export const ProjectSearchDocument = /*#__PURE__*/ gql`
-    query ProjectSearch($query: String!) {
-  searchProjects(query: $query) {
-    id
-    name
-    description
-    logoUrl
-    slug
-  }
-}
-    `;
 export const MapboxApiKeysDocument = /*#__PURE__*/ gql`
     query MapboxAPIKeys($slug: String!) {
   projectBySlug(slug: $slug) {
@@ -32850,6 +32839,17 @@ export const GetProjectBySlugDocument = /*#__PURE__*/ gql`
   }
 }
     `;
+export const ProjectSearchDocument = /*#__PURE__*/ gql`
+    query ProjectSearch($query: String!) {
+  searchProjects(query: $query) {
+    id
+    name
+    description
+    logoUrl
+    slug
+  }
+}
+    `;
 export const ProjectSlugExistsDocument = /*#__PURE__*/ gql`
     query ProjectSlugExists($slug: String!) {
   projectBySlug(slug: $slug) {
@@ -35089,7 +35089,6 @@ export const UserIsSuperuserDocument = /*#__PURE__*/ gql`
 export const namedOperations = {
   Query: {
     ProjectBucketSetting: 'ProjectBucketSetting',
-    ProjectSearch: 'ProjectSearch',
     MapboxAPIKeys: 'MapboxAPIKeys',
     APIKeys: 'APIKeys',
     GetAcl: 'GetAcl',
@@ -35171,6 +35170,7 @@ export const namedOperations = {
     WhereWeWork: 'WhereWeWork',
     ProjectRegion: 'ProjectRegion',
     GetProjectBySlug: 'GetProjectBySlug',
+    ProjectSearch: 'ProjectSearch',
     ProjectSlugExists: 'ProjectSlugExists',
     PublishedTableOfContents: 'PublishedTableOfContents',
     SearchOverlays: 'SearchOverlays',

@@ -18,6 +18,8 @@
     "build:bundles": "npm run build --workspace=fgb-source --silent && npm run build:worker --workspace=overlay-engine --silent && npm run build:bundle --workspace=@seasketch/mapbox-gl-esri-sources --silent",
     "build:images": "node scripts/build-images.mjs",
     "test": "node scripts/test-workspaces.mjs",
+    "check:invariants": "node scripts/check-repo-invariants.mjs",
+    "test:invariants": "node --test scripts/check-repo-invariants.test.mjs",
     "dev:db": "docker compose up -d --wait",
     "logs": "node scripts/logs.mjs",
     "status": "node scripts/status.mjs",

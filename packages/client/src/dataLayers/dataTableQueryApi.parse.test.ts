@@ -305,3 +305,26 @@ describe("dataTableQueryFailureFromBody", () => {
     expect(isWhenStepLimitError({ message: "Bad Gateway" })).toBe(false);
   });
 });
+
+describe("untrusted null/malformed runtime resilience", () => {
+  it("guards query response parsers and metadata type guards against null, undefined, and primitives", () => {
+    for (const bad of [null, undefined, 0, "bad", true, {}, []]) {
+      expect(isDataTableQuerySeriesMeta(bad)).toBe(false);
+      expect(
+        dataTableQueryFailureFromBody(bad, "Fallback").message
+      ).toBe("Fallback");
+    }
+    expect(temporalSourceFilterColumns(null)).toEqual([]);
+    expect(temporalSourceFilterColumns(undefined)).toEqual([]);
+    expect(
+      parseDataTableQuerySeries([], null as unknown as Parameters<typeof parseDataTableQuerySeries>[1], "site", "mean")
+    ).toBeNull();
+    expect(
+      parseDataTableQueryGroups(
+        [null as unknown as Record<string, unknown>, { site: null, sum: 5 }],
+        "site",
+        "sum"
+      ).values
+    ).toEqual({});
+  });
+});

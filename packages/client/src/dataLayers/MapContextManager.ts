@@ -5828,7 +5828,7 @@ function isPointLayer(mapboxGlStyles?: any): boolean {
 }
 
 export function isSketchClassLayerState(
-  layer: any
+  layer: unknown
 ): layer is SketchClassLayerState {
-  return layer && "sketchClassId" in layer;
+  return typeof layer === "object" && layer !== null && "sketchClassId" in layer;
 }

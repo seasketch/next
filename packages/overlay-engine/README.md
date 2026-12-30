@@ -2,7 +2,7 @@
 
 Spatial metrics for SeaSketch reports. A sketch is clipped into fragments. Each metric is computed once per fragment (or once per geography) and stored. The client adds those rows back together for the sketch or collection on screen.
 
-The [overlay worker](../overlay-worker) runs the calculations. The [API](../api) reads metric dependencies out of a report body and hashes them. The [client](../client) imports the metric types and `combineMetricsForFragments`. Report widgets are documented in [`packages/client/src/reports/widgets/README.md`](../client/src/reports/widgets/README.md).
+The [overlay worker](../overlay-worker) runs the calculations. The [API](../api) reads metric dependencies out of a report body and hashes them. The [client](../client) imports the metric types and `combineMetricsForFragments`. Report widgets are registered in [`packages/client/src/reports/widgets/widgets.tsx`](../client/src/reports/widgets/widgets.tsx) and exported via [`packages/client/src/reports/widgets/exports/registry.ts`](../client/src/reports/widgets/exports/registry.ts).
 
 `npm run build` compiles TypeScript and bundles the clipping worker (`dist/workers/clipBatch.standalone.js`). `npm test` runs Vitest.
 
