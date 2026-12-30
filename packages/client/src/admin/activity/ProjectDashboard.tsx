@@ -6,13 +6,12 @@ import {
 import getSlug from "../../getSlug";
 import { useGlobalErrorHandler } from "../../components/GlobalErrorHandler";
 import bgBlur from "../../bg-blur.jpg";
+import { StatItem, UserActivitySection } from "../../Dashboard";
 import {
   DashboardPeriod,
-  StatItem,
-  UserActivitySection,
   toActivityStatsPeriod,
   toUserActivityPeriod,
-} from "../../Dashboard";
+} from "../../dashboardPeriod";
 import bytes from "bytes";
 import { useLocalStorage } from "beautiful-react-hooks";
 import useIsSuperuser from "../../useIsSuperuser";
